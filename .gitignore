@@ -1,0 +1,34 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Build output
+dist/
+build/
+*.tsbuildinfo
+*.tsbuildinfo
+
+# Secrets
+.env
+.env.*
+!.env.example
+
+# Gremlin runtime data
+.gremlin/
+
+# Playwright
+test-results/
+playwright-report/
+blob-report/
+.playwright/
+
+# Spikes and scratch
+spikes/node_modules/
+spikes/out/
+
+# Editor / OS
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.log
