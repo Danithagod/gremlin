@@ -1,0 +1,16 @@
+import { chromium } from "playwright";
+const base = "http://127.0.0.1:4318";
+const runId = process.argv[2];
+const b = await chromium.launch();
+const page = await b.newPage({ viewport: { width: 1440, height: 900 } });
+page.on("pageerror", (e) => console.log("[pageerror]", String(e).slice(0, 300)));
+await page.goto(`${base}/?run=${runId}`, { waitUntil: "load" });
+await page.waitForTimeout(4000);
+console.log("tags:", await page.locator(".tag").count());
+const tag = page.locator(".tag").first();
+console.log("tag visible:", await tag.isVisible(), "box:", JSON.stringify(await tag.boundingBox()));
+await tag.click();
+await page.waitForTimeout(1500);
+console.log("after click — inspector html head:", (await page.locator(".inspector").innerHTML()).slice(0, 400));
+await page.screenshot({ path: "out/studio-probe.png" });
+await b.close();

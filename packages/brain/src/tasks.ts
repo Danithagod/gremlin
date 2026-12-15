@@ -160,7 +160,7 @@ export function writeStepsTask(trail: string[]): BrainTask<z.infer<typeof writeS
     system: "You turn a recorded action trail into clear numbered steps to reproduce, for a bug report. Output JSON only.",
     user: `Recorded actions (oldest first):\n<page>\n${trail.join("\n")}\n</page>\n\nReply with JSON: {"steps":["1. ...","2. ..."]}. Start from opening the app. Only include steps that matter to reach the problem.`,
     schema: writeStepsSchema,
-    fallback: () => ({ steps: trail.map((t, i) => `${i + 1}. ${t}`) }),
+    fallback: () => ({ steps: trail.map((t) => t) }),
   };
 }
 

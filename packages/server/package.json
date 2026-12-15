@@ -1,0 +1,16 @@
+{
+  "name": "@gremlin/server",
+  "version": "0.1.0",
+  "type": "module",
+  "exports": { ".": "./dist/index.js" },
+  "files": ["dist"],
+  "scripts": { "build": "tsc -b" },
+  "dependencies": {
+    "@gremlin/brain": "workspace:*",
+    "@gremlin/core": "workspace:*",
+    "@gremlin/engine": "workspace:*",
+    "@gremlin/target-web": "workspace:*",
+    "@hono/node-server": "^1.13.0",
+    "hono": "^4.6.0"
+  }
+}

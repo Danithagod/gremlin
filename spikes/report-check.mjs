@@ -1,0 +1,13 @@
+import { chromium } from "playwright";
+import path from "node:path";
+const file = path.resolve(process.argv[2]);
+const b = await chromium.launch();
+const p = await b.newPage({ viewport: { width: 1100, height: 1000 } });
+await p.goto("file:///" + file.split("\\").join("/"), { waitUntil: "load" });
+await p.waitForTimeout(800);
+const imgs = await p.locator("img").evaluateAll((els) => els.map((e) => ({ ok: e.complete && e.naturalWidth > 0, src: e.getAttribute("src") })));
+console.log("images:", JSON.stringify(imgs));
+console.log("h1:", await p.locator("h1").innerText());
+console.log("finding cards:", await p.locator(".finding").count());
+await p.screenshot({ path: "out/report.png", fullPage: false });
+await b.close();

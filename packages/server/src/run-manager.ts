@@ -1,0 +1,334 @@
+/**
+ * Local run manager: starts engine runs in-process, keeps a live event buffer for SSE,
+ * and handles verdicts and replays. Localhost only, no auth (PRD 7.4).
+ */
+
+import fs from "node:fs";
+import path from "node:path";
+import type { Finding, RunConfig, Verdict } from "@gremlin/core";
+import { RunStore, defaultBaseDir } from "@gremlin/core";
+import { createBrain } from "@gremlin/brain";
+import { Engine, defaultBudgets, writeReport } from "@gremlin/engine";
+import { createWebTarget, verifyRepro } from "@gremlin/target-web";
+
+export interface RunSummary {
+  runId: string;
+  status: "running" | "completed" | "stopped" | "failed";
+  url: string;
+  startedAt: number;
+  endedAt?: number;
+  steps: number;
+  surfaces: number;
+  signals: number;
+  findings: number;
+  modelCalls: number;
+  stopReason?: string;
+  error?: string;
+}
+
+interface LiveRun {
+  summary: RunSummary;
+  events: Record<string, unknown>[];
+  subscribers: Set<(event: Record<string, unknown>) => void>;
+  engine: Engine;
+  store: RunStore;
+  /** Findings as streamed, so verdicts work before finalize writes findings.json */
+  findingsById: Map<string, Finding>;
+}
+
+export class RunManager {
+  private baseDir: string;
+  private live = new Map<string, LiveRun>();
+
+  constructor(baseDir = defaultBaseDir(process.cwd())) {
+    this.baseDir = baseDir;
+    fs.mkdirSync(path.join(baseDir, "cache"), { recursive: true });
+    fs.mkdirSync(path.join(baseDir, "evals"), { recursive: true });
+  }
+
+  runsDir(): string {
+    return path.join(this.baseDir, "runs");
+  }
+
+  listRuns(): RunSummary[] {
+    const out: RunSummary[] = [];
+    const dir = this.runsDir();
+    if (!fs.existsSync(dir)) return out;
+    for (const runId of fs.readdirSync(dir).sort().reverse()) {
+      const live = this.live.get(runId);
+      if (live) {
+        out.push(live.summary);
+        continue;
+      }
+      const summary = this.readSummary(runId);
+      if (summary) out.push(summary);
+    }
+    return out;
+  }
+
+  readSummary(runId: string): RunSummary | null {
+    const live = this.live.get(runId);
+    if (live) return live.summary;
+    const folder = path.join(this.runsDir(), runId);
+    if (!fs.existsSync(folder)) return null;
+    const runJsonPath = path.join(folder, "run.json");
+    const findingsPath = path.join(folder, "findings.json");
+    let config: RunConfig | null = null;
+    let totals: { steps: number; surfaces: number; signals: number; findings: number; modelCalls: number; durationMs: number } | null = null;
+    if (fs.existsSync(runJsonPath)) {
+      const parsed = JSON.parse(fs.readFileSync(runJsonPath, "utf8"));
+      config = parsed.config;
+      totals = parsed.totals;
+    }
+    let findings: Finding[] = [];
+    if (fs.existsSync(findingsPath)) {
+      findings = (JSON.parse(fs.readFileSync(findingsPath, "utf8")) as { findings: Finding[] }).findings;
+    }
+    return {
+      runId,
+      status: fs.existsSync(runJsonPath) ? "completed" : "stopped",
+      url: config?.url ?? "",
+      startedAt: fs.statSync(folder).mtimeMs,
+      steps: totals?.steps ?? 0,
+      surfaces: totals?.surfaces ?? 0,
+      signals: totals?.signals ?? 0,
+      findings: findings.length,
+      modelCalls: totals?.modelCalls ?? 0,
+    };
+  }
+
+  async startRun(input: {
+    url: string;
+    modes?: RunConfig["modes"];
+    steps?: number;
+    timeMs?: number;
+    modelCalls?: number;
+    allowDestructive?: boolean;
+    headed?: boolean;
+  }): Promise<RunSummary> {
+    const startUrl = new URL(input.url);
+    const config: RunConfig = {
+      url: input.url,
+      modes: input.modes ?? ["explore"],
+      budgets: defaultBudgets({
+        steps: input.steps ?? 250,
+        timeMs: input.timeMs ?? 5 * 60_000,
+        modelCalls: input.modelCalls ?? 150,
+      }),
+      allowDestructive: input.allowDestructive ?? false,
+      allowedOrigins: [startUrl.origin],
+      headed: input.headed ?? false,
+      vision: process.env.GREMLIN_VISION === "on",
+    };
+
+    const store = RunStore.newRun(this.baseDir);
+    const summary: RunSummary = {
+      runId: store.runId,
+      status: "running",
+      url: config.url,
+      startedAt: Date.now(),
+      steps: 0,
+      surfaces: 0,
+      signals: 0,
+      findings: 0,
+      modelCalls: 0,
+    };
+    const live: LiveRun = { summary, events: [], subscribers: new Set(), engine: null as unknown as Engine, store, findingsById: new Map() };
+    this.live.set(store.runId, live);
+
+    const brain = createBrain({
+      totalCalls: config.budgets.modelCalls,
+      cacheDir: path.join(this.baseDir, "cache"),
+      onCall: (call) => {
+        summary.modelCalls += 1;
+        this.broadcast(live, { type: "model.call", call });
+      },
+      log: (level, message) => this.broadcast(live, { type: "log", level, message }),
+    });
+
+    const engine = new Engine({
+      config,
+      store,
+      brain,
+      verify: (spec) => verifyRepro(spec, 3),
+      target: (emit) =>
+        createWebTarget({
+          storeDir: store.root,
+          writeSurface: (id, text) => store.writeText(path.join("surfaces", `${id}.txt`), text),
+          emit,
+        }),
+      onEvent: (event) => {
+        if (event.type === "step.completed") summary.steps += 1;
+        if (event.type === "surface.discovered") summary.surfaces += 1;
+        if (event.type === "signal.raised") summary.signals += 1;
+        if (event.type === "finding.created") summary.findings += 1;
+        if (event.type === "finding.created" || event.type === "finding.updated") {
+          const f = event.finding as Finding;
+          live.findingsById.set(f.id, f);
+        }
+        this.broadcast(live, event);
+      },
+    });
+    live.engine = engine;
+
+    void engine
+      .run()
+      .then((result) => {
+        summary.status = result.stopReason === "stop-requested" ? "stopped" : "completed";
+        summary.stopReason = result.stopReason;
+        summary.endedAt = Date.now();
+        summary.findings = result.findings.length;
+        this.broadcast(live, { type: "run.finished", summary });
+      })
+      .catch((err: unknown) => {
+        summary.status = "failed";
+        summary.error = err instanceof Error ? err.message : String(err);
+        summary.endedAt = Date.now();
+        this.broadcast(live, { type: "run.finished", summary });
+      });
+
+    return summary;
+  }
+
+  private broadcast(live: LiveRun, event: Record<string, unknown>): void {
+    live.events.push(event);
+    for (const send of live.subscribers) send(event);
+  }
+
+  events(runId: string, since = 0): Record<string, unknown>[] {
+    const live = this.live.get(runId);
+    if (live) return live.events.slice(since);
+    const file = path.join(this.runsDir(), runId, "events.jsonl");
+    if (!fs.existsSync(file)) return [];
+    return fs
+      .readFileSync(file, "utf8")
+      .split("\n")
+      .filter((l) => l.trim())
+      .map((l) => JSON.parse(l) as Record<string, unknown>)
+      .slice(since);
+  }
+
+  subscribe(runId: string, send: (event: Record<string, unknown>) => void): () => void {
+    const live = this.live.get(runId);
+    if (!live) return () => {};
+    live.subscribers.add(send);
+    return () => live.subscribers.delete(send);
+  }
+
+  stopRun(runId: string): boolean {
+    const live = this.live.get(runId);
+    if (!live) return false;
+    live.engine.requestStop();
+    return true;
+  }
+
+  graph(runId: string): unknown {
+    const file = path.join(this.runsDir(), runId, "graph.json");
+    return fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : { nodes: [], edges: [] };
+  }
+
+  findings(runId: string): Finding[] {
+    const live = this.live.get(runId);
+    if (live && live.findingsById.size) return [...live.findingsById.values()];
+    const file = path.join(this.runsDir(), runId, "findings.json");
+    return fs.existsSync(file) ? (JSON.parse(fs.readFileSync(file, "utf8")) as { findings: Finding[] }).findings : [];
+  }
+
+  ledger(runId: string): unknown[] {
+    const file = path.join(this.runsDir(), runId, "ledger.json");
+    return fs.existsSync(file) ? (JSON.parse(fs.readFileSync(file, "utf8")) as { calls: unknown[] }).calls : [];
+  }
+
+  /** Find a finding across runs (the Studio links by id). */
+  findFinding(findingId: string): { runId: string; finding: Finding } | null {
+    for (const summary of this.listRuns()) {
+      const found = this.findings(summary.runId).find((f) => f.id === findingId);
+      if (found) return { runId: summary.runId, finding: found };
+    }
+    return null;
+  }
+
+  /** Record a verdict: append to the eval log and patch the run's findings.json. */
+  recordVerdict(findingId: string, input: { decision: Verdict["decision"]; note?: string; severityOverride?: Verdict["severityOverride"] }): Finding | null {
+    const found = this.findFinding(findingId);
+    if (!found) return null;
+    const verdict: Verdict = {
+      findingId,
+      decision: input.decision,
+      note: input.note,
+      severityOverride: input.severityOverride,
+      at: new Date().toISOString(),
+    };
+    const live = this.live.get(found.runId);
+    const finding = { ...found.finding, verdict };
+    if (live) {
+      // Persist into findings.json as well: the run may still be going, and a restart
+      // should not lose a human's verdict.
+      live.findingsById.set(findingId, finding);
+    }
+    const findingsFile = path.join(this.runsDir(), found.runId, "findings.json");
+    const all = this.findings(found.runId).map((f) => (f.id === findingId ? finding : f));
+    fs.writeFileSync(findingsFile, JSON.stringify({ findings: all }, null, 2));
+
+    const evalFile = path.join(this.baseDir, "evals", "verdicts.jsonl");
+    fs.appendFileSync(
+      evalFile,
+      `${JSON.stringify({
+        ...verdict,
+        runId: found.runId,
+        category: found.finding.category,
+        dedupeKey: found.finding.dedupeKey,
+        status: found.finding.status,
+        brainJudgment: { severity: found.finding.severity, confidence: found.finding.confidence, title: found.finding.title },
+      })}\n`,
+    );
+
+    const existing = this.live.get(found.runId);
+    if (existing) this.broadcast(existing, { type: "finding.updated", finding });
+    return finding;
+  }
+
+  async replayFinding(findingId: string): Promise<{ attempts: number; reproduced: number } | null> {
+    const found = this.findFinding(findingId);
+    if (!found?.finding.repro) return null;
+    const spec = path.join(this.runsDir(), found.runId, found.finding.repro.scriptPath);
+    if (!fs.existsSync(spec)) return null;
+    return verifyRepro(spec, 3);
+  }
+
+  writeReport(runId: string, fontDir: string): string | null {
+    const folder = path.join(this.runsDir(), runId);
+    if (!fs.existsSync(folder)) return null;
+    const runJson = path.join(folder, "run.json");
+    const parsed = fs.existsSync(runJson) ? JSON.parse(fs.readFileSync(runJson, "utf8")) : { config: {}, totals: {} };
+    const findings = this.findings(runId);
+    const events = this.events(runId);
+    const unexercised = (events.filter((e) => e.type === "action.skipped") as { label: string; reason: string }[]).map((e) => ({
+      label: String(e.label),
+      reason: String(e.reason),
+    }));
+    const html = buildReportFor({
+      runId,
+      runFolder: folder,
+      url: parsed.config?.url ?? "",
+      findings,
+      totals: {
+        steps: parsed.totals?.steps ?? 0,
+        surfaces: parsed.totals?.surfaces ?? 0,
+        signals: parsed.totals?.signals ?? 0,
+        modelCalls: parsed.totals?.modelCalls ?? 0,
+        durationMs: parsed.totals?.durationMs ?? 0,
+      },
+      unexercised,
+      ledger: (this.ledger(runId) as { task: string; servedModel: string | null; latencyMs: number; tokensPerSec: number | null; cached: boolean; ok: boolean }[]) ?? [],
+      config: parsed.config ?? {},
+    });
+    return writeReport(folder, html, fontDir);
+  }
+}
+
+import { buildReportHtml } from "@gremlin/engine";
+
+function buildReportFor(input: Parameters<typeof buildReportHtml>[0]): string {
+  return buildReportHtml(input);
+}

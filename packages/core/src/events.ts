@@ -1,6 +1,6 @@
 /** Run events (PRD 8.3). Everything the UI, report and eval see is derived from these. */
 
-import type { Budgets, Category, ModeName, ModelCall, RunConfig, Signal, Severity } from "./types.js";
+import type { Budgets, Category, EvidenceRef, ModeName, ModelCall, ReproInfo, RunConfig, Signal, Severity } from "./types.js";
 
 export type Phase = "launch" | ModeName | "triage" | "verify" | "report";
 
@@ -101,6 +101,8 @@ export interface FindingSnapshot {
   stepIds: string[];
   signalIds: string[];
   dedupeKey: string;
+  evidence: EvidenceRef[];
+  repro: ReproInfo | null;
   verdict?: { decision: string; note?: string; at: string };
 }
 

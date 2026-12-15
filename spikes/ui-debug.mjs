@@ -1,0 +1,15 @@
+import { chromium } from "playwright";
+const base = "http://127.0.0.1:4318";
+const runId = process.argv[2];
+const b = await chromium.launch();
+const page = await b.newPage({ viewport: { width: 1440, height: 900 } });
+page.on("console", (m) => console.log("[console]", m.type(), m.text().slice(0, 200)));
+page.on("pageerror", (e) => console.log("[pageerror]", String(e).slice(0, 300)));
+await page.goto(`${base}/?run=${runId}`, { waitUntil: "load" });
+await page.waitForTimeout(4000);
+console.log("url:", page.url());
+console.log("workspace present:", await page.locator(".workspace").count());
+console.log("steps text:", (await page.locator(".recorder-labels").innerText().catch(() => "none")).replace(/\n/g, " | "));
+console.log("rail text:", (await page.locator(".panel .scroll").first().innerText().catch(() => "none")).slice(0, 200).replace(/\n/g, " | "));
+await page.screenshot({ path: "out/studio-debug.png" });
+await b.close();

@@ -16,6 +16,7 @@ import {
 import { createBrain } from "@gremlin/brain";
 import { Engine, defaultBudgets } from "@gremlin/engine";
 import { createWebTarget, verifyRepro } from "@gremlin/target-web";
+import { RunManager, serveStudio } from "@gremlin/server";
 
 const VALID_MODES: ModeName[] = ["explore", "chaos", "soak", "mission"];
 
@@ -152,6 +153,50 @@ program
       const message = err instanceof Error ? err.message : String(err);
       console.error(redact(`The run failed: ${message}`));
       process.exitCode = 1;
+    }
+  });
+
+program
+  .command("studio")
+  .description("Start the local server and open the Studio")
+  .option("--port <n>", "port to listen on", "4318")
+  .option("--no-open", "do not open a browser")
+  .action(async (opts: Record<string, unknown>) => {
+    const port = Number(opts.port ?? 4318);
+    const manager = new RunManager(defaultBaseDir(process.cwd()));
+    const studioDir = path.join(process.cwd(), "apps", "studio", "dist");
+    const fontDir = path.join(process.cwd(), "apps", "studio", "public", "fonts");
+    if (!fs.existsSync(studioDir)) {
+      console.warn("The Studio is not built yet. Run: pnpm --filter @gremlin/studio build");
+    }
+    const { url } = await serveStudio(manager, { port, studioDir, fontDir });
+    console.log(`Gremlin Studio at ${url}`);
+    if (opts.open !== false) {
+      const cmd = process.platform === "win32" ? "cmd" : process.platform === "darwin" ? "open" : "xdg-open";
+      const args = process.platform === "win32" ? ["/c", "start", "", url] : [url];
+      import("node:child_process").then(({ spawn }) => spawn(cmd, args, { detached: true, stdio: "ignore" }).unref());
+    }
+  });
+
+program
+  .command("report")
+  .description("Export the static HTML report for a run")
+  .argument("<runId>", "the run to export")
+  .option("--open", "open the report when written")
+  .action(async (runId: string, opts: Record<string, unknown>) => {
+    const manager = new RunManager(defaultBaseDir(process.cwd()));
+    const fontDir = path.join(process.cwd(), "apps", "studio", "public", "fonts");
+    const out = manager.writeReport(runId, fontDir);
+    if (!out) {
+      console.error(`No run folder called ${runId}.`);
+      process.exitCode = 1;
+      return;
+    }
+    console.log(`Report written to ${out}`);
+    if (opts.open) {
+      const cmd = process.platform === "win32" ? "cmd" : process.platform === "darwin" ? "open" : "xdg-open";
+      const args = process.platform === "win32" ? ["/c", "start", "", out] : [out];
+      import("node:child_process").then(({ spawn }) => spawn(cmd, args, { detached: true, stdio: "ignore" }).unref());
     }
   });
 

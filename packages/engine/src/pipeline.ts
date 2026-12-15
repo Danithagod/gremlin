@@ -198,6 +198,7 @@ function fallbackFinding(cluster: SignalCluster, graph: StateGraph, steps: StepL
 }
 
 function snapshot(f: Finding) {
+  // Send the whole finding: the Studio needs evidence and repro to render it.
   return {
     id: f.id,
     title: f.title,
@@ -211,5 +212,8 @@ function snapshot(f: Finding) {
     stepIds: f.stepIds,
     signalIds: f.signalIds,
     dedupeKey: f.dedupeKey,
+    evidence: f.evidence,
+    repro: f.repro,
+    verdict: f.verdict ? { decision: f.verdict.decision, note: f.verdict.note, at: f.verdict.at } : undefined,
   };
 }

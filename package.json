@@ -4,7 +4,7 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
-    "build": "tsc -b packages/core packages/brain packages/target-web packages/engine apps/cli",
+    "build": "tsc -b packages/core packages/brain packages/target-web packages/engine packages/server apps/cli && pnpm --filter @gremlin/studio build",
     "test": "vitest run",
     "shop": "node apps/buggy-shop/server.mjs",
     "cli": "node apps/cli/dist/index.js"

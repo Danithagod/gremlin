@@ -8,6 +8,7 @@
     "@gremlin/brain": "workspace:*",
     "@gremlin/core": "workspace:*",
     "@gremlin/engine": "workspace:*",
+    "@gremlin/server": "workspace:*",
     "@gremlin/target-web": "workspace:*",
     "commander": "^12.0.0"
   }
