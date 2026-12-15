@@ -63,10 +63,42 @@ The PRD's `Target.perform(action)` does not say who allocates the step id; the e
 needs it for `step.started` before the action runs. `perform(action, stepId?)` is the
 smallest change; recorded as an interface adjustment, not a design change.
 
-## 2026-12-15 (M1) — The engine owns the target's event stream
+## 2026-12-15 (M2) — Repro scripts replay the executed trail, not the graph path
 
-The first CLI wiring gave the target its own print-only emit, which silently dropped
-surface and signal events from `events.jsonl`. The engine now takes a target factory and
-passes its own emit in, so nothing the target observes can bypass the run log. Found by
-checking the M1 acceptance criteria against the actual file, not the console output.
+The PRD says to find the shortest path in the state graph to the offending step. The
+first implementation did that and the scripts failed to reproduce: actions that build
+state without changing screens (adding to cart, filling search) are not edges in the
+surface graph, so the fresh context never had the state that triggered the bug. The
+pipeline now replays each finding's *executed trail* — every step since the gremlin's
+last reset, recorded as it happened. This is longer than the graph path but faithful,
+which matters more for reproduction.
+
+## 2026-12-15 (M2) — Verification is honest by default
+
+`reproduced 0 of 3` → `not-reproduced` with halved confidence; only `3 of 3` says
+`confirmed`. An early bug made empty verifications look confirmed (`0 of 0`); that state
+is now `candidate`, never `confirmed`.
+
+## 2026-12-15 (M2) — Bugs found by Gremlin on its own codebase, M1–M2
+
+Recorded because they are good evidence the approach works and the acceptance checks are
+real:
+
+1. The CLI's target was wired to a print-only emit, silently dropping signals and surfaces
+   from the run log. Found by grepping `events.jsonl` against the acceptance criteria.
+2. Steps were recorded twice per action, so repro scripts replayed every action twice and
+   the second click landed on a page that no longer had the control.
+3. A regex in the script generator read `\\n` and stripped the letter "n" from every
+   finding title.
+4. Links named "Cart 0" broke exact locators once the cart held items → digit-wildcard
+   name matching.
+5. The gremlin tried to click product cards behind an open modal → controls behind modals
+   are no longer enumerated.
+
+## 2026-12-15 (M2) — `@playwright/test` resolves by `./cli`, not `./cli.js`
+
+`@playwright/test` exports only `./cli` for subpath imports; `require.resolve("@playwright/test/cli.js")`
+throws. The verification runner resolves `./cli` and spawns it with `process.execPath`,
+which also avoids Windows `.cmd` shell issues.
+
 
