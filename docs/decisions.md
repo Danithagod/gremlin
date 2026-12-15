@@ -216,3 +216,24 @@ The bugs-off run produced one confirmed finding: the footer "Shipping" link stil
 the broken product image still loaded, because neither plant was gated by the bugs switch.
 Both are now conditional on `bugsOn()`. Re-run: 0 findings, 0 confirmed — zero false
 positives on the clean app, which is the noise criterion the PRD cares about.
+
+## 2026-12-15 (M5) — Studio rebuilt on shadcn/ui at Danish's direction
+
+Danish asked to replace the custom "hangar log" design (PRD 16) with shadcn/ui rather than
+keep tuning it. Done: Tailwind v4 + `@tailwindcss/vite`, `components.json`, shadcn
+`new-york`/zinc theme in `src/index.css`, generated components in `src/components/ui/`
+(button, card, badge, tabs, select, input, label, table, scroll-area, separator, tooltip,
+sonner, progress), lucide icons, and a light/dark toggle. Launch, Run (live + review),
+Inspector, FindingsRail, Stage and Ledger are rebuilt on those primitives. The SSE/event
+logic (`useRun.ts`, `api.ts`) is untouched.
+
+Notes for whoever personalizes it next:
+- Theme tokens are the shadcn CSS variables in `apps/studio/src/index.css`; change those
+  (or `--radius`) to re-skin everything at once.
+- The generated components originally imported `cn` from a package named `cn` (the CLI
+  resolved the alias before `src/lib/utils.ts` existed). All rewritten to `@/lib/utils`,
+  and the bogus `cn` dependency removed.
+- The flight recorder is still a hand-written SVG (there is no shadcn chart primitive for
+  it); it now uses Tailwind `stroke-*`/`fill-*` classes bound to theme tokens.
+- The standalone `report.html` export still uses the old hangar-log tokens; it was not
+  part of this rebuild.

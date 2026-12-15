@@ -1,5 +1,6 @@
 import { useMemo } from "react";
-import type { FindingView, SignalView, StepView } from "../types";
+import type { FindingView, SignalView, StepView } from "@/types";
+import { cn } from "@/lib/utils";
 
 interface Props {
   steps: StepView[];
@@ -10,37 +11,36 @@ interface Props {
 }
 
 /**
- * The flight recorder (PRD 16.2): the whole run on one time axis. Ticks for every step,
- * an interaction-latency trace, red marks for errors, and finding tags hanging below.
+ * The flight recorder: the whole run on one axis. Every step is a tick, the line is
+ * interaction latency, red ticks are steps that raised signals, and findings hang below.
  */
 export function FlightRecorder({ steps, signals, findings, selected, onSelect }: Props) {
   const W = 1000;
-  const H = 140;
-  const padL = 8;
-  const padR = 8;
-  const top = 10;
-  const latencyTop = 14;
-  const latencyBottom = 70;
-  const axisY = 84;
-  const findingsY = 96;
+  const H = 148;
+  const padL = 10;
+  const padR = 10;
+  const top = 16;
+  const bottom = 86;
+  const axisY = 98;
+  const findingsY = 112;
 
   const n = Math.max(steps.length, 1);
-  const x = (i: number) => padL + ((W - padL - padR) * (i + 0.5)) / Math.max(n, 1);
+  const x = (i: number) => padL + ((W - padL - padR) * (i + 0.5)) / n;
 
-  const { maxLatency, latencyPath, errorSteps, tickEvery } = useMemo(() => {
+  const { maxLatency, latencyPath, errorSteps, hasLatency } = useMemo(() => {
     const latencies = steps.map((s) => s.interactionMs ?? 0);
     const maxL = Math.max(100, ...latencies);
     const path = steps
       .map((s, i) => {
         const l = s.interactionMs ?? 0;
-        const y = latencyBottom - ((latencyBottom - latencyTop) * Math.min(l, maxL)) / maxL;
+        const y = bottom - ((bottom - top) * Math.min(l, maxL)) / maxL;
         return `${i === 0 ? "M" : "L"}${x(i).toFixed(1)},${y.toFixed(1)}`;
       })
       .join(" ");
     const err = new Set<string>();
     for (const sig of signals) err.add(sig.stepId);
-    const every = n > 90 ? 10 : n > 45 ? 5 : 1;
-    return { maxLatency: maxL, latencyPath: path, errorSteps: err, tickEvery: every };
+    return { maxLatency: maxL, latencyPath: path, errorSteps: err, hasLatency: latencies.some((l) => l > 0) };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [steps, signals, n]);
 
   const stepIndexOf = (stepId: string) => steps.findIndex((s) => s.stepId === stepId);
@@ -54,86 +54,107 @@ export function FlightRecorder({ steps, signals, findings, selected, onSelect }:
     onSelect(Math.max(0, Math.min(steps.length - 1, i)));
   };
 
+  if (steps.length === 0) {
+    return (
+      <div className="flex h-full min-h-28 items-center justify-center px-6 text-sm text-muted-foreground">
+        The recorder fills in as the gremlin acts. Every tick is one step.
+      </div>
+    );
+  }
+
   return (
-    <div className="recorder-plot">
-      {steps.length === 0 ? (
-        <div className="empty" style={{ padding: 24 }}>
-          The recorder fills in as the gremlin acts. Every tick is one step.
-        </div>
-      ) : (
-        <svg
-          viewBox={`0 0 ${W} ${H}`}
-          preserveAspectRatio="none"
-          role="slider"
-          aria-label="Flight recorder"
-          aria-valuemin={0}
-          aria-valuemax={steps.length - 1}
-          aria-valuenow={sel}
-          tabIndex={0}
-          onPointerDown={handlePointer}
-          onPointerMove={(e) => {
-            if (e.buttons === 1) handlePointer(e);
-          }}
-        >
-          {/* baseline */}
-          <line x1={padL} x2={W - padR} y1={axisY} y2={axisY} stroke="var(--rivet)" strokeWidth={1} />
-          <line x1={padL} x2={W - padR} y1={latencyBottom} y2={latencyBottom} stroke="var(--rivet)" strokeWidth={0.5} strokeDasharray="2 3" />
-          <text x={padL} y={latencyTop - 2} fontSize={9} fill="var(--ink-soft)" fontFamily="B612 Mono, monospace">
-            latency · max {maxLatency}ms
-          </text>
+    <svg
+      viewBox={`0 0 ${W} ${H}`}
+      preserveAspectRatio="none"
+      className="h-full w-full cursor-crosshair touch-none select-none"
+      role="slider"
+      aria-label="Flight recorder"
+      aria-valuemin={0}
+      aria-valuemax={steps.length - 1}
+      aria-valuenow={sel}
+      tabIndex={0}
+      onPointerDown={handlePointer}
+      onPointerMove={(e) => {
+        if (e.buttons === 1) handlePointer(e);
+      }}
+    >
+      {/* grid lines */}
+      <line x1={padL} x2={W - padR} y1={top} y2={top} className="stroke-border" strokeWidth={1} strokeDasharray="2 4" vectorEffect="non-scaling-stroke" />
+      <line x1={padL} x2={W - padR} y1={bottom} y2={bottom} className="stroke-border" strokeWidth={1} strokeDasharray="2 4" vectorEffect="non-scaling-stroke" />
+      <line x1={padL} x2={W - padR} y1={axisY} y2={axisY} className="stroke-border" strokeWidth={1} vectorEffect="non-scaling-stroke" />
+      <text x={padL} y={top - 4} fontSize={9} className="fill-muted-foreground font-mono">
+        interaction latency · peak {maxLatency} ms
+      </text>
 
-          {/* interaction latency trace */}
-          {steps.some((s) => (s.interactionMs ?? 0) > 0) && (
-            <path d={latencyPath} fill="none" stroke="var(--blueprint)" strokeWidth={1.5} vectorEffect="non-scaling-stroke" />
-          )}
-
-          {/* step ticks */}
-          {steps.map((s, i) => (
-            <g key={s.stepId}>
-              <line
-                x1={x(i)}
-                x2={x(i)}
-                y1={axisY - 8}
-                y2={axisY + (i % tickEvery === 0 ? 6 : 3)}
-                stroke={errorSteps.has(s.stepId) ? "var(--tag-red)" : "var(--ink-soft)"}
-                strokeWidth={errorSteps.has(s.stepId) ? 2.5 : 1}
-                vectorEffect="non-scaling-stroke"
-              />
-              {errorSteps.has(s.stepId) && <circle cx={x(i)} cy={axisY - 10} r={2.2} fill="var(--tag-red)" />}
-            </g>
-          ))}
-
-          {/* finding tags hanging from the strip */}
-          {findings.map((f) => {
-            const idx = stepIndexOf(f.stepIds[0] ?? "");
-            const fx = idx >= 0 ? x(idx) : padL + 6;
-            const fill = f.status === "confirmed" ? "var(--tag-red)" : f.status === "not-reproduced" ? "var(--rivet)" : "var(--tag-yellow)";
-            const short = f.id.replace("GR-", "");
-            return (
-              <g key={f.id}>
-                <line x1={fx} x2={fx} y1={axisY + 6} y2={findingsY} stroke="var(--ink-soft)" strokeWidth={1} vectorEffect="non-scaling-stroke" />
-                <rect x={fx - 1} y={findingsY} width={20} height={14} fill={fill} stroke="var(--ink)" strokeWidth={0.5} />
-                <text x={fx + 9} y={findingsY + 10.5} fontSize={9} textAnchor="middle" fill={f.status === "confirmed" ? "#fff" : "var(--ink)"} fontFamily="B612 Mono, monospace">
-                  {short}
-                </text>
-              </g>
-            );
-          })}
-
-          {/* playhead */}
-          <line
-            x1={x(sel)}
-            x2={x(sel)}
-            y1={4}
-            y2={H - 4}
-            stroke="var(--ink)"
-            strokeWidth={1.5}
-            vectorEffect="non-scaling-stroke"
-            style={{ transition: "all 120ms linear" }}
-          />
-          <rect x={x(sel) - 3} y={0} width={6} height={6} fill="var(--ink)" />
-        </svg>
+      {/* latency trace */}
+      {hasLatency && (
+        <>
+          <path d={`${latencyPath} L${x(steps.length - 1).toFixed(1)},${bottom} L${x(0).toFixed(1)},${bottom} Z`} className="fill-primary/10" />
+          <path d={latencyPath} fill="none" className="stroke-primary" strokeWidth={1.6} strokeLinejoin="round" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
+        </>
       )}
-    </div>
+
+      {/* step ticks */}
+      {steps.map((s, i) => {
+        const err = errorSteps.has(s.stepId);
+        return (
+          <g key={s.stepId}>
+            <line
+              x1={x(i)}
+              x2={x(i)}
+              y1={axisY - (err ? 10 : 5)}
+              y2={axisY + 4}
+              className={err ? "stroke-destructive" : "stroke-muted-foreground/50"}
+              strokeWidth={err ? 2.5 : 1}
+              vectorEffect="non-scaling-stroke"
+            />
+            {err && <circle cx={x(i)} cy={axisY - 13} r={2.2} className="fill-destructive" />}
+          </g>
+        );
+      })}
+
+      {/* finding tags hanging from the strip */}
+      {findings.map((f) => {
+        const idx = stepIndexOf(f.stepIds[0] ?? "");
+        const fx = idx >= 0 ? x(idx) : padL + 12;
+        const tone =
+          f.verdict?.decision === "not-a-bug"
+            ? "fill-emerald-500"
+            : f.status === "confirmed"
+              ? "fill-destructive"
+              : f.status === "not-reproduced"
+                ? "fill-muted-foreground/40"
+                : "fill-amber-400";
+        const short = f.id.replace("GR-", "");
+        return (
+          <g key={f.id}>
+            <line x1={fx} x2={fx} y1={axisY + 4} y2={findingsY} className="stroke-border" strokeWidth={1} vectorEffect="non-scaling-stroke" />
+            <rect x={fx - 12} y={findingsY} width={24} height={16} rx={3} className={cn(tone, "stroke-background")} strokeWidth={1.5} />
+            <text
+              x={fx}
+              y={findingsY + 11.5}
+              fontSize={9}
+              textAnchor="middle"
+              className={cn("font-mono font-medium", f.status === "confirmed" ? "fill-white" : "fill-foreground")}
+            >
+              {short}
+            </text>
+          </g>
+        );
+      })}
+
+      {/* playhead */}
+      <line
+        x1={x(sel)}
+        x2={x(sel)}
+        y1={2}
+        y2={H - 2}
+        className="stroke-foreground"
+        strokeWidth={1.5}
+        vectorEffect="non-scaling-stroke"
+        style={{ transition: "all 120ms linear" }}
+      />
+      <rect x={x(sel) - 4} y={0} width={8} height={6} rx={1.5} className="fill-foreground" />
+    </svg>
   );
 }

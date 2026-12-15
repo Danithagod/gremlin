@@ -1,8 +1,36 @@
 import { useEffect, useState } from "react";
-import { api } from "../api";
-import type { RunSummary } from "../types";
+import { ArrowRight, CheckCircle2, Clock, Loader2, Play, ShieldAlert, Sparkles, XCircle } from "lucide-react";
+import { toast } from "sonner";
+import { api } from "@/api";
+import type { RunSummary } from "@/types";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Separator } from "@/components/ui/separator";
+import { cn } from "@/lib/utils";
 
-const MODES = ["explore", "chaos", "soak", "mission"] as const;
+const MODES = [
+  { id: "explore", label: "Explore", hint: "Map screens and act on controls" },
+  { id: "chaos", label: "Chaos", hint: "Hostile input, double submits, odd viewports" },
+  { id: "soak", label: "Soak", hint: "Repeat loops and watch for drift" },
+] as const;
+
+function timeAgo(ms: number): string {
+  const s = Math.max(0, Math.round((Date.now() - ms) / 1000));
+  if (s < 60) return `${s}s ago`;
+  if (s < 3600) return `${Math.round(s / 60)}m ago`;
+  if (s < 86400) return `${Math.round(s / 3600)}h ago`;
+  return `${Math.round(s / 86400)}d ago`;
+}
+
+function StatusIcon({ status }: { status: RunSummary["status"] }) {
+  if (status === "running") return <Loader2 className="size-4 animate-spin text-blue-600" />;
+  if (status === "completed") return <CheckCircle2 className="size-4 text-emerald-600" />;
+  if (status === "failed") return <XCircle className="size-4 text-destructive" />;
+  return <Clock className="size-4 text-muted-foreground" />;
+}
 
 export function Launch({ onStarted, onOpenRun }: { onStarted: (run: RunSummary) => void; onOpenRun: (runId: string) => void }) {
   const [url, setUrl] = useState("http://127.0.0.1:4319/");
@@ -26,97 +54,158 @@ export function Launch({ onStarted, onOpenRun }: { onStarted: (run: RunSummary) 
     setError(null);
     try {
       const run = await api.startRun({ url, modes, steps, time: minutes, modelCalls, auth });
+      toast.success("Gremlin released", { description: `Run ${run.runId.slice(0, 16)}… is exploring ${url}` });
       onStarted(run);
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      const message = err instanceof Error ? err.message : String(err);
+      setError(message);
+      toast.error("Could not start the run", { description: message });
     } finally {
       setBusy(false);
     }
   };
 
   return (
-    <div className="launch">
-      <div>
-        <h1>Release a gremlin into your app.</h1>
-        <p className="lede">Come back to a verified list of what it broke. Gremlin explores the screens, presses the controls, fills the forms, and checks every finding in a clean browser before it reaches you.</p>
-        <form
-          className="form"
-          onSubmit={(e) => {
-            e.preventDefault();
-            void release();
-          }}
-        >
-          <div className="field">
-            <label htmlFor="url">App URL (one you own or are allowed to test)</label>
-            <input id="url" type="url" value={url} onChange={(e) => setUrl(e.target.value)} required placeholder="http://localhost:3000" />
-          </div>
+    <main className="mx-auto grid w-full max-w-[1600px] flex-1 gap-8 px-4 py-10 sm:px-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,460px)] lg:py-16">
+      <section className="mx-auto w-full max-w-2xl">
+        <Badge variant="secondary" className="mb-4 gap-1.5">
+          <Sparkles className="size-3" /> Exploratory testing, verified
+        </Badge>
+        <h1 className="text-4xl font-semibold tracking-tight text-balance sm:text-5xl">
+          Release a gremlin into your app.
+          <span className="block text-muted-foreground">Come back to a verified list of what it broke.</span>
+        </h1>
+        <p className="mt-4 max-w-xl text-base text-muted-foreground">
+          Gremlin explores the screens, presses the controls, fills the forms with good and terrible input, and re-checks every
+          finding in a clean browser before it reaches you.
+        </p>
 
-          <div className="field">
-            <label>Modes</label>
-            <div className="toggles">
-              {MODES.map((m) => (
-                <button key={m} type="button" className="toggle" aria-pressed={modes.includes(m)} onClick={() => toggleMode(m)}>
-                  {m}
-                </button>
-              ))}
-            </div>
-            <span className="hint">Explore maps screens and acts on controls. Chaos and soak arrive with the depth milestone.</span>
-          </div>
+        <Card className="mt-8 shadow-sm">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void release();
+            }}
+          >
+            <CardHeader>
+              <CardTitle>New run</CardTitle>
+              <CardDescription>Point it at an app you own or are allowed to test.</CardDescription>
+            </CardHeader>
+            <CardContent className="grid gap-5">
+              <div className="grid gap-2">
+                <Label htmlFor="url">App URL</Label>
+                <Input id="url" type="url" value={url} onChange={(e) => setUrl(e.target.value)} required placeholder="http://localhost:3000" className="font-mono text-sm" />
+              </div>
 
-          <div className="row">
-            <div className="field" style={{ flex: 1 }}>
-              <label htmlFor="steps">Step budget</label>
-              <input id="steps" type="number" min={1} max={2000} value={steps} onChange={(e) => setSteps(Number(e.target.value))} />
-            </div>
-            <div className="field" style={{ flex: 1 }}>
-              <label htmlFor="minutes">Time budget (minutes)</label>
-              <input id="minutes" type="number" min={1} max={60} value={minutes} onChange={(e) => setMinutes(Number(e.target.value))} />
-            </div>
-            <div className="field" style={{ flex: 1 }}>
-              <label htmlFor="calls">Model calls</label>
-              <input id="calls" type="number" min={0} max={1000} value={modelCalls} onChange={(e) => setModelCalls(Number(e.target.value))} />
-            </div>
-          </div>
+              <div className="grid gap-2">
+                <Label>Modes</Label>
+                <div className="flex flex-wrap gap-2">
+                  {MODES.map((m) => {
+                    const active = modes.includes(m.id);
+                    return (
+                      <button
+                        key={m.id}
+                        type="button"
+                        aria-pressed={active}
+                        title={m.hint}
+                        onClick={() => toggleMode(m.id)}
+                        className={cn(
+                          "inline-flex items-center gap-2 rounded-md border px-3 py-1.5 text-sm font-medium transition-colors",
+                          active ? "border-primary bg-primary text-primary-foreground shadow-xs" : "bg-background text-muted-foreground hover:bg-accent hover:text-foreground",
+                        )}
+                      >
+                        {active && <CheckCircle2 className="size-3.5" />}
+                        {m.label}
+                      </button>
+                    );
+                  })}
+                </div>
+                <p className="text-xs text-muted-foreground">Explore maps screens and acts on controls. Chaos and soak add hostile variations and repetition.</p>
+              </div>
 
-          <div className="field">
-            <label htmlFor="auth">Saved session file (optional)</label>
-            <input id="auth" type="text" value={auth} onChange={(e) => setAuth(e.target.value)} placeholder="storage-state.json" />
-          </div>
+              <Separator />
 
-          {error && (
-            <p role="alert" style={{ margin: 0, color: "var(--tag-red)" }}>
-              {error}
-            </p>
-          )}
+              <div className="grid gap-4 sm:grid-cols-3">
+                <div className="grid gap-2">
+                  <Label htmlFor="steps">Step budget</Label>
+                  <Input id="steps" type="number" min={1} max={2000} value={steps} onChange={(e) => setSteps(Number(e.target.value))} className="tabular-nums" />
+                </div>
+                <div className="grid gap-2">
+                  <Label htmlFor="minutes">Time (minutes)</Label>
+                  <Input id="minutes" type="number" min={1} max={60} value={minutes} onChange={(e) => setMinutes(Number(e.target.value))} className="tabular-nums" />
+                </div>
+                <div className="grid gap-2">
+                  <Label htmlFor="calls">Model calls</Label>
+                  <Input id="calls" type="number" min={0} max={1000} value={modelCalls} onChange={(e) => setModelCalls(Number(e.target.value))} className="tabular-nums" />
+                </div>
+              </div>
 
-          <button type="submit" className="primary run-button" disabled={busy}>
-            {busy ? "Releasing…" : "Release gremlin"}
-          </button>
-          <span className="hint">Destructive-looking controls (delete, pay, place order) are skipped unless you allow them on the command line.</span>
-        </form>
-      </div>
+              <div className="grid gap-2">
+                <Label htmlFor="auth">
+                  Saved session file <span className="font-normal text-muted-foreground">(optional)</span>
+                </Label>
+                <Input id="auth" value={auth} onChange={(e) => setAuth(e.target.value)} placeholder="storage-state.json" className="font-mono text-sm" />
+              </div>
 
-      <aside className="recent">
-        <h2>Recent runs</h2>
-        {runs.length === 0 ? (
-          <p className="muted" style={{ padding: 16, margin: 0 }}>
-            Enter the URL of an app you own to start a run.
-          </p>
-        ) : (
-          <ul>
-            {runs.map((r) => (
-              <li key={r.runId}>
-                <button onClick={() => onOpenRun(r.runId)}>
-                  <div className="url">{r.url || "(no url recorded)"}</div>
-                  <div className="when">
-                    {r.status} · {r.steps} steps · {r.findings} findings · {r.runId.slice(0, 16)}…
-                  </div>
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
+              {error && (
+                <div role="alert" className="flex items-start gap-2 rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive">
+                  <XCircle className="mt-0.5 size-4 shrink-0" />
+                  {error}
+                </div>
+              )}
+            </CardContent>
+            <CardFooter className="flex-col items-stretch gap-3 border-t pt-4 sm:flex-row sm:items-center">
+              <Button type="submit" size="lg" disabled={busy} className="h-11 flex-1 text-base font-semibold">
+                {busy ? <Loader2 className="animate-spin" /> : <Play className="fill-current" />}
+                {busy ? "Releasing…" : "Release gremlin"}
+              </Button>
+              <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                <ShieldAlert className="size-3.5" /> Destructive controls (delete, pay, place order) are skipped.
+              </span>
+            </CardFooter>
+          </form>
+        </Card>
+      </section>
+
+      <aside className="mx-auto w-full max-w-2xl lg:mx-0">
+        <Card className="shadow-sm">
+          <CardHeader>
+            <CardTitle>Recent runs</CardTitle>
+            <CardDescription>{runs.length ? `${runs.length} run${runs.length === 1 ? "" : "s"} on this machine` : "Nothing yet"}</CardDescription>
+          </CardHeader>
+          <CardContent className="p-0">
+            {runs.length === 0 ? (
+              <p className="px-6 pb-6 text-sm text-muted-foreground">Enter the URL of an app you own to start a run.</p>
+            ) : (
+              <ul className="divide-y">
+                {runs.slice(0, 14).map((r) => (
+                  <li key={r.runId}>
+                    <button
+                      onClick={() => onOpenRun(r.runId)}
+                      className="group flex w-full items-center gap-3 px-6 py-3 text-left transition-colors hover:bg-muted/60"
+                    >
+                      <StatusIcon status={r.status} />
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate font-mono text-[13px]">{r.url || "(no url recorded)"}</div>
+                        <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
+                          <span className="capitalize">{r.status}</span>
+                          <span>·</span>
+                          <span className="tabular-nums">{r.steps} steps</span>
+                          <span>·</span>
+                          <span className="tabular-nums">{r.findings} findings</span>
+                          <span>·</span>
+                          <span>{timeAgo(r.startedAt)}</span>
+                        </div>
+                      </div>
+                      <ArrowRight className="size-4 shrink-0 text-muted-foreground opacity-0 transition-all group-hover:translate-x-0.5 group-hover:opacity-100" />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </CardContent>
+        </Card>
       </aside>
-    </div>
+    </main>
   );
 }

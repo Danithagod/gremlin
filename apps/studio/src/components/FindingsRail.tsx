@@ -1,5 +1,10 @@
 import { useMemo, useState } from "react";
-import type { FindingView } from "../types";
+import { CheckCircle2, CircleDashed, Clock, Filter, ListFilter, ShieldAlert, TriangleAlert } from "lucide-react";
+import type { FindingView } from "@/types";
+import { Badge } from "@/components/ui/badge";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { ScrollArea } from "@/components/ui/scroll-area";
+import { cn } from "@/lib/utils";
 
 interface Props {
   findings: FindingView[];
@@ -7,74 +12,145 @@ interface Props {
   onSelect: (id: string) => void;
 }
 
+const SEVERITY_ORDER: Record<string, number> = { critical: 0, high: 1, medium: 2, low: 3 };
+
+export function severityClass(severity: string): string {
+  switch (severity) {
+    case "critical":
+      return "border-transparent bg-destructive text-white";
+    case "high":
+      return "border-transparent bg-amber-500 text-white";
+    case "medium":
+      return "border-transparent bg-amber-100 text-amber-900 dark:bg-amber-500/20 dark:text-amber-200";
+    default:
+      return "";
+  }
+}
+
+export function statusLabel(f: FindingView): string {
+  if (f.verdict) {
+    if (f.verdict.decision === "bug") return "Stamped bug";
+    if (f.verdict.decision === "not-a-bug") return "Cleared";
+    if (f.verdict.decision === "duplicate") return "Duplicate";
+    return "Needs info";
+  }
+  switch (f.status) {
+    case "confirmed":
+      return "Confirmed";
+    case "flaky":
+      return "Flaky";
+    case "not-reproduced":
+      return "Not reproduced";
+    default:
+      return "Unverified";
+  }
+}
+
+function StatusGlyph({ f }: { f: FindingView }) {
+  if (f.verdict?.decision === "bug") return <CheckCircle2 className="size-4 text-destructive" />;
+  if (f.verdict?.decision === "not-a-bug") return <CheckCircle2 className="size-4 text-emerald-600" />;
+  if (f.verdict) return <Clock className="size-4 text-muted-foreground" />;
+  if (f.status === "confirmed") return <ShieldAlert className="size-4 text-destructive" />;
+  if (f.status === "flaky") return <TriangleAlert className="size-4 text-amber-500" />;
+  if (f.status === "candidate") return <CircleDashed className="size-4 text-amber-500" />;
+  return <CircleDashed className="size-4 text-muted-foreground" />;
+}
+
 export function FindingsRail({ findings, selectedId, onSelect }: Props) {
   const [state, setState] = useState("all");
   const [severity, setSeverity] = useState("all");
 
   const shown = useMemo(() => {
-    const order = { critical: 0, high: 1, medium: 2, low: 3 } as Record<string, number>;
     return [...findings]
-      .filter((f) => (state === "all" ? true : f.verdict ? f.verdict.decision === state : f.status === state))
+      .filter((f) => {
+        if (state === "all") return true;
+        if (state === "bug" || state === "not-a-bug" || state === "duplicate" || state === "needs-info") return f.verdict?.decision === state;
+        if (state === "stamped") return Boolean(f.verdict);
+        return f.status === state;
+      })
       .filter((f) => (severity === "all" ? true : f.severity === severity))
-      .sort((a, b) => (order[a.severity] ?? 9) - (order[b.severity] ?? 9));
+      .sort((a, b) => (SEVERITY_ORDER[a.severity] ?? 9) - (SEVERITY_ORDER[b.severity] ?? 9));
   }, [findings, state, severity]);
 
   return (
-    <div className="panel">
-      <div className="panel-head">
-        <h2>Findings</h2>
-        <span className="mono muted">{findings.length}</span>
+    <div className="flex h-full min-h-0 flex-col">
+      <div className="flex items-center justify-between gap-2 border-b px-4 py-3">
+        <div className="flex items-center gap-2 text-sm font-semibold">
+          <ListFilter className="size-4 text-muted-foreground" />
+          Findings
+        </div>
+        <Badge variant="secondary" className="tabular-nums">
+          {findings.length}
+        </Badge>
       </div>
-      <div className="filters">
-        <select aria-label="Filter by state" value={state} onChange={(e) => setState(e.target.value)}>
-          <option value="all">Any state</option>
-          <option value="confirmed">Confirmed</option>
-          <option value="flaky">Flaky</option>
-          <option value="not-reproduced">Not reproduced</option>
-          <option value="bug">Stamped bug</option>
-          <option value="not-a-bug">Cleared</option>
-        </select>
-        <select aria-label="Filter by severity" value={severity} onChange={(e) => setSeverity(e.target.value)}>
-          <option value="all">Any severity</option>
-          <option value="critical">Critical</option>
-          <option value="high">High</option>
-          <option value="medium">Medium</option>
-          <option value="low">Low</option>
-        </select>
+      <div className="flex items-center gap-2 border-b px-4 py-2">
+        <Filter className="size-3.5 shrink-0 text-muted-foreground" />
+        <Select value={state} onValueChange={setState}>
+          <SelectTrigger size="sm" className="h-8 flex-1 text-xs" aria-label="Filter by state">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">Any state</SelectItem>
+            <SelectItem value="confirmed">Confirmed</SelectItem>
+            <SelectItem value="flaky">Flaky</SelectItem>
+            <SelectItem value="not-reproduced">Not reproduced</SelectItem>
+            <SelectItem value="bug">Stamped bug</SelectItem>
+            <SelectItem value="not-a-bug">Cleared</SelectItem>
+          </SelectContent>
+        </Select>
+        <Select value={severity} onValueChange={setSeverity}>
+          <SelectTrigger size="sm" className="h-8 flex-1 text-xs" aria-label="Filter by severity">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">Any severity</SelectItem>
+            <SelectItem value="critical">Critical</SelectItem>
+            <SelectItem value="high">High</SelectItem>
+            <SelectItem value="medium">Medium</SelectItem>
+            <SelectItem value="low">Low</SelectItem>
+          </SelectContent>
+        </Select>
       </div>
-      <div className="scroll">
-        <div className="rail-list">
+
+      <ScrollArea className="min-h-0 flex-1">
+        <div className="flex flex-col gap-2 p-3">
           {shown.length === 0 && (
-            <p className="muted" style={{ fontSize: 13 }}>
-              {findings.length === 0
-                ? "No findings yet. They appear here as the gremlin triages what it saw."
-                : "Nothing matches those filters."}
+            <p className="px-2 py-6 text-center text-sm text-muted-foreground">
+              {findings.length === 0 ? "No findings yet. They appear here as the gremlin triages what it saw." : "Nothing matches those filters."}
             </p>
           )}
           {shown.map((f) => {
-            const tagState = f.verdict ? (f.verdict.decision === "bug" ? "confirmed" : f.verdict.decision === "not-a-bug" ? "cleared" : "flaky") : f.status;
+            const selected = selectedId === f.id;
             return (
               <button
                 key={f.id}
-                className="tag"
-                data-state={tagState}
-                aria-selected={selectedId === f.id}
                 onClick={() => onSelect(f.id)}
+                aria-selected={selected}
+                className={cn(
+                  "group w-full rounded-lg border bg-card p-3 text-left shadow-xs transition-all hover:border-foreground/20 hover:shadow-sm",
+                  selected && "border-primary ring-2 ring-primary/25",
+                )}
               >
-                <div>
-                  <span className="id">{f.id}</span>
-                  <span className={`badge ${f.severity === "critical" ? "red" : f.severity === "high" ? "yellow" : ""}`}>{f.severity}</span>
+                <div className="flex items-center gap-2">
+                  <StatusGlyph f={f} />
+                  <span className="font-mono text-xs font-medium text-muted-foreground">{f.id}</span>
+                  <Badge variant="outline" className={cn("ml-auto h-5 px-1.5 text-[10px] font-medium capitalize", severityClass(f.severity))}>
+                    {f.severity}
+                  </Badge>
                 </div>
-                <div className="title">{f.title}</div>
-                <div className="meta">
-                  {f.status} · {f.steps.length} step{f.steps.length === 1 ? "" : "s"}
-                  {f.verdict ? ` · stamped ${f.verdict.decision}` : ""}
+                <div className="mt-1.5 line-clamp-2 text-[13px] leading-snug font-medium">{f.title}</div>
+                <div className="mt-1.5 flex items-center gap-1.5 text-xs text-muted-foreground">
+                  <span>{statusLabel(f)}</span>
+                  <span>·</span>
+                  <span className="tabular-nums">
+                    {f.steps.length} step{f.steps.length === 1 ? "" : "s"}
+                  </span>
                 </div>
               </button>
             );
           })}
         </div>
-      </div>
+      </ScrollArea>
     </div>
   );
 }
