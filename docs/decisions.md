@@ -194,3 +194,11 @@ the CLI. This is the demo's Nexus loop.
 
 One trap: the MCP package must not auto-start its server on import, or the CLI process ends
 up with two servers on the same stdio. Startup is the CLI command's job.
+
+## 2026-12-15 (M4) — MCP loop verified end to end from OpenCode
+
+The agent started a run with `gremlin_run`, polled `gremlin_status` to completion
+(60 steps, 12 screens, 147 signals, 5 confirmed), read `gremlin_findings`, fetched
+`gremlin_finding GR-005`, called `gremlin_replay` (3 of 3, still reproduces) and recorded a
+`gremlin_verdict`. GR-005 is B06 — the horizontal-overflow plant — now confirmed after the
+viewport-swing fix, which is one more planted bug found than the last eval run.
