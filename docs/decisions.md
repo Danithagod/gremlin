@@ -101,4 +101,42 @@ real:
 throws. The verification runner resolves `./cli` and spawns it with `process.execPath`,
 which also avoids Windows `.cmd` shell issues.
 
+## 2026-12-15 (M3) — Live findings need an in-memory path, not just findings.json
+
+`findings.json` is written when a run finalizes, so a verdict taken during a live run
+404'd. The run manager now keeps findings as they stream (`finding.created` /
+`finding.updated`) and writes the verdict into both the live map and `findings.json`, so a
+verdict survives a restart and works mid-run.
+
+## 2026-12-15 (M3) — Finding events carry the whole finding
+
+`finding.created` originally sent a trimmed snapshot without `evidence` or `repro`. The
+Studio crashed on the first click (`undefined.find`). The snapshot now includes both, and
+the Studio is defensive about missing arrays anyway, because old run folders exist.
+
+## 2026-12-15 (M3) — Contrast check
+
+Measured WCAG ratios for every text/background pair in the tokens:
+
+| Pair | Ratio |
+|---|---|
+| ink on hangar / panel | 12.99 / 14.63 |
+| ink-soft on hangar / panel | 6.09 / 6.86 |
+| blueprint on white / panel / hangar | 7.87 / 7.34 / 6.51 |
+| tag-red on white | 5.56 |
+| tag-green on white | 5.05 |
+| ink on tag-yellow | 7.44 |
+| white on blueprint | 7.87 |
+
+All pass 4.5:1. `--rivet` (#B4BCC4) is 1.79 against the panel and is used **only** for
+borders, dividers and axis ticks, never for text. `--ink-soft` was darkened from the PRD's
+#5B6878 to #4A5768 to clear 4.5:1 on the hangar background.
+
+## 2026-12-15 (M3) — Fonts are self-hosted, so the demo works offline
+
+B612 regular/bold, B612 Mono and Barlow Condensed 600 are vendored as woff2 in
+`apps/studio/public/fonts/` and copied next to `report.html` when a report is written.
+Google's older static URLs 404 now; the current ones were taken from the CSS API.
+
+
 
