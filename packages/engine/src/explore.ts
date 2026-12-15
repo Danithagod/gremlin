@@ -10,6 +10,8 @@ export interface ExploreContext {
   graph: StateGraph;
   budgets: Budgets;
   startedAt: number;
+  /** Optional phase deadline (ms since epoch) so later phases keep part of the run budget */
+  deadlineAt?: number;
   shouldStop: () => boolean;
   emit(event: Record<string, unknown> & { type: string }): void;
   log(message: string): void;
@@ -98,7 +100,7 @@ export async function runExplore(ctx: ExploreContext): Promise<ExploreResult> {
       stopReason = "step-budget";
       break;
     }
-    if (Date.now() - ctx.startedAt >= budgets.timeMs) {
+    if (Date.now() >= (ctx.deadlineAt ?? ctx.startedAt + budgets.timeMs)) {
       stopReason = "time-budget";
       break;
     }
@@ -107,14 +109,17 @@ export async function runExplore(ctx: ExploreContext): Promise<ExploreResult> {
       break;
     }
 
-    const item = frontier.pop()!;
+    const item = frontier.pop(currentSurface.id)!;
     if (item.depth >= budgets.maxDepth) continue;
 
     // Getting back to the surface we want to act on (PRD 9.6).
     if (item.surfaceId !== currentSurface.id) {
       const path = graph.pathTo(item.surfaceId, startId);
       if (!path) {
-        ctx.log(`No path back to ${item.surfaceId}; skipping`);
+        // Unreachable from the start surface: stop queueing work for it instead of
+        // logging once per queued action.
+        const dropped = frontier.dropSurface(item.surfaceId);
+        ctx.log(`No path back to ${item.surfaceId}; dropped ${dropped} queued action(s)`);
         continue;
       }
       currentSurface = await replayPath(ctx, path, currentSurface);
@@ -211,6 +216,28 @@ export async function runExplore(ctx: ExploreContext): Promise<ExploreResult> {
     });
 
     await enqueueFor(afterSurface, node.depth);
+
+    // Filling a field often leaves the screen fingerprint unchanged, so the button that
+    // consumes it (Apply, Submit, Search) looks "already tried". Re-queue those follow-up
+    // controls with a boost so a filled filter or form actually gets submitted.
+    if ((item.action.kind === "fill" || item.action.kind === "select") && observation.after === item.surfaceId) {
+      const followUps = (await target.actions(afterSurface)).filter(
+        (a) =>
+          a.kind === "click" &&
+          /apply|submit|save|update|filter|search|send|place order|add to cart|checkout|remove|clear/i.test(a.label),
+      );
+      for (const action of followUps) {
+        frontier.push({
+          surfaceId: afterSurface.id,
+          action,
+          depth: node.depth,
+          enqueuedAt: Date.now(),
+          // Run the consuming control right after the input, before another action can
+          // re-render the form and wipe the value that was just typed.
+          priority: 5000,
+        });
+      }
+    }
   }
 
   return { steps, surfaces: graph.nodesList().length, signals, stopReason };

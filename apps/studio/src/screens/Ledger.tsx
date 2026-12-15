@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type CSSProperties } from "react";
 import { ArrowLeft, BookOpen, Database, Gauge, Layers, Percent, Sparkles } from "lucide-react";
 import { api } from "@/api";
 import type { ModelCallView } from "@/types";
@@ -8,6 +8,12 @@ import { Card, CardDescription, CardHeader, CardTitle } from "@/components/ui/ca
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { GremlinMark } from "@/components/GremlinMark";
 import { cn } from "@/lib/utils";
+
+/** Stagger index for the rise-in entrance cascade. */
+const stagger = (i: number) => ({ "--i": i }) as CSSProperties;
+
+/** Theme-aware segment tones for the model-share bar. */
+const MODEL_TONES = ["var(--primer)", "var(--blueprint)", "var(--warning)", "var(--success)", "var(--chart-5)"];
 
 function StatCard({
   icon,
@@ -23,29 +29,29 @@ function StatCard({
   accent?: boolean;
 }) {
   return (
-    <Card className="gap-0 rounded-2xl border-foreground/12 py-4 shadow-none">
-      <div className="px-4">
+    <div className="rounded-2xl border border-foreground/10 bg-foreground/[0.035] p-1">
+      <div className="flex h-full flex-col rounded-[16px] border border-foreground/10 bg-card px-4 py-3.5">
         <div className="flex items-center gap-2">
           <span
             className={cn(
-              "flex size-6 shrink-0 items-center justify-center rounded-md ring-1",
-              accent ? "bg-primer text-ink ring-ink/60" : "bg-foreground text-background ring-foreground/20",
+              "flex size-6 shrink-0 items-center justify-center rounded-full border",
+              accent ? "border-ink/50 bg-primer text-ink" : "border-foreground/15 bg-foreground text-background",
             )}
           >
             {icon}
           </span>
           <span className="annotation truncate">{label}</span>
         </div>
-        <div className="mt-2.5 truncate font-display text-3xl leading-none font-semibold tabular-nums" title={value}>
+        <div className="mt-3 truncate font-display text-4xl leading-none font-semibold tabular-nums" title={value}>
           {value}
         </div>
         {sub && (
-          <div className="mt-1.5 truncate font-mono text-[10px] text-muted-foreground" title={sub}>
+          <div className="mt-2 truncate font-mono text-[10px] text-muted-foreground" title={sub}>
             {sub}
           </div>
         )}
       </div>
-    </Card>
+    </div>
   );
 }
 
@@ -89,7 +95,7 @@ export function Ledger({ runId, missing, onBack, onHome }: { runId: string; miss
                 The run isn't on this machine, so there are no model calls to show.
               </p>
             </div>
-            <Button onClick={onHome} className="rounded-lg">
+            <Button onClick={onHome} className="rounded-full px-4">
               <ArrowLeft /> Back to runs
             </Button>
           </Card>
@@ -100,20 +106,23 @@ export function Ledger({ runId, missing, onBack, onHome }: { runId: string; miss
 
   return (
     <main className="mx-auto flex w-full max-w-[1200px] flex-1 flex-col gap-6 px-4 py-6 sm:px-6">
-      <div>
-        <Button variant="ghost" size="sm" onClick={onBack} className="-ml-2 h-8 rounded-lg text-muted-foreground hover:text-foreground">
+      <div className="rise-in" style={stagger(0)}>
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={onBack}
+          className="h-8 rounded-full border-foreground/15 bg-card px-3 text-muted-foreground shadow-none transition-all duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] hover:-translate-x-px hover:border-foreground/35 hover:text-foreground active:translate-x-0"
+        >
           <ArrowLeft /> Back to run
         </Button>
       </div>
 
-      <div className="flex items-start justify-between gap-6">
+      <div className="rise-in flex items-start justify-between gap-6" style={stagger(1)}>
         <div>
           <div className="annotation mb-2 flex items-center gap-1.5">
             <BookOpen className="size-3.5" /> fig. 03 — model ledger
           </div>
-          <h1 className="font-display text-4xl leading-[0.95] font-semibold tracking-tight sm:text-5xl">
-            How the gremlin used the model.
-          </h1>
+          <h1 className="font-display text-4xl leading-[0.95] font-semibold tracking-tight sm:text-5xl">How the gremlin used the model.</h1>
           <p className="mt-2 max-w-[62ch] text-sm leading-relaxed text-muted-foreground">
             Every Brain request for run{" "}
             <span className="rounded-md border border-foreground/15 bg-card px-1.5 py-0.5 font-mono text-[11px] text-foreground">{runId}</span> — which
@@ -124,12 +133,12 @@ export function Ledger({ runId, missing, onBack, onHome }: { runId: string; miss
       </div>
 
       {error && (
-        <div role="alert" className="rounded-xl border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm text-destructive">
+        <div role="alert" className="rounded-xl border-2 border-destructive/40 bg-destructive/[0.06] px-4 py-3 text-sm text-destructive">
           {error}
         </div>
       )}
 
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="rise-in grid gap-3 sm:grid-cols-2 lg:grid-cols-4" style={stagger(2)}>
         <StatCard icon={<Sparkles className="size-3.5" />} value={String(stats.total)} label="model calls" sub="Brain requests this run" accent />
         <StatCard
           icon={<Gauge className="size-3.5" />}
@@ -152,7 +161,7 @@ export function Ledger({ runId, missing, onBack, onHome }: { runId: string; miss
       </div>
 
       {calls.length === 0 ? (
-        <Card className="rounded-2xl border-2 border-dashed border-foreground/20 bg-card/70 py-0 shadow-none">
+        <Card className="rise-in rounded-2xl border-2 border-dashed border-foreground/20 bg-card/70 py-0 shadow-none" style={stagger(3)}>
           <div className="flex flex-col gap-5 p-6 sm:flex-row sm:items-start">
             <GremlinMark mood="sleep" className="mark-shadow size-16 shrink-0 -rotate-3" />
             <div className="min-w-0 flex-1">
@@ -172,12 +181,8 @@ export function Ledger({ runId, missing, onBack, onHome }: { runId: string; miss
                 <span className="ml-auto hidden shrink-0 text-white/60 sm:inline">then release the gremlin again</span>
               </div>
               <div className="mt-3 flex flex-wrap items-center gap-2">
-                <Badge variant="outline" className="rounded-md border-foreground/15 bg-background/60 font-mono text-[10px] font-normal tracking-wide uppercase">
-                  fallback: code-only
-                </Badge>
-                <Badge variant="outline" className="rounded-md border-foreground/15 bg-background/60 font-mono text-[10px] font-normal tracking-wide uppercase">
-                  brain: off
-                </Badge>
+                <span className="chip">fallback: code-only</span>
+                <span className="chip">brain: off</span>
               </div>
             </div>
           </div>
@@ -185,19 +190,39 @@ export function Ledger({ runId, missing, onBack, onHome }: { runId: string; miss
       ) : (
         <>
           {stats.byModel.length > 1 && (
-            <div className="flex flex-wrap gap-2">
-              {stats.byModel.map(([model, count]) => (
-                <Badge key={model} variant="outline" className="rounded-md border-foreground/15 bg-card font-mono text-[11px] font-normal">
-                  {model}: {count} ({Math.round((count / stats.total) * 100)}%)
-                </Badge>
-              ))}
+            <div className="rise-in rounded-2xl border-2 border-foreground/12 bg-card p-4" style={stagger(3)}>
+              <div className="annotation mb-2 flex items-center justify-between gap-3">
+                <span>which model served the calls</span>
+                <span className="tabular-nums">{stats.total} calls</span>
+              </div>
+              <div className="flex h-3.5 w-full overflow-hidden rounded-full border border-foreground/15 bg-muted">
+                {stats.byModel.map(([model, count], i) => (
+                  <span
+                    key={model}
+                    title={`${model}: ${count}`}
+                    className="h-full border-r-2 border-card last:border-r-0"
+                    style={{ width: `${(count / stats.total) * 100}%`, background: MODEL_TONES[i % MODEL_TONES.length] }}
+                  />
+                ))}
+              </div>
+              <div className="mt-3 flex flex-wrap gap-x-5 gap-y-1.5">
+                {stats.byModel.map(([model, count], i) => (
+                  <span key={model} className="inline-flex items-center gap-1.5 font-mono text-[11px]">
+                    <span aria-hidden className="size-2.5 rounded-[3px]" style={{ background: MODEL_TONES[i % MODEL_TONES.length] }} />
+                    <span className="text-foreground">{model}</span>
+                    <span className="text-muted-foreground tabular-nums">
+                      {count} ({Math.round((count / stats.total) * 100)}%)
+                    </span>
+                  </span>
+                ))}
+              </div>
             </div>
           )}
-          <Card className="gap-0 overflow-hidden rounded-2xl border-foreground/12 py-0 shadow-none">
+          <Card className="rise-in gap-0 overflow-hidden rounded-2xl border-2 border-foreground/12 py-0 shadow-none" style={stagger(4)}>
             <div className="overflow-x-auto">
               <Table>
                 <TableHeader>
-                  <TableRow className="border-b bg-muted/50 hover:bg-muted/50">
+                  <TableRow className="border-b-2 border-foreground/10 bg-muted/50 hover:bg-muted/50">
                     <TableHead className="annotation h-9">task</TableHead>
                     <TableHead className="annotation h-9">served by</TableHead>
                     <TableHead className="annotation h-9 text-right">prompt tokens</TableHead>
@@ -209,7 +234,7 @@ export function Ledger({ runId, missing, onBack, onHome }: { runId: string; miss
                 </TableHeader>
                 <TableBody>
                   {calls.map((c) => (
-                    <TableRow key={c.id} className="border-b border-dashed border-foreground/10 hover:bg-primer/15">
+                    <TableRow key={c.id} className="border-b border-dashed border-foreground/10 transition-colors duration-200 hover:bg-primer/15">
                       <TableCell className="font-mono text-[11.5px]">{c.task}</TableCell>
                       <TableCell className="font-mono text-[11.5px]">{c.servedModel ?? "—"}</TableCell>
                       <TableCell className="text-right font-mono text-[12px] tabular-nums">{c.promptTokens ?? "—"}</TableCell>
@@ -218,7 +243,7 @@ export function Ledger({ runId, missing, onBack, onHome }: { runId: string; miss
                       <TableCell className="text-right font-mono text-[12px] tabular-nums">{c.tokensPerSec ?? "—"}</TableCell>
                       <TableCell>
                         {c.cached ? (
-                          <Badge className="rounded-md border border-ink/20 bg-primer font-mono text-[10px] font-medium text-ink hover:bg-primer">cached</Badge>
+                          <Badge className="rounded-full border border-ink/20 bg-primer px-2 font-mono text-[10px] font-medium text-ink hover:bg-primer">cached</Badge>
                         ) : (
                           <span className="font-mono text-[11px] text-muted-foreground">no</span>
                         )}

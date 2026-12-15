@@ -91,6 +91,8 @@ export const SETTLE_INIT_SCRIPT = `
     interactions: g.interactions.slice(),
     domNodes: document.querySelectorAll("*").length,
     textLength: (document.body && (document.body.innerText || document.body.textContent) || "").replace(/\\s+/g, " ").trim().length,
+    invalidSubmit: Boolean(g.invalidSubmit),
+    submitCount: g.submitCount || 0,
   });
 })();
 `;

@@ -48,9 +48,14 @@ export function Inspector({ step, finding, signals, logs, onVerdict, onReplay, r
     const stampedAt = finding.verdict ? new Date(finding.verdict.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : null;
     return (
       <div className="flex h-full min-h-0 flex-col">
-        <div className="flex items-center justify-between gap-2 border-b px-4 py-3">
-          <span className="rounded-md border border-foreground/15 bg-background/60 px-2 py-1 font-mono text-[11px] font-medium text-foreground">{finding.id}</span>
-          <div className="flex items-center gap-1.5">
+        <div className="flex items-center justify-between gap-2 border-b border-dashed border-foreground/15 px-4 py-2.5">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <span className="panel-tab shrink-0">03</span>
+            <span className="truncate rounded-md border border-foreground/15 bg-background/60 px-2 py-1 font-mono text-[11px] font-medium text-foreground">
+              {finding.id}
+            </span>
+          </div>
+          <div className="flex shrink-0 items-center gap-1.5">
             <Badge variant="outline" className={cn("rounded-md font-mono text-[10px] tracking-wide uppercase", severityClass(finding.severity))}>
               {finding.severity}
             </Badge>
@@ -63,13 +68,13 @@ export function Inspector({ step, finding, signals, logs, onVerdict, onReplay, r
         <ScrollArea className="min-h-0 flex-1">
           <div className="space-y-4 p-4">
             <div>
-              <h3 className="text-[15px] leading-snug font-semibold [overflow-wrap:anywhere]">{finding.title}</h3>
+              <h3 className="text-[16px] leading-snug font-semibold [overflow-wrap:anywhere]">{finding.title}</h3>
               <p className="annotation mt-1.5">
                 confidence {Math.round(finding.confidence * 100)}% · {finding.category}
               </p>
               {finding.repro && (
-                <div className="mt-2.5 flex items-center gap-2 rounded-lg border border-foreground/15 bg-background/60 px-2.5 py-2 text-xs">
-                  <span className="flex size-6 shrink-0 items-center justify-center rounded-md bg-foreground text-background">
+                <div className="mt-2.5 flex items-center gap-2.5 rounded-xl border-2 border-foreground/12 bg-background/60 px-3 py-2 text-xs">
+                  <span className="flex size-6 shrink-0 items-center justify-center rounded-full border border-ink/40 bg-primer text-ink">
                     <RotateCw className="size-3" />
                   </span>
                   <span className="tabular-nums">
@@ -100,14 +105,16 @@ export function Inspector({ step, finding, signals, logs, onVerdict, onReplay, r
             </div>
 
             <div className="grid gap-2.5">
-              <div className="rounded-xl border border-foreground/12 bg-background/60 p-2.5">
-                <div className="annotation mb-1 flex items-center gap-1.5">
-                  <CheckCircle2 className="size-3.5 text-success" /> expected
+              <div className="relative rounded-xl border-2 border-success/30 bg-success/[0.05] py-2.5 pr-3 pl-4">
+                <span aria-hidden className="absolute inset-y-2 left-0 w-1.5 rounded-r-full bg-success" />
+                <div className="annotation mb-1 flex items-center gap-1.5 text-success!">
+                  <CheckCircle2 className="size-3.5" /> expected
                 </div>
                 <p className="text-[13px] leading-relaxed [overflow-wrap:anywhere]">{finding.expected}</p>
               </div>
-              <div className="rounded-xl border border-destructive/25 bg-destructive/[0.045] p-2.5">
-                <div className="annotation mb-1 flex items-center gap-1.5 !text-destructive">
+              <div className="relative rounded-xl border-2 border-destructive/30 bg-destructive/[0.05] py-2.5 pr-3 pl-4">
+                <span aria-hidden className="absolute inset-y-2 left-0 w-1.5 rounded-r-full bg-destructive" />
+                <div className="annotation mb-1 flex items-center gap-1.5 text-destructive!">
                   <TriangleAlert className="size-3.5" /> what happened
                 </div>
                 <p className="text-[13px] leading-relaxed [overflow-wrap:anywhere]">{finding.actual}</p>
@@ -121,7 +128,7 @@ export function Inspector({ step, finding, signals, logs, onVerdict, onReplay, r
               <ol className="space-y-1.5 text-[13px]">
                 {finding.steps.map((s, i) => (
                   <li key={i} className="flex gap-2.5">
-                    <span className="mt-px flex size-5 shrink-0 items-center justify-center rounded-md bg-primer font-mono text-[10.5px] font-bold text-ink ring-1 ring-ink/60">
+                    <span className="mt-px flex size-5 shrink-0 items-center justify-center rounded-full border border-ink/50 bg-primer font-mono text-[10.5px] font-bold text-ink">
                       {i + 1}
                     </span>
                     <span className="min-w-0 leading-snug [overflow-wrap:anywhere]">{s}</span>
@@ -139,55 +146,64 @@ export function Inspector({ step, finding, signals, logs, onVerdict, onReplay, r
                   size="sm"
                   variant="outline"
                   className={cn(
-                    "h-9 justify-start gap-1 rounded-lg border-foreground/15 bg-background/60 px-2 text-[13px] shadow-none",
-                    decided === "bug" &&
-                      "border-destructive bg-destructive text-destructive-foreground hover:bg-destructive/90 hover:text-destructive-foreground dark:border-destructive dark:bg-destructive/60 dark:text-destructive-foreground dark:hover:bg-destructive/50 dark:hover:text-destructive-foreground",
+                    "h-10 justify-start gap-1.5 rounded-xl border-2 px-3 text-[13px] font-medium shadow-none transition-all duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] active:translate-y-px",
+                    decided === "bug"
+                      ? "border-destructive bg-destructive text-destructive-foreground hover:bg-destructive/90 hover:text-destructive-foreground dark:border-destructive dark:bg-destructive/60 dark:text-destructive-foreground dark:hover:bg-destructive/50 dark:hover:text-destructive-foreground"
+                      : "border-foreground/15 bg-background/60 hover:border-foreground/40 hover:bg-card",
                   )}
                   onClick={() => onVerdict("bug")}
                 >
-                  <CheckCircle2 /> Confirm bug <kbd className="ml-auto font-mono text-[10px] opacity-60">B</kbd>
+                  <CheckCircle2 /> Confirm bug <kbd className="keycap ml-auto">B</kbd>
                 </Button>
                 <Button
                   size="sm"
                   variant="outline"
                   className={cn(
-                    "h-9 justify-start gap-1 rounded-lg border-foreground/15 bg-background/60 px-2 text-[13px] shadow-none",
-                    decided === "not-a-bug" &&
-                      "border-success bg-success text-white hover:bg-success/90 hover:text-white dark:border-success dark:bg-success dark:text-ink dark:hover:bg-success/90 dark:hover:text-ink",
+                    "h-10 justify-start gap-1.5 rounded-xl border-2 px-3 text-[13px] font-medium shadow-none transition-all duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] active:translate-y-px",
+                    decided === "not-a-bug"
+                      ? "border-success bg-success text-white hover:bg-success/90 hover:text-white dark:border-success dark:bg-success dark:text-ink dark:hover:bg-success/90 dark:hover:text-ink"
+                      : "border-foreground/15 bg-background/60 hover:border-foreground/40 hover:bg-card",
                   )}
                   onClick={() => onVerdict("not-a-bug")}
                 >
-                  <CircleSlash /> Clear <kbd className="ml-auto font-mono text-[10px] opacity-60">C</kbd>
+                  <CircleSlash /> Clear <kbd className="keycap ml-auto">C</kbd>
                 </Button>
                 <Button
                   size="sm"
                   variant="outline"
                   className={cn(
-                    "h-9 justify-start gap-1 rounded-lg border-foreground/15 bg-background/60 px-2 text-[13px] shadow-none",
-                    decided === "duplicate" &&
-                      "border-foreground bg-foreground text-background hover:bg-foreground/90 hover:text-background dark:border-foreground dark:bg-foreground dark:text-background dark:hover:bg-foreground/90 dark:hover:text-background",
+                    "h-10 justify-start gap-1.5 rounded-xl border-2 px-3 text-[13px] font-medium shadow-none transition-all duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] active:translate-y-px",
+                    decided === "duplicate"
+                      ? "border-foreground bg-foreground text-background hover:bg-foreground/90 hover:text-background dark:border-foreground dark:bg-foreground dark:text-background dark:hover:bg-foreground/90 dark:hover:text-background"
+                      : "border-foreground/15 bg-background/60 hover:border-foreground/40 hover:bg-card",
                   )}
                   onClick={() => onVerdict("duplicate")}
                 >
-                  <SquareStack /> Mark duplicate <kbd className="ml-auto font-mono text-[10px] opacity-60">D</kbd>
+                  <SquareStack /> Mark duplicate <kbd className="keycap ml-auto">D</kbd>
                 </Button>
                 <Button
                   size="sm"
                   variant="outline"
                   className={cn(
-                    "h-9 justify-start gap-1 rounded-lg border-foreground/15 bg-background/60 px-2 text-[13px] shadow-none",
-                    decided === "needs-info" &&
-                      "border-foreground bg-foreground text-background hover:bg-foreground/90 hover:text-background dark:border-foreground dark:bg-foreground dark:text-background dark:hover:bg-foreground/90 dark:hover:text-background",
+                    "h-10 justify-start gap-1.5 rounded-xl border-2 px-3 text-[13px] font-medium shadow-none transition-all duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] active:translate-y-px",
+                    decided === "needs-info"
+                      ? "border-foreground bg-foreground text-background hover:bg-foreground/90 hover:text-background dark:border-foreground dark:bg-foreground dark:text-background dark:hover:bg-foreground/90 dark:hover:text-background"
+                      : "border-foreground/15 bg-background/60 hover:border-foreground/40 hover:bg-card",
                   )}
                   onClick={() => onVerdict("needs-info")}
                 >
-                  <HelpCircle /> Needs info <kbd className="ml-auto font-mono text-[10px] opacity-60">N</kbd>
+                  <HelpCircle /> Needs info <kbd className="keycap ml-auto">N</kbd>
                 </Button>
               </div>
 
               <div className="mt-3 flex items-center gap-2">
-                <Button size="sm" variant="secondary" className="h-9 rounded-lg" onClick={onReplay}>
-                  <RotateCw /> Replay reproduction <kbd className="ml-auto font-mono text-[10px] opacity-60">R</kbd>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  className="h-10 rounded-full px-4 transition-all duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] active:translate-y-px"
+                  onClick={onReplay}
+                >
+                  <RotateCw /> Replay reproduction <kbd className="keycap ml-1.5">R</kbd>
                 </Button>
                 {replayState && <span className="truncate font-mono text-[11px] text-muted-foreground">{replayState}</span>}
               </div>
@@ -227,14 +243,19 @@ export function Inspector({ step, finding, signals, logs, onVerdict, onReplay, r
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="flex items-center justify-between border-b px-4 py-3">
-        <div className="flex items-center gap-2">
-          <span className="flex size-6 items-center justify-center rounded-md bg-foreground text-background">
-            <Activity className="size-3.5" />
+      <div className="flex items-center justify-between gap-2 border-b border-dashed border-foreground/15 px-4 py-2.5">
+        <div className="flex items-center gap-2.5">
+          <span className="panel-tab">03</span>
+          <span className="flex items-center gap-1.5 font-display text-xl leading-none font-semibold">
+            <Activity className="size-4 text-muted-foreground" />
+            Inspector
           </span>
-          <span className="font-display text-xl leading-none font-semibold">Inspector</span>
         </div>
-        {step && <span className="rounded-md border border-foreground/15 bg-background/60 px-2 py-1 font-mono text-[11px] text-muted-foreground">{step.stepId}</span>}
+        {step && (
+          <span className="truncate rounded-md border border-foreground/15 bg-background/60 px-2 py-1 font-mono text-[11px] text-muted-foreground">
+            {step.stepId}
+          </span>
+        )}
       </div>
 
       {!step ? (
@@ -259,17 +280,17 @@ export function Inspector({ step, finding, signals, logs, onVerdict, onReplay, r
             </dl>
           </div>
           <Tabs value={tab} onValueChange={setTab} className="flex min-h-0 flex-1 flex-col gap-0">
-            <TabsList className="mx-4 mt-3 w-fit rounded-lg border border-foreground/10 bg-muted/60 p-1">
-              <TabsTrigger value="signals" className="gap-1.5 rounded-md px-2.5 text-xs">
+            <TabsList className="mx-4 mt-3 w-fit rounded-full border border-foreground/10 bg-muted/60 p-1">
+              <TabsTrigger value="signals" className="gap-1.5 rounded-full px-3 text-xs">
                 <TriangleAlert className="size-3.5" /> Signals
-                <Badge variant="secondary" className="h-4 rounded px-1 font-mono text-[10px] tabular-nums">
+                <Badge variant="secondary" className="h-4 rounded-full px-1 font-mono text-[10px] tabular-nums">
                   {stepSignals.length}
                 </Badge>
               </TabsTrigger>
-              <TabsTrigger value="log" className="gap-1.5 rounded-md px-2.5 text-xs">
+              <TabsTrigger value="log" className="gap-1.5 rounded-full px-3 text-xs">
                 <ScrollText className="size-3.5" /> Log
               </TabsTrigger>
-              <TabsTrigger value="timing" className="gap-1.5 rounded-md px-2.5 text-xs">
+              <TabsTrigger value="timing" className="gap-1.5 rounded-full px-3 text-xs">
                 <History className="size-3.5" /> Timing
               </TabsTrigger>
             </TabsList>
@@ -280,13 +301,14 @@ export function Inspector({ step, finding, signals, logs, onVerdict, onReplay, r
                     <p className="text-[13px] text-muted-foreground">No signals on this step. A quiet step is a good step.</p>
                   ) : (
                     stepSignals.map((s) => (
-                      <div
-                        key={s.id}
-                        className={cn(
-                          "rounded-lg border border-l-[3px] border-foreground/12 bg-background/60 p-2.5",
-                          s.category === "error" || s.category === "crash" ? "border-l-destructive" : "border-l-warning",
-                        )}
-                      >
+                      <div key={s.id} className="relative rounded-lg border-2 border-foreground/10 bg-background/60 py-2.5 pr-3 pl-4">
+                        <span
+                          aria-hidden
+                          className={cn(
+                            "absolute inset-y-2 left-0 w-1.5 rounded-r-full",
+                            s.category === "error" || s.category === "crash" ? "bg-destructive" : "bg-warning",
+                          )}
+                        />
                         <div className="font-mono text-[10.5px] font-bold tracking-wide uppercase">{s.detector}</div>
                         <div className="mt-1 text-[13px] [overflow-wrap:anywhere]">{s.message}</div>
                       </div>
@@ -305,7 +327,7 @@ export function Inspector({ step, finding, signals, logs, onVerdict, onReplay, r
                       { label: "step total", value: `${step.durationMs} ms`, hint: "wall clock" },
                       { label: "settle wait", value: `${step.settleMs} ms`, hint: "quiet network" },
                     ].map((s) => (
-                      <div key={s.label} className="rounded-xl border border-foreground/12 bg-background/60 p-3">
+                      <div key={s.label} className="rounded-xl border-2 border-foreground/12 bg-background/60 p-3">
                         <dt className="annotation">{s.label}</dt>
                         <dd className="mt-1.5 font-display text-2xl leading-none font-semibold tabular-nums">{s.value}</dd>
                         <dd className="mt-1 font-mono text-[10px] text-muted-foreground">{s.hint}</dd>

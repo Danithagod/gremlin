@@ -5,7 +5,22 @@ const view = document.getElementById("view");
 const dialog = document.getElementById("product-dialog");
 const cartCount = document.getElementById("cart-count");
 
-const bugsOn = () => new URLSearchParams(location.search).get("bugs") !== "off";
+// ?bugs=off must survive SPA navigation (internal links drop the query string).
+try {
+  const bugsParam = new URLSearchParams(location.search).get("bugs");
+  if (bugsParam === "off") sessionStorage.setItem("gremlin-bugs-off", "1");
+  if (bugsParam === "on") sessionStorage.removeItem("gremlin-bugs-off");
+} catch {
+  /* storage unavailable */
+}
+const bugsOn = () => {
+  if (new URLSearchParams(location.search).get("bugs") === "off") return false;
+  try {
+    return sessionStorage.getItem("gremlin-bugs-off") !== "1";
+  } catch {
+    return true;
+  }
+};
 
 // With bugs off, the footer "Shipping" link must point at a page that exists (B14 fix).
 if (!bugsOn()) {
@@ -18,7 +33,9 @@ const state = { products: [], q: "", category: "", maxPrice: "", lastOrder: null
 const CATEGORIES = ["", "shoes", "home", "stationery", "outdoor", "clearance"];
 
 async function api(path, opts) {
-  const res = await fetch(path, {
+  // The server reads ?bugs=off per request too (e.g. B02's quantity-zero 500).
+  const url = bugsOn() ? path : `${path}${path.includes("?") ? "&" : "?"}bugs=off`;
+  const res = await fetch(url, {
     headers: { "content-type": "application/json" },
     ...opts,
     body: opts?.body ? JSON.stringify(opts.body) : undefined,
@@ -63,7 +80,7 @@ function productCard(p) {
     : `<div class="emoji" aria-hidden="true">${p.emoji}</div>`;
   card.innerHTML = `
     ${media}
-    <h3${p.name.length > 60 ? ' class="long-name"' : ""}>${p.name}</h3>
+    <h3${bugsOn() && p.name.length > 60 ? ' class="long-name"' : ""}>${p.name}</h3>
     <p class="muted">${p.blurb}</p>
     <div class="row"><span class="price">$${p.price}</span>
     <button class="details" data-id="${p.id}">View details</button></div>`;
@@ -79,7 +96,7 @@ function renderProducts() {
       </label>
       <label>Category
         <select id="category">
-          ${CATEGORIES.map((c) => `<option value="${c}">${c === "" ? "All categories" : c}</option>`).join("")}
+          ${CATEGORIES.map((c) => `<option value="${c}"${c === state.category ? " selected" : ""}>${c === "" ? "All categories" : c}</option>`).join("")}
         </select>
       </label>
       <label>Max price
@@ -131,10 +148,11 @@ function renderProducts() {
     await loadProducts();
     renderProducts();
   });
-  view.querySelector("#clear-filters").addEventListener("click", () => {
+  view.querySelector("#clear-filters").addEventListener("click", async () => {
     state.q = "";
     state.category = "";
     state.maxPrice = "";
+    await loadProducts();
     renderProducts();
   });
   for (const btn of view.querySelectorAll("button.details")) {
@@ -157,7 +175,7 @@ async function openProductDialog(id) {
     <p class="price">$${product.price}</p>
     <div class="row">
       <button id="add-to-cart" class="primary" data-id="${product.id}">Add to cart</button>
-      ${product.category === "outdoor" ? `<button class="icon-btn" id="fav" title="">★</button>` : ""}
+      ${bugsOn() && product.category === "outdoor" ? `<button class="icon-btn" id="fav" title="">★</button>` : ""}
       <button id="close-dialog">Close</button>
     </div>`;
   dialog.showModal();
@@ -236,8 +254,17 @@ async function renderCart() {
   }
   const coupon = view.querySelector("#apply-coupon");
   if (coupon) {
-    // B03 (in M2): the coupon button does nothing at all.
-    coupon.addEventListener("click", () => {});
+    if (bugsOn()) {
+      // B03 (in M2): the coupon button does nothing at all.
+      coupon.addEventListener("click", () => {});
+    } else {
+      coupon.addEventListener("click", () => {
+        const msg = document.createElement("p");
+        msg.className = "msg";
+        msg.textContent = "Coupon applied: 10% off";
+        view.append(msg);
+      });
+    }
   }
 }
 
@@ -245,7 +272,7 @@ async function renderCart() {
 function renderCheckout() {
   view.innerHTML = `
     <h1>Checkout</h1>
-    <form id="checkout-form" class="form" novalidate>
+    <form id="checkout-form" class="form"${bugsOn() ? " novalidate" : ""}>
       <label>Full name <input name="name" required /></label>
       <label>Email <input name="email" type="email" required /></label>
       <label>Address <textarea name="address" required></textarea></label>
@@ -253,15 +280,19 @@ function renderCheckout() {
       <p id="checkout-error" class="error-text" hidden></p>
     </form>`;
   const form = view.querySelector("#checkout-form");
+  let submitting = false;
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
     // B08: nothing stops a second click while the first order is still in flight.
+    if (!bugsOn() && submitting) return;
+    submitting = true;
     const data = Object.fromEntries(new FormData(form));
     try {
       const { order } = await api("/api/orders", { method: "POST", body: data });
       history.pushState({}, "", "/confirmation");
       renderConfirmation(order);
     } catch (err) {
+      submitting = false;
       const box = view.querySelector("#checkout-error");
       box.hidden = false;
       box.textContent = err.message;
@@ -320,6 +351,10 @@ const routes = {
       const order = state.lastOrder;
       const total = order.lines.reduce((n, l) => n + l.price * l.qty, 0);
       view.innerHTML = `<h1>Order ${order.id}</h1><p>Total: $${total}</p>`;
+      return;
+    }
+    if (state.lastOrder) {
+      renderConfirmation(state.lastOrder);
       return;
     }
     view.innerHTML = `<h1>Confirmation</h1><p class="muted">No recent order.</p>`;

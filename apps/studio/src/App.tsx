@@ -3,6 +3,7 @@ import { Moon, Sun } from "lucide-react";
 import { Toaster } from "@/components/ui/sonner";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { GremlinMark } from "@/components/GremlinMark";
+import { cn } from "@/lib/utils";
 import { api } from "./api";
 import { Launch } from "./screens/Launch";
 import { Run } from "./screens/Run";
@@ -86,32 +87,60 @@ export default function App() {
         <div className="mx-auto flex h-14 w-full max-w-[1600px] items-center gap-3 px-4 sm:px-6">
           <button
             onClick={() => setView({ kind: "launch" })}
-            className="gremlin-hover group flex items-center gap-2.5 rounded-lg outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+            className="gremlin-hover group -ml-1 flex items-center gap-2.5 rounded-xl px-1 py-1 outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
             aria-label="Gremlin — back to launch"
           >
-            <GremlinMark className="mark-shadow size-8 -rotate-3 transition-transform duration-200 group-hover:rotate-0" />
-            <span className="font-display text-[26px] leading-none font-semibold tracking-tight">Gremlin</span>
+            <GremlinMark className="mark-shadow size-8 -rotate-3 transition-transform duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:rotate-3 group-hover:scale-105" />
+            <span className="flex flex-col items-start leading-none">
+              <span className="font-display text-[25px] leading-[0.9] font-semibold tracking-tight">Gremlin</span>
+              <span className="annotation mt-0.5 text-[9px] tracking-[0.24em]">studio</span>
+            </span>
           </button>
 
-          <span aria-hidden className="mx-1 hidden h-5 w-px bg-border sm:block" />
-          <span className="hidden items-center gap-1.5 text-[13px] text-muted-foreground md:flex">
-            exploratory tester for web apps
-          </span>
-          <span className="annotation hidden rounded-full border border-foreground/15 bg-card px-2 py-1 lg:inline">mischief, verified</span>
+          <span aria-hidden className="mx-1 hidden h-6 w-px bg-border sm:block" />
+          <span className="hidden items-center text-[13px] text-muted-foreground md:flex">exploratory tester for web apps</span>
 
-          <div className="ml-auto flex items-center gap-2">
+          <div className="ml-auto flex items-center gap-2.5">
+            <span className="chip hidden lg:inline-flex">
+              <span aria-hidden className="size-1.5 rounded-full bg-primer ring-1 ring-ink" />
+              mischief, verified
+            </span>
             <Tooltip>
               <TooltipTrigger asChild>
-                <button
-                  type="button"
-                  aria-label="Toggle light or dark theme"
-                  onClick={() => setDark((d) => !d)}
-                  className="flex size-9 items-center justify-center rounded-lg border border-foreground/15 bg-card text-foreground transition-all outline-none hover:border-foreground/40 hover:bg-accent focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 active:translate-y-px"
+                <div
+                  role="group"
+                  aria-label="Shift"
+                  className="flex items-center gap-0.5 rounded-full border border-foreground/15 bg-card p-0.5"
                 >
-                  {dark ? <Sun className="size-4" /> : <Moon className="size-4" />}
-                </button>
+                  <button
+                    type="button"
+                    aria-label="Day shift"
+                    aria-pressed={!dark}
+                    onClick={() => setDark(false)}
+                    className={cn(
+                      "flex h-7 items-center gap-1.5 rounded-full px-2.5 font-mono text-[10px] tracking-[0.12em] uppercase transition-all duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] outline-none focus-visible:ring-2 focus-visible:ring-ring active:scale-95",
+                      !dark ? "bg-foreground text-background" : "text-muted-foreground hover:text-foreground",
+                    )}
+                  >
+                    <Sun className="size-3.5" />
+                    <span className="hidden sm:inline">day</span>
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Night shift"
+                    aria-pressed={dark}
+                    onClick={() => setDark(true)}
+                    className={cn(
+                      "flex h-7 items-center gap-1.5 rounded-full px-2.5 font-mono text-[10px] tracking-[0.12em] uppercase transition-all duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] outline-none focus-visible:ring-2 focus-visible:ring-ring active:scale-95",
+                      dark ? "bg-foreground text-background" : "text-muted-foreground hover:text-foreground",
+                    )}
+                  >
+                    <Moon className="size-3.5" />
+                    <span className="hidden sm:inline">night</span>
+                  </button>
+                </div>
               </TooltipTrigger>
-              <TooltipContent side="bottom">{dark ? "Day shift" : "Night shift"}</TooltipContent>
+              <TooltipContent side="bottom">{dark ? "Switch to day shift" : "Switch to night shift"}</TooltipContent>
             </Tooltip>
           </div>
         </div>

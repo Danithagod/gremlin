@@ -145,9 +145,9 @@ program
         redact(
           `\nRun ${result.runId} finished (${result.stopReason}) in ${(result.durationMs / 1000).toFixed(1)}s.\n` +
             `  Surfaces: ${result.explore?.surfaces ?? 0}\n` +
-            `  Steps: ${result.explore?.steps ?? 0}\n` +
+            `  Steps: ${(result.explore?.steps ?? 0) + (result.mission?.steps ?? 0)}${result.mission ? ` (mission ${result.mission.steps})` : ""}\n` +
             `  Signals: ${result.signals.length}\n` +
-            `  Findings: triage lands in M2. Run folder: ${store.root}`,
+            `  Findings: ${result.findings.length} (${result.findings.filter((f) => f.status === "confirmed").length} confirmed). Run folder: ${store.root}`,
         ),
       );
     } catch (err) {
@@ -244,7 +244,7 @@ program
     try {
       const config: RunConfig = {
         url: shop.url,
-        modes: ["explore", "chaos", "soak"],
+        modes: ["explore", "mission", "chaos", "soak"],
         budgets: defaultBudgets({
           steps: Number(opts.steps ?? 140),
           timeMs: parseDuration(String(opts.time ?? "6m")),
@@ -288,7 +288,7 @@ program
           unexpected,
           durationMs: result.durationMs,
           modelCalls: brain.ledger().length,
-          steps: result.explore?.steps ?? 0,
+          steps: (result.explore?.steps ?? 0) + (result.mission?.steps ?? 0),
         }),
       );
       console.log(`\nRun folder: ${store.root}`);

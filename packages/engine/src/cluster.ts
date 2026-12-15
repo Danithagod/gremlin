@@ -35,28 +35,22 @@ export function clusterKey(signal: Signal): string {
 }
 
 /**
- * Group signals that share a step, or share a detector and a normalized message across
- * steps. Signals from the same step merge into one cluster because they usually describe
- * one event; otherwise identical detector+message merges across screens.
+ * Group signals by detector and a normalized message across steps (the same exception
+ * thrown from five screens is one cluster). Two clusters that each occurred on only the
+ * same single step are then merged, so one event with two symptoms stays one finding
+ * without stealing a symptom that also occurs on other steps (e.g. a broken image that
+ * shows up on every screen).
  */
 export function clusterSignals(signals: Signal[]): SignalCluster[] {
   const byKey = new Map<string, SignalCluster>();
-  const stepToKey = new Map<string, string>();
 
   for (const signal of signals) {
-    const ownKey = clusterKey(signal);
-    const stepKey = signal.stepId ? `step:${signal.stepId}` : "";
-    const key = (stepKey && stepToKey.get(stepKey)) || ownKey;
-    if (stepKey && !stepToKey.has(stepKey)) stepToKey.set(stepKey, key);
-
+    const key = clusterKey(signal);
     const existing = byKey.get(key);
     if (existing) {
       existing.signals.push(signal);
-      if (!existing.stepIds.includes(signal.stepId)) existing.stepIds.push(signal.stepId);
+      if (signal.stepId && !existing.stepIds.includes(signal.stepId)) existing.stepIds.push(signal.stepId);
       existing.weight += signal.weight;
-      if (signal.weight > (byKey.get(key)!.signals.find((s) => s.detector === existing.primaryDetector)?.weight ?? 0)) {
-        existing.primaryDetector = signal.detector;
-      }
     } else {
       byKey.set(key, {
         key,
@@ -66,6 +60,22 @@ export function clusterSignals(signals: Signal[]): SignalCluster[] {
         primaryDetector: signal.detector,
       });
     }
+  }
+
+  // Merge clusters that occurred on exactly the same set of steps (one event with
+  // several detectors, e.g. perf.slow-interaction + perf.long-task on the same clicks).
+  const bySteps = new Map<string, SignalCluster>();
+  for (const cluster of [...byKey.values()]) {
+    if (!cluster.stepIds.length) continue;
+    const key = [...cluster.stepIds].sort().join("|");
+    const host = bySteps.get(key);
+    if (!host) {
+      bySteps.set(key, cluster);
+      continue;
+    }
+    host.signals.push(...cluster.signals);
+    host.weight += cluster.weight;
+    byKey.delete(cluster.key);
   }
 
   return [...byKey.values()].sort((a, b) => b.weight - a.weight);

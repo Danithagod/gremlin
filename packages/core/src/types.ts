@@ -171,6 +171,8 @@ export interface WebActionPayload {
   href?: string;
   /** Set on viewport-swing reloads, so the action replays at the same size */
   viewport?: { width: number; height: number };
+  /** Set on chaos double-submit actions: two clicks dispatched back to back */
+  doubleClick?: boolean;
 }
 
 // ---------------------------------------------------------------------------

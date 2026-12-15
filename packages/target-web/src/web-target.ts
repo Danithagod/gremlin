@@ -301,10 +301,32 @@ export class WebTarget implements Target {
     // clicking a link to the page you are already on is navigation, not a dead control.
     const clickRole = (action.payload as { elementRole?: string }).elementRole;
     if (action.kind === "click" && !actError && (clickRole === "button" || clickRole === "switch" || clickRole === "checkbox" || clickRole === "tab" || clickRole === "menuitem")) {
+      // A submit button whose form fails native constraint validation is not a dead
+      // control: the browser blocked submission on purpose and showed a validation hint.
+      let blockedByValidation = false;
+      if (payload.locator) {
+        try {
+          // Short timeout: after a click the element may be gone (dialog closed, navigated),
+          // and the default 30 s wait here would stall every such step.
+          blockedByValidation = await resolveLocator(page, payload.locator)
+            .evaluate(
+              (el) => {
+                const button = el as HTMLButtonElement;
+                return Boolean(button.form && typeof button.form.checkValidity === "function" && !button.form.checkValidity());
+              },
+              undefined,
+              { timeout: 500 },
+            )
+            .catch(() => false);
+        } catch {
+          /* element gone or not a form control */
+        }
+      }
       const urlNow = page.url();
       const beforeText = this.lastTextLength ?? -1;
       const beforeDom = this.lastDomNodes ?? -1;
       const noChange =
+        !blockedByValidation &&
         urlNow === this.lastUrl &&
         state.domNodes === beforeDom &&
         state.textLength === beforeText &&
@@ -339,11 +361,13 @@ export class WebTarget implements Target {
       /* ignore */
     }
 
-    const signals: Signal[] = this.detectors.drain(Date.now() - this.startAt);
-    for (const s of signals) this.opts.emit({ type: "signal.raised", signal: s });
-
+    // Observe first so axe checks the screen the step landed on, and run it before the
+    // drain so accessibility signals belong to this step's observation (not just events).
     const after = await this.observe();
     await this.runA11yChecks();
+
+    const signals: Signal[] = this.detectors.drain(Date.now() - this.startAt);
+    for (const s of signals) this.opts.emit({ type: "signal.raised", signal: s });
 
     return {
       stepId,
@@ -368,6 +392,11 @@ export class WebTarget implements Target {
       case "click": {
         if (payload.href) return; // external: recorded, never followed
         const loc = resolveLocator(page, payload.locator);
+        if (payload.doubleClick) {
+          // Chaos double-submit: a real double-click fires two click events back to back.
+          await loc.dblclick({ timeout: 5000 });
+          return;
+        }
         await loc.click({ timeout: 5000 });
         return;
       }
@@ -475,15 +504,27 @@ export class WebTarget implements Target {
     try {
       await this.cdp.send("Performance.enable");
       await this.cdp.send("HeapProfiler.enable");
+      // Collect garbage first (a few ms) so detached-but-unreachable DOM nodes and their
+      // listeners are not mistaken for a leak. Real leaks stay reachable and still count.
       await this.cdp.send("HeapProfiler.collectGarbage");
     } catch {
       /* metrics may be unavailable mid-navigation */
     }
-    const { metrics } = await this.cdp.send("Performance.getMetrics");
+    let metrics: { name: string; value: number }[] = [];
+    try {
+      const result = await Promise.race([
+        this.cdp.send("Performance.getMetrics").then((r) => r as { metrics: { name: string; value: number }[] }),
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), 3000)),
+      ]);
+      if (result) metrics = result.metrics;
+    } catch {
+      /* ignore */
+    }
     const pick = (name: string) => metrics.find((m) => m.name === name)?.value ?? 0;
+    const domNodes = metrics.length ? pick("Nodes") : await page.evaluate(() => document.querySelectorAll("*").length).catch(() => 0);
     return {
       heapMB: Number((pick("JSHeapUsedSize") / 1048576).toFixed(2)),
-      domNodes: pick("Nodes"),
+      domNodes,
       listeners: pick("JSEventListeners"),
       layoutCount: pick("LayoutCount"),
     };
@@ -521,8 +562,33 @@ export class WebTarget implements Target {
           v,
         );
       }
-      const signals = this.detectors.drain(Date.now() - this.startAt);
-      for (const s of signals) this.opts.emit({ type: "signal.raised", signal: s });
+      // axe accepts a symbol-only label like "★" as a name; a control with no letters,
+      // digits, aria-label, title or alt text is still unusable with a screen reader.
+      const iconOnly = (await page.evaluate(() => {
+        const els = Array.from(document.querySelectorAll('button, a[href], [role="button"], [role="link"]'));
+        const bad: { sample: string }[] = [];
+        for (const el of els) {
+          const html = el as HTMLElement;
+          const r = html.getBoundingClientRect();
+          const st = getComputedStyle(html);
+          if (!r.width || !r.height || st.visibility === "hidden" || st.display === "none") continue;
+          if ((html.getAttribute("aria-label") || "").trim() || (html.getAttribute("aria-labelledby") || "").trim() || (html.getAttribute("title") || "").trim()) continue;
+          const text = (html.innerText || html.textContent || "").trim();
+          if (/[\p{L}\p{N}]/u.test(text)) continue;
+          if (html.querySelector("img[alt]:not([alt='']), svg title")) continue;
+          bad.push({ sample: html.outerHTML.slice(0, 160) });
+        }
+        return bad;
+      })) as { sample: string }[];
+      for (const b of iconOnly) {
+        this.detectors.push(
+          "a11y.violation",
+          "accessibility",
+          0.3,
+          `Accessibility (serious): Control has no accessible name — ${b.sample}`,
+          { id: "button-name", impact: "serious", sample: b.sample },
+        );
+      }
     } catch {
       /* axe failed on this page; carry on */
     }

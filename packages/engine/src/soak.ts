@@ -75,6 +75,8 @@ export interface SoakOptions {
   log(message: string): void;
   /** Milliseconds since run start, for signal timestamps */
   elapsed(): number;
+  /** Wall-clock deadline (ms since epoch) so soak cannot starve triage and verify */
+  deadlineAt?: number;
 }
 
 export interface SoakResult {
@@ -133,14 +135,23 @@ export function findLoops(graph: StateGraph, maxLoops: number): Loop[] {
 
 export async function runSoak(opts: SoakOptions): Promise<SoakResult> {
   const { graph, target, emit } = opts;
-  const loops = findLoops(graph, opts.maxLoops);
+  // Gather extra candidates: a loop whose actions no longer replay cleanly is skipped,
+  // and we still want to run the requested number of working loops.
+  const candidates = findLoops(graph, Math.max(opts.maxLoops * 4, 8));
+  const loopList: Loop[] = [];
   const signals: Signal[] = [];
   const samples: SoakResult["samples"] = [];
   const targetWithMetrics = target as unknown as { sampleMetrics?: () => Promise<Record<string, number>> };
 
-  opts.log(`Soak: found ${loops.length} loop(s) to repeat ${opts.repetitions} times`);
+  opts.log(`Soak: ${candidates.length} loop candidate(s), repeating up to ${opts.maxLoops} ${opts.repetitions} times`);
 
-  for (const loop of loops) {
+  const iterationCapMs = Number(process.env.GREMLIN_SOAK_ITER_MS ?? 8000);
+  for (const loop of candidates) {
+    if (loopList.length >= opts.maxLoops) break;
+    if (opts.deadlineAt && Date.now() >= opts.deadlineAt) {
+      opts.log("Soak: time budget reached; stopping");
+      break;
+    }
     const path = graph.pathTo(loop.surfaceId);
     if (!path) continue;
     await target.reset();
@@ -154,18 +165,41 @@ export async function runSoak(opts: SoakOptions): Promise<SoakResult> {
     }
 
     const series: Record<string, number[]> = { heapMB: [], domNodes: [], listeners: [], latencyMs: [] };
+    let loopBroken = false;
     for (let i = 0; i < opts.repetitions; i++) {
+      if (opts.deadlineAt && Date.now() >= opts.deadlineAt) {
+        opts.log(`Soak: time budget reached during ${loop.id}`);
+        loopBroken = true;
+        break;
+      }
       const t0 = Date.now();
       for (const action of loop.actions) {
-        await target.perform(action as never);
+        const obs = await target.perform(action as never);
+        if (obs.actionError) {
+          // The loop no longer replays cleanly (e.g. an action throws or the dialog never
+          // opens). Repeating it would just burn time on timeouts, so skip this loop.
+          opts.log(`Soak: skipping ${loop.id} — action failed: ${obs.actionError.slice(0, 120)}`);
+          loopBroken = true;
+          break;
+        }
       }
+      if (loopBroken) break;
       const latency = Date.now() - t0;
+      if (latency > iterationCapMs) {
+        // A slow iteration repeated 12 times would dominate the run; skip this loop.
+        opts.log(`Soak: skipping ${loop.id} — iteration took ${latency}ms`);
+        loopBroken = true;
+        break;
+      }
       const metrics = targetWithMetrics.sampleMetrics ? await targetWithMetrics.sampleMetrics() : { heapMB: 0, domNodes: 0, listeners: 0, layoutCount: 0 };
       const sample = { ...metrics, latencyMs: latency };
       samples.push({ loopId: loop.id, iteration: i + 1, metrics: sample });
       for (const [k, v] of Object.entries(sample)) (series[k] ??= []).push(v);
       emit({ type: "metric.sampled", loopId: loop.id, iteration: i + 1, metrics: sample });
     }
+
+    if (loopBroken) continue;
+    loopList.push(loop);
 
     // layoutCount is a cumulative browser counter (every layout since load), so it always
     // grows and says nothing about degradation. Only the four real series are tested.
@@ -196,5 +230,5 @@ export async function runSoak(opts: SoakOptions): Promise<SoakResult> {
     }
   }
 
-  return { loops: loops.length, signals, samples, loopList: loops };
+  return { loops: loopList.length, signals, samples, loopList };
 }

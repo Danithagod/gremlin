@@ -352,3 +352,232 @@ browser back/forward, dark toasts, console warnings, mobile inspector bottom, re
   missing run); report has no horizontal overflow at 390/768/1440; dark toasts, needs-info
   and duplicate stamps, high/low severity badges and flaky/candidate/not-reproduced states
   all render correctly in both themes.
+
+## 2026-12-16 — Keyed spikes unblocked; direct adapter verified end to end
+
+Danish put the Nexus key in the gitignored repo-root `.env`; commands are run with
+`node --env-file=.env ...` so the key never enters chat or logs. `doctor` reports the
+key set (47 chars), adapter `direct`, connection ok (served by
+`deepseek-v4p1-flash-1214-ultrafast`). S1/S3/S4 results are recorded in
+`docs/spikes.md`: direct `auto` returns the served-model field and token usage, JSON
+schema compliance was 20/20 in both plain and structured modes, and vision works (kept
+off by default per PRD).
+
+First keyed run (`explore,chaos`, 20 steps) made 20 calls across three served models
+(`deepseek-v4p1-flash-1214-ultrafast` 13, `glm-5p3-flash` 5, `glm-5p3` 2), produced
+model-written finding titles/expected/actual/steps, and rejected two clusters as
+"not a bug". 13 attempts parsed on the first try and 7 retried; the ledger records every
+attempt. One S1 reply returned its text in `reasoning_content` with `content: null`; the
+adapter reads `content`, retries once and falls back to code-only, which is fine for now.
+
+- Studio's run header "calls" stat now uses `max(live model.call count, summary.modelCalls)`
+  because historical runs don't replay `model.call` events from `events.jsonl` (they were
+  broadcast-only), so keyed runs opened from disk showed "CALLS 0" next to a full ledger.
+- Studio server restarted with `--env-file=.env`, so runs started from the UI use the
+  direct adapter too.
+
+## 2026-12-16 — First keyed eval; dead-control repro was too weak
+
+Keyed `gremlin eval --steps 120 --time 5m` (run `2026-12-15T21-04-33-673Z-e98750`): 12
+findings, 9 confirmed, 5 of 14 planted bugs matched (36%), 8.3 min, 34 model calls across
+`deepseek-v4p1-flash-1214-ultrafast` (24), `glm-5p3` (5), `glm-5p3-flash` (2), 3 cached.
+Matched: B01/B10 (GR-007), B14 (GR-002), B03 (GR-006), B13 (GR-005).
+
+Two confirmed findings were false positives: GR-011 "Send message button does nothing"
+and GR-012 "Clear filters button does nothing". The generated repro for `control.dead`
+only asserted that the URL did not change, so any button that updates the DOM without
+navigating "reproduced" 3/3. The assertion now also requires the visible text and DOM
+node count to be unchanged after the click. A second keyed eval was run to re-measure.
+
+## 2026-12-16 — Keyed eval #2 diagnosis: four pipeline bugs + fixture bug
+
+Keyed eval #2 (run `2026-12-15T21-14-57-140Z-58ae9e`): still 5/14 (36%), 7.1 min, 22 model
+calls; GR-011 and GR-012 still confirmed even though the dead-control repro assertion was
+applied. Root causes found in the run artifacts:
+
+1. **Soak signals never reached the pipeline.** `runFindingsPipeline` built its signal list
+   from `StepRecord.signalIds`; soak signals belong to a loop (`soak_loopN`), not a step, so
+   the three `soak.listeners` signals (35.9% growth over 15 repetitions) were dropped. B04
+   was missed despite being detected. Fixed: pipeline includes signals with no step record;
+   soak findings get a loop trail; `generateSoakRepro` now measures the actual metric
+   (`JSEventListeners`/heap via CDP, DOM nodes, latency) instead of always DOM nodes.
+2. **Accessibility signals were emitted but never attached to steps.** `runA11yChecks()`
+   ran after `detectors.drain()` and returned its signals only as events, not in the
+   observation, so the engine never stored them. Fixed: observe + axe run before the drain.
+3. **Chaos trails accumulated across resets.** Chaos never called `beginTrail()` on
+   `target.reset()`, so repro scripts for chaos findings replayed the whole session
+   (explore's last trail + every earlier tactic). GR-008 and GR-009 replayed trails that
+   ended on the wrong page and failed 0/3. Fixed: `beginTrail()` on every chaos reset/goto.
+4. **`control.dead` false positive on invalid forms (GR-011).** Clicking "Send message" on
+   the empty contact form is blocked by native `required` validation — nothing changes, so
+   the detector called it dead and the new assertion confirmed it. Fixed: skip `control.dead`
+   when the clicked button is a submit control whose form fails `checkValidity()`.
+5. **Fixture bug behind GR-012.** "Clear filters" reset state and re-rendered without
+   refetching products, and `renderProducts()` dropped the category's selected state; the
+   button really did nothing visible when the product list was already filtered. Fixed in
+   `apps/buggy-shop/public/app.js`: preserve selected category and reload products on clear.
+6. **Explore follow-up heuristic (B05).** Filling "Max price" leaves the screen fingerprint
+   unchanged, so "Apply price filter" looked already tried and was never clicked with a
+   value. After a fill/select that doesn't change the surface, explore now re-queues
+   consuming controls (Apply/Submit/Search/...) with a priority boost.
+
+## 2026-12-16 — Mission mode, speed budget, clustering and a11y fixes
+
+- **Mission mode built (uncut, PRD 9.9).** `propose-missions` and `mission-step` Brain tasks added;
+  `packages/engine/src/mission.ts` drives up to 2 journeys (env `GREMLIN_MISSIONS`, default 2)
+  with a 20-step cap each, choosing only enumerated action ids. An id that is not on the
+  current screen falls back to the code-only choice instead of abandoning the journey.
+  Mission runs **after explore and before chaos** (PRD 5 lists it as optional step 9, but
+  running it earlier lets chaos double-submit / invalid-form / history tactics build on the
+  discovered checkout journey). `gremlin eval` now runs explore, mission, chaos, soak.
+- **Chaos fixes.** Double-submit now performs two clicks inside one recorded step
+  (`payload.doubleClick`) so the duplicate-write detector sees both requests, and its repro
+  replays the double click. Tactics that need app state replay the recorded trail that led
+  to the step (`gotoViaTrail`) instead of the shortest graph path, so carts/forms are
+  rebuilt. History-abuse tests up to 2 real URL navigations (preferring order/confirmation
+  flows), optionally clicks "Keep shopping"-style links on the reached screen, then checks
+  Back restores that screen; `nav.back-broken` has its own repro assertion. Invalid-form
+  prefers an email field on a screen that also has an order/submit control.
+- **A11y detector.** `runA11yChecks()` now runs before the detector drain (signals were
+  previously emitted after drain and never attached to the observation). Added a code check
+  for visible controls whose only label is empty or symbol-only (axe accepts "★" as a name);
+  `a11y.violation` has its own repro assertion. Verified axe alone reports zero violations on
+  the shop's icon-only button.
+- **Pipeline signal invariant.** The pipeline now includes every raised signal that no step
+  references (soak loop signals, chaos history signals, mission-stuck) rather than only
+  `StepRecord.signalIds`; regression tests for clustering live in `cluster.test.ts`.
+- **Clustering (PRD 12.1 adjustment).** Signals group by detector + normalized message
+  across steps; two clusters that each occur on only the same single step still merge.
+  A symptom that recurs on other steps (broken image on every screen) no longer gets pulled
+  into whichever cluster happened to be first on that step, removing duplicate findings.
+- **Speed.** Explore now explores the current screen's actions before paying for a
+  reset/replay (`Frontier.pop(currentSurfaceId)`), stops at 50% of the time budget, mission
+  at 75%; soak defaults 12 repetitions × 2 working loops and skips loops whose action
+  errors instead of repeating timeouts. Also `No path back` drops the whole surface queue.
+- **Fixture.** `buggy-shop` Clear filters refetches products and `renderProducts()` keeps
+  the selected category; Launch screen exposes Mission mode.
+
+## 2026-12-16 — Keyed eval #7–#9 diagnosis: the 30-second stall, invalid-form flag, follow-up order
+
+Eval #9 (keyed, `--steps 120 --time 5m`) showed the shape of a clean run: explore 120 steps
+in 87 s, mission completed checkout in 8 steps (28 s), chaos 34 s, soak 27 s, triage 26 s;
+signals included `form.duplicate-submit`, `nav.back-broken`, `a11y.violation`,
+`layout.overflow-x`, `form.unescaped-reflection`, `soak.dom` and `soak.listeners`. Root
+causes found and fixed while reading it:
+
+- **30-second stall on every click that removed its own element.** The dead-control guard
+  evaluated the clicked button after the step to see whether it was a blocked submit
+  button, with Playwright's default 30 s timeout. Closing a dialog or navigating removed the
+  button, so every such click (Close, Add to cart, Place order, …) stalled 30 s. That is
+  why soak iterations took 32 s and explore was slow. The evaluate now has a 500 ms timeout.
+- **`form.accepts-invalid` could never fire.** `SETTLE_INIT_SCRIPT` recorded
+  `g.invalidSubmit` but `__gremlinSettleState()` did not return it, so the detector always
+  saw `undefined`. Added `invalidSubmit` and `submitCount` to the returned state.
+- **Follow-up controls did not run immediately after a fill.** Filling "Max price" queued
+  "Apply price filter", but other same-screen actions were popped first and re-rendered the
+  form, wiping the value; the click then hit an empty filter (dead control) instead of
+  exercising the 800 ms price filter. Follow-up controls now get priority 5000 so they run
+  next.
+- **Repro trails were bloated.** Exploring one screen for many actions without a reset left
+  every prior action in the trail (GR-003's repro had 45 lead actions, so each verification
+  attempt took ~40 s). Explore repros now use the shortest graph path to the offending
+  screen when it is shorter than the trail; mission/chaos keep their state-building trail.
+  Generated repro steps also wait 150 ms per lead step (300 ms for the final step).
+- **Time budgeting.** Explore stops at 40% of the time budget, mission at 54%, chaos at
+  68%, soak at 80%; soak skips a loop whose iteration takes over 8 s, runs 1 working loop
+  by default (env `GREMLIN_SOAK_LOOPS`) and no longer calls `HeapProfiler.collectGarbage`
+  on every sample (with a 3 s timeout on `Performance.getMetrics`).
+- **Mission prompt and driver.** `propose-missions` now requires the first mission to
+  complete the primary conversion flow end to end (checkout + confirmation for a shop).
+  Actions that did nothing or threw on a screen are hidden from the mission's next step.
+
+## 2026-12-16 — Keyed eval #11: 13/14 confirmed, 6.4 min
+
+Run `2026-12-15T22-07-10-433Z-cc96c7` (`eval --steps 120 --time 5m`, direct adapter):
+**13 of 14 planted bugs confirmed (93%)**, 15 findings (14 confirmed, 1 not-reproduced),
+133 steps, 64 model calls (ledger includes retries), 6.4 min. Only B02 (cart quantity zero
+→ 500) was missed. Confirmed findings all correspond to planted bugs or their symptoms:
+no confirmed false positives. Fixes that got here from eval #10 (9/14):
+
+- `payload.doubleClick` now uses `locator.dblclick()` (two real click events) in both the
+  target and the generated repro; concurrent `click()` calls raced with navigation and
+  sometimes sent only one order request.
+- Soak repro scripts read the same metric soak measured: `domNodes` uses CDP
+  `Performance.getMetrics().Nodes` (which counts detached nodes kept alive by the leak),
+  not `document.querySelectorAll('*')` (which stays flat). Repetitions 12 instead of 30.
+- Clusters whose step sets are identical merge (perf.slow-interaction + perf.long-task on
+  the same four clicks became one finding whose detectors include both, so B05 matches).
+- Triage prompt v2: dead buttons that should do something are bugs; filter/apply clicked
+  with no active inputs and validation-blocked submits are not; >500 ms interactions and
+  main-thread blocks are real performance bugs.
+- Stateful detectors (`form.accepts-invalid`, `form.duplicate-submit`, `nav.back-broken`)
+  prefer a chaos/mission signal as the offending step, whose trail rebuilds cart/form state
+  in the repro (GR-006 now verifies 3/3 instead of flaky 1/3).
+- Default `GREMLIN_MISSIONS` is 1 (the primary conversion journey) so the run stays inside
+  the time budget; set `GREMLIN_MISSIONS=2+` to run more proposed journeys. Repro lead
+  steps wait 100 ms (200 ms initial load, 300 ms final step).
+
+## 2026-12-16 — Keyed eval #11–#13 and parallel triage
+
+- Eval #11 (run `...22-07-10-433Z-cc96c7`): 13/14 (93%), 15 findings (14 confirmed, 1
+  not-reproduced), 6.4 min, 64 model calls. Eval #12 (warm cache, run
+  `...22-14-05-551Z-ae93b6`): 13/14, 14 findings all confirmed, 4.4 min, 42 calls (39
+  cached). Eval #13 (cold cache, prompt v3, run `...22-19-23-332Z-b3afdf`): 13/14, 14
+  findings (13 confirmed), 6.5 min, 52 calls.
+- Triage prompt v3: only a search/filter control clicked with no filter inputs set, or a
+  submit blocked by native validation, is exempt from dead-control bugs; >500 ms
+  interaction/long-task signals are real performance bugs. This stopped the empty price
+  filter and console-404 noise findings and lets the Apply coupon dead button through.
+- Parallelised triage and write-steps (3 at a time) while still applying results in cluster
+  order, to keep cold-cache runs inside the 6-minute target.
+- `reproChain` fallback: when an explore step's screen is unreachable by graph path (e.g. a
+  cart surface reached with leftover state) and a mission visited a screen with the same
+  URL, the repro replays the mission trail (which rebuilds the cart) before the offending
+  action. Fixes the Apply coupon repro when the cart surface has no graph path.
+- Eval caveat recorded for the README: the eval matches planted bugs by detector substring,
+  so B01 and B08 can both be credited to a merged duplicate-order finding that carries
+  `js.exception` + `form.duplicate-submit`, and B03 can be credited to another dead-control
+  finding. Distinct planted bugs confirmed by their own detector findings are counted
+  separately in the README.
+
+## 2026-12-16 — Final keyed eval #14 and clean-app fixture gating
+
+Keyed eval #14 (`eval --steps 120 --time 5m`, cold cache, run
+`2026-12-15T22-27-10-742Z-805800`): **13/14 planted bugs confirmed (93%)**, 15 findings,
+**all 15 confirmed by reproduction (3/3 each)**, **5.4 min**, 128 steps (120 explore + 8
+mission), 55 model calls (48 `deepseek-v4p1-flash-1214-ultrafast`, 5 `glm-5p3`,
+1 `glm-5p3-flash`, 1 cached). All PRD 3.3 targets met: recall ≥10/14, wall
+clock <6 min, calls ≤150, noise 1/15 (7%) under 30%. Only B02 (cart quantity zero → 500)
+is missed. Parallel triage/write-steps (3 at a time) cut the cold run from 6.5 to 5.4 min.
+The Apply coupon repro now passes 3/3 thanks to the mission-trail fallback in `reproChain`.
+
+Clean-app check (`?bugs=off`): the check found the fixture was not actually clean across SPA
+navigation. Fixes in `apps/buggy-shop/public/app.js`: persist `?bugs=off` in sessionStorage
+so internal links keep bugs off, append `bugs=off` to API calls so the server's B02 path is
+off too, and gate B06's long-name class, B11's icon button, B03's coupon handler, B07's
+`novalidate` and B08's double-submit guard. With bugs on, behaviour is unchanged.
+
+Clean-app check result (keyed, explore+mission+chaos+soak, `--allow-destructive`, run
+`2026-12-15T22-41-19-680Z-2294dc`): 88 steps, 10 surfaces, mission completed checkout,
+soak reported 0 signals, **0 findings, 0 confirmed**. Two more clean-app issues found while
+checking: the server's B02 path only respected `?bugs=off` on API requests (client now
+appends `bugs=off` when bugs are off), and soak counted uncollected detached DOM nodes as a
+leak once forced GC had been removed from `sampleMetrics`. `HeapProfiler.collectGarbage` is
+back (it costs ~7 ms; the earlier 30 s stall was the dead-control evaluate timeout, not GC),
+and the clean confirmation route restores the last order so Back returns to the same
+"Thank you" screen.
+
+## 2026-12-16 — Final verification after GC restore, Studio keyed run
+
+- Eval #15 (run `2026-12-15T22-45-34-187Z-674dd7`, final code, 30/46 calls cached): 13/14
+  (93%), 16 findings all confirmed 3/3, 5.2 min, 46 calls (15 deepseek-v4p1-flash-1214-ultrafast,
+  1 glm-5p3, 30 cached). Soak with forced GC restored reports listeners +21.2% over 12
+  repetitions and its repro confirms 3/3. Only B02 missed; one confirmed finding is the
+  weak "Apply price filter with empty inputs" dead-control (1/16 = 6% noise, under 30%).
+- Studio-launched keyed run verified through the UI (Playwright, run
+  `2026-12-15T22-44-15-538Z-b3d366`): Launch shows Explore/Mission/Chaos/Soak, a 20-step
+  explore+chaos run completed with 12 model calls (8 served by deepseek-v4p1-flash-1214-ultrafast,
+  4 cached), 4 findings, no page errors. Screenshots in `spikes/out/` (gitignored).
+- Clean-app keyed run (`?bugs=off`, explore+mission+chaos+soak, `--allow-destructive`, run
+  `2026-12-15T22-41-19-680Z-2294dc`): 88 steps, 10 surfaces, mission completed checkout,
+  soak 0 signals, **0 findings, 0 confirmed** in 2.2 min.

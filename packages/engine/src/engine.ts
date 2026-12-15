@@ -10,6 +10,7 @@ import type { Brain, GremlinBrain } from "@gremlin/brain";
 import { StateGraph } from "./graph.js";
 import { runExplore, type ExploreResult } from "./explore.js";
 import { runChaos } from "./chaos.js";
+import { runMission, type MissionResult } from "./mission.js";
 import { runSoak } from "./soak.js";
 import { StepLog } from "./steps.js";
 import { runFindingsPipeline } from "./pipeline.js";
@@ -30,6 +31,7 @@ export interface RunResult {
   runId: string;
   stopReason: string;
   explore: ExploreResult | null;
+  mission: MissionResult | null;
   signals: Signal[];
   findings: Finding[];
   durationMs: number;
@@ -76,6 +78,7 @@ export class Engine {
     this.emit({ type: "run.started", config });
 
     let explore: ExploreResult | null = null;
+    let mission: MissionResult | null = null;
     let findings: Finding[] = [];
     let stopReason = "completed";
 
@@ -99,6 +102,8 @@ export class Engine {
           graph: this.graph,
           budgets: config.budgets,
           startedAt: this.startedAt,
+          // Leave room in the time budget for mission, chaos, soak, triage and verify.
+          deadlineAt: this.startedAt + Math.floor(config.budgets.timeMs * 0.4),
           shouldStop: () => this.stopRequested,
           emit: (e) => this.emit(e),
           log: (m) => this.log(m),
@@ -118,6 +123,35 @@ export class Engine {
         this.log(`Explore finished: ${explore.steps} steps, ${explore.surfaces} surfaces, ${explore.signals} signals`);
       }
 
+      // Mission: realistic journeys proposed by the Brain (PRD 9.9). Runs before chaos so
+      // hostile passes (double-submit, invalid form, history) can build on those journeys.
+      if (config.modes.includes("mission") && !this.stopRequested) {
+        this.emit({ type: "phase.changed", phase: "mission" });
+        mission = await runMission({
+          target: this.target,
+          graph: this.graph,
+          steps: this.steps,
+          brain: this.brain,
+          startSurfaceId: "s1",
+          // One journey by default (the primary conversion flow) keeps the run inside the
+          // time budget; GREMLIN_MISSIONS=2+ runs more of the proposed journeys.
+          maxMissions: Number(process.env.GREMLIN_MISSIONS ?? 1),
+          maxStepsPerMission: Number(process.env.GREMLIN_MISSION_STEPS ?? 20),
+          // Give mission at most ~14% of the time budget before chaos and soak.
+          shouldStop: () =>
+            this.stopRequested || Date.now() - this.startedAt >= Math.floor(config.budgets.timeMs * 0.54),
+          emit: (e) => this.emit(e),
+          log: (m, level) => this.log(m, level),
+          elapsed: () => Date.now() - this.startedAt,
+          beginTrail: () => this.steps.beginTrail(),
+          recordStep: (step) => this.steps.add(step),
+        });
+        this.signals.push(...mission.signals);
+        this.log(
+          `Mission finished: ${mission.missions} journey(s), ${mission.steps} step(s), ${mission.signals.length} signal(s)`,
+        );
+      }
+
       // Chaos: hostile variations on the screens found (PRD 9.7).
       if (config.modes.includes("chaos") && !this.stopRequested) {
         this.emit({ type: "phase.changed", phase: "chaos" });
@@ -130,6 +164,8 @@ export class Engine {
           emit: (e) => this.emit(e),
           log: (m) => this.log(m),
           elapsed: () => Date.now() - this.startedAt,
+          beginTrail: () => this.steps.beginTrail(),
+          deadlineAt: this.startedAt + Math.floor(config.budgets.timeMs * 0.68),
           recordStep: (obs, action, surfaceId) =>
             this.steps.add({
               stepId: obs.stepId,
@@ -155,20 +191,16 @@ export class Engine {
           steps: this.steps,
           target: this.target,
           startSurfaceId: "s1",
-          repetitions: Number(process.env.GREMLIN_SOAK_REPS ?? 15),
-          maxLoops: Number(process.env.GREMLIN_SOAK_LOOPS ?? 3),
+          repetitions: Number(process.env.GREMLIN_SOAK_REPS ?? 12),
+          maxLoops: Number(process.env.GREMLIN_SOAK_LOOPS ?? 1),
           emit: (e) => this.emit(e),
           log: (m) => this.log(m),
           elapsed: () => Date.now() - this.startedAt,
+          deadlineAt: this.startedAt + Math.floor(config.budgets.timeMs * 0.8),
         });
         soakLoops = soak.loopList;
         this.signals.push(...soak.signals);
         this.log(`Soak finished: ${soak.loops} loop(s), ${soak.signals.length} signal(s)`);
-      }
-
-      const laterModes = config.modes.filter((m) => m === "mission");
-      if (laterModes.length) {
-        this.log("Mission mode is not built yet; explore, chaos and soak ran", "warn");
       }
 
       // Findings pipeline: triage, dedupe, reproduce, verify (PRD 12).
@@ -205,7 +237,7 @@ export class Engine {
 
     const durationMs = Date.now() - this.startedAt;
     const totals = {
-      steps: explore?.steps ?? 0,
+      steps: (explore?.steps ?? 0) + (mission?.steps ?? 0),
       surfaces: this.graph.nodesList().length,
       signals: this.signals.length,
       findings: findings.length,
@@ -221,6 +253,7 @@ export class Engine {
       runId: this.store.runId,
       stopReason,
       explore,
+      mission,
       signals: this.signals,
       findings,
       durationMs,

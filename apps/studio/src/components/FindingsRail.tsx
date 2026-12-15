@@ -100,14 +100,15 @@ export function FindingsRail({ findings, selectedId, onSelect }: Props) {
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="flex items-center justify-between gap-2 border-b px-4 py-3">
-        <div className="flex items-center gap-2">
-          <span className="flex size-6 items-center justify-center rounded-md bg-foreground text-background">
-            <ListFilter className="size-3.5" />
+      <div className="flex items-center justify-between gap-2 border-b border-dashed border-foreground/15 px-4 py-2.5">
+        <div className="flex items-center gap-2.5">
+          <span className="panel-tab">01</span>
+          <span className="flex items-center gap-1.5 font-display text-xl leading-none font-semibold">
+            <ListFilter className="size-4 text-muted-foreground" />
+            Findings
           </span>
-          <span className="font-display text-xl leading-none font-semibold">Findings</span>
         </div>
-        <Badge variant="outline" className="rounded-md border-foreground/15 bg-background/60 font-mono text-[11px] font-normal tabular-nums">
+        <Badge variant="outline" className="rounded-full border-foreground/15 bg-background/60 px-2.5 font-mono text-[11px] font-normal tabular-nums">
           {shown.length === findings.length ? findings.length : `${shown.length}/${findings.length}`}
         </Badge>
       </div>
@@ -146,10 +147,10 @@ export function FindingsRail({ findings, selectedId, onSelect }: Props) {
       </div>
 
       <ScrollArea className="min-h-0 flex-1">
-        <div className="flex flex-col gap-2 p-3">
+        <div className="flex flex-col gap-2.5 p-3">
           {shown.length === 0 &&
             (findings.length === 0 ? (
-              <div className="flex flex-col items-center gap-2.5 rounded-xl border border-dashed border-foreground/20 px-4 py-7 text-center">
+              <div className="flex flex-col items-center gap-2.5 rounded-xl border-2 border-dashed border-foreground/15 px-4 py-7 text-center">
                 <GremlinMark mood="sleep" className="size-10 -rotate-3" />
                 <p className="max-w-[26ch] text-xs leading-relaxed text-muted-foreground">
                   No findings yet. They appear here as the gremlin triages what it saw.
@@ -168,13 +169,16 @@ export function FindingsRail({ findings, selectedId, onSelect }: Props) {
                 onClick={() => onSelect(f.id)}
                 aria-pressed={selected}
                 className={cn(
-                  "group relative w-full overflow-hidden rounded-xl border bg-card py-2.5 pr-3 pl-4 text-left transition-all outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50",
+                  "group relative w-full overflow-hidden rounded-xl border-2 bg-card py-2.5 pr-3 pl-4 text-left transition-all duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50",
                   selected
                     ? "-translate-y-px border-foreground bg-primer/10 shadow-[3px_3px_0_0_var(--hard-shadow)]"
-                    : "border-foreground/12 hover:-translate-y-px hover:border-foreground/35 hover:bg-background/60",
+                    : "border-foreground/12 hover:-translate-y-px hover:border-foreground/35 hover:bg-background/60 hover:shadow-[2px_2px_0_0_color-mix(in_oklab,var(--hard-shadow)_14%,transparent)]",
                 )}
               >
+                {/* status stripe + punched ticket notches on the perforation line */}
                 <span aria-hidden className={cn("absolute inset-y-0 left-0 w-1.5", statusAccent(f))} />
+                <span aria-hidden className="stub-notch pointer-events-none absolute top-[-5px] left-[1px] size-2.5 rounded-full" />
+                <span aria-hidden className="stub-notch pointer-events-none absolute bottom-[-5px] left-[1px] size-2.5 rounded-full" />
 
                 <div className="flex items-center gap-2">
                   <StatusGlyph f={f} />

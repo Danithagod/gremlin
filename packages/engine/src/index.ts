@@ -5,4 +5,5 @@ export * from "./engine.js";
 export * from "./report.js";
 export * from "./soak.js";
 export * from "./chaos.js";
+export * from "./mission.js";
 export * from "./eval.js";

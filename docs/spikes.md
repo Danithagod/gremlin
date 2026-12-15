@@ -11,12 +11,11 @@ Results for the five spikes in PRD section 19.1. These decide defaults before M1
 | OpenCode | v2.5.1 |
 | Provider id in OpenCode | `nexus-fireworks` (not `fireworks-ai` as the PRD says) — see `opencode models` |
 | Playwright | 1.66.0, Chromium headless shell installed to `AppData\Local\ms-playwright` |
-| `GREMLIN_LLM_API_KEY` | **not set** at spike time (blocks S1, S3, S4) |
+| `GREMLIN_LLM_API_KEY` | not set on 15 Dec; **set in `.env` on 16 Dec** (47 chars, never printed) |
 
-The Nexus key does exist on this machine inside `~/.config/opencode/opencode.json`
-(47 characters, `fw_…`). Per PRD section 7.2 the agent must not read it from another
-tool's config file, so the direct-path spikes wait for Danish to export
-`GREMLIN_LLM_API_KEY`.
+The Nexus key was already present in `~/.config/opencode/opencode.json`; per PRD section
+7.2 the agent did not read it from there. Danish put a key in the gitignored repo-root
+`.env`, and the direct-path spikes were run on 16 Dec with `node --env-file=.env`.
 
 ## S2 — OpenCode adapter shape: PASS
 
@@ -65,29 +64,38 @@ The whole observation stack Gremlin depends on (snapshot, video, heap/DOM/listen
 metrics, exception capture) works on this machine with Playwright 1.66. No blockers for
 M1.
 
-## S1 — direct `auto` call: BLOCKED, awaiting key
+## S1 — direct `auto` call: PASS (16 Dec, keyed)
 
-Needs `GREMLIN_LLM_API_KEY` in the environment. Script is ready
-(`spikes/s1s3s4-direct.mjs`). Docs checked meanwhile
-(https://docs.fireworks.ai/nexus/auto) confirm the contract the PRD assumes:
+Script: `node --env-file=.env spikes/s1s3s4-direct.mjs`.
 
-- base URL `https://api.fireworks.ai/inference/v1`, endpoint `/chat/completions`
-- model id `auto`, Fireworks key only → open models only
-- the response `model` field names the model that served the turn — this is what feeds
-  the ledger
+- HTTP 200 in **2.18 s**, no extra headers beyond the Bearer key.
+- `model` in the response: **`glm-5p3-flash`** — the served-model field works, so the
+  ledger's "which open model served this" column is populated.
+- Usage returned prompt/completion tokens and a cost figure.
+- Note: that reply put its text in `reasoning_content` with `content: null`; the other
+  sampled calls (and all `gremlin doctor` calls) returned normal `content`. The direct
+  adapter reads `content`, retries once on invalid JSON, and falls back to code-only.
 
-## S3 — structured output reliability: BLOCKED, awaiting key
+`gremlin doctor` (with `.env`): `Brain adapter: direct`, key set (47 chars), connection
+ok — served by `deepseek-v4p1-flash-1214-ultrafast`.
 
-Will run 20 small JSON-schema requests with and without a structured-output request, via
-the same script as S1.
+## S3 — structured output reliability: PASS
 
-## S4 — vision: BLOCKED, awaiting key
+20/20 valid JSON on the plain prompt, **20/20 valid** on the structured-output request;
+average latency 1.40 s plain vs 1.10 s structured. The Brain's "retry once on invalid
+JSON" remains a safety net.
 
-Expected outcome per the PRD: leave `GREMLIN_VISION=off` regardless. Low priority.
+## S4 — vision: works, stays off by default
 
-## Decision so far
+5/5 answered "red" from the image probe (served by `deepseek-v4p1-flash-1214-ultrafast`).
+Per PRD, `GREMLIN_VISION` stays `off` by default (text-first design; vision is opt-in).
 
-- Default adapter: `direct` if S1 passes once the key is set; otherwise `opencode`
-  (works today, but costs ~11k wasted input tokens per call and loses the ledger's
-  served-model column).
+## Decision
+
+- Default adapter: **`direct`** (S1 passes). `opencode` stays as fallback only — it works
+  without an env var but costs ~11k wasted input tokens per call and loses the ledger's
+  served-model column.
 - `GREMLIN_VISION` stays `off` by default.
+- First keyed run (`explore,chaos`, 20 steps): 20 model calls, 3 served models
+  (`deepseek-v4p1-flash-1214-ultrafast`, `glm-5p3-flash`, `glm-5p3`), 13 first-attempt
+  valid + 7 retried; triage produced human titles and rejected two non-bugs.

@@ -22,11 +22,22 @@ export class Frontier {
     this.items.push(item);
   }
 
-  pop(): FrontierItem | undefined {
+  /**
+   * Pop the highest-priority item. When `currentSurfaceId` is given, actions on the
+   * screen we are already on win, so explore finishes a screen before paying for a
+   * reset-and-replay trip to another one.
+   */
+  pop(currentSurfaceId?: string): FrontierItem | undefined {
     if (!this.items.length) return undefined;
+    const score = (item: FrontierItem) => item.priority + (currentSurfaceId && item.surfaceId === currentSurfaceId ? 1000 : 0);
     let best = 0;
+    let bestScore = score(this.items[0]!);
     for (let i = 1; i < this.items.length; i++) {
-      if (this.items[i]!.priority > this.items[best]!.priority) best = i;
+      const s = score(this.items[i]!);
+      if (s > bestScore) {
+        best = i;
+        bestScore = s;
+      }
     }
     const [item] = this.items.splice(best, 1);
     this.queued.delete(`${item!.surfaceId}|${item!.action.id}`);

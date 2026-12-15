@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ImageOff } from "lucide-react";
+import { Image as ImageIcon, ImageOff } from "lucide-react";
 import { artifactUrl } from "@/api";
 import type { FindingView, StepView } from "@/types";
 import { Button } from "@/components/ui/button";
@@ -54,6 +54,17 @@ export function Stage({ runId, step, finding, showBefore, onToggle, emptyHint }:
 
   return (
     <div className="flex h-full min-h-0 flex-col">
+      <div className="flex items-center justify-between gap-2 border-b border-dashed border-foreground/15 px-4 py-2.5">
+        <div className="flex items-center gap-2.5">
+          <span className="panel-tab">02</span>
+          <span className="flex items-center gap-1.5 font-display text-xl leading-none font-semibold">
+            <ImageIcon className="size-4 text-muted-foreground" />
+            Stage
+          </span>
+        </div>
+        <span className="annotation truncate">{finding ? finding.id : step ? step.stepId : "waiting"}</span>
+      </div>
+
       <div className="stage-bg relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-muted/30 p-5 sm:p-6">
         <CornerMarks />
         {shot && showShot ? (
@@ -62,7 +73,7 @@ export function Stage({ runId, step, finding, showBefore, onToggle, emptyHint }:
             src={artifactUrl(runId, shot)}
             alt={caption}
             onError={() => setFailedShot(shot)}
-            className="block max-h-full max-w-full rounded-lg border-2 border-foreground/80 bg-background object-contain shadow-[4px_4px_0_0_var(--hard-shadow)] transition-opacity duration-200"
+            className="block max-h-full max-w-full rounded-xl border-[6px] border-card bg-background object-contain shadow-[5px_5px_0_0_var(--hard-shadow)] ring-2 ring-foreground/80"
           />
         ) : (
           <div className="flex max-w-xs flex-col items-center gap-3 text-center text-muted-foreground">
@@ -78,7 +89,7 @@ export function Stage({ runId, step, finding, showBefore, onToggle, emptyHint }:
         )}
       </div>
 
-      <div className="flex min-h-11 items-center gap-3 border-t bg-card px-4 py-2">
+      <div className="flex min-h-11 items-center gap-3 border-t border-dashed border-foreground/15 bg-card px-4 py-2">
         <span
           aria-hidden
           className={cn(
@@ -94,7 +105,7 @@ export function Stage({ runId, step, finding, showBefore, onToggle, emptyHint }:
           </span>
         )}
         {finding && (
-          <div className="flex rounded-lg border border-foreground/15 bg-background/60 p-0.5" role="group" aria-label="Before or after">
+          <div className="flex rounded-full border border-foreground/15 bg-background/60 p-0.5" role="group" aria-label="Before or after">
             {(
               [
                 { key: false, label: "After" },
@@ -107,7 +118,7 @@ export function Stage({ runId, step, finding, showBefore, onToggle, emptyHint }:
                 size="sm"
                 variant={showBefore === opt.key ? "default" : "ghost"}
                 className={cn(
-                  "h-7 rounded-md px-2.5 text-xs shadow-none",
+                  "h-7 rounded-full px-3 text-xs shadow-none",
                   showBefore === opt.key ? "bg-foreground text-background hover:bg-foreground/90" : "hover:bg-background",
                 )}
                 onClick={() => {
