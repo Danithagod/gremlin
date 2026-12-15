@@ -28,10 +28,10 @@ async function shot(name, { width = 1440, height = 900, theme = "light", path = 
   }
   await page.goto(BASE + path, { waitUntil: "load" });
   if (path.includes("run=")) {
-    await page.waitForSelector("button[aria-selected]", { timeout: 30000 });
+    await page.waitForSelector("button[aria-pressed]", { timeout: 30000 });
     await page.waitForTimeout(1000);
     if (clickFinding >= 0) {
-      await page.locator("button[aria-selected]").nth(clickFinding).click();
+      await page.locator("button[aria-pressed]").nth(clickFinding).click();
       await page.waitForTimeout(700);
     }
   }
@@ -69,13 +69,13 @@ await shot("review-mobile", { width: 390, height: 844, path: `/?run=${runId}`, c
   const page = await ctx.newPage();
   await page.addInitScript(() => localStorage.setItem("gremlin-theme", "light"));
   await page.goto(`${BASE}/?run=${runId}`, { waitUntil: "load" });
-  await page.waitForSelector("button[aria-selected]", { timeout: 30000 });
+  await page.waitForSelector("button[aria-pressed]", { timeout: 30000 });
   await page.waitForTimeout(900);
-  await page.locator("button[aria-selected]").nth(2).click();
+  await page.locator("button[aria-pressed]").nth(2).click();
   await page.waitForTimeout(400);
   await page.keyboard.press("c");
   await page.waitForTimeout(700);
-  console.log("after C key, rail stamps:", await page.locator("button[aria-selected] .stamp-in").count(), "toast:", await page.locator("[data-sonner-toast]").count());
+  console.log("after C key, rail stamps:", await page.locator("button[aria-pressed] .stamp-in").count(), "toast:", await page.locator("[data-sonner-toast]").count());
   await page.getByLabel("Filter by state").click();
   await page.waitForTimeout(400);
   await page.screenshot({ path: "out/final-filter-open.png" });

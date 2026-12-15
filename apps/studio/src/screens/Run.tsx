@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Activity, ArrowLeft, BookOpen, CircleStop, Globe, Layers, ListTree, Square } from "lucide-react";
+import { Activity, ArrowLeft, BookOpen, CircleStop, Globe, Layers, ListTree, Loader2, Square, XCircle } from "lucide-react";
 import { toast } from "sonner";
 import { api } from "@/api";
 import { useRun } from "@/useRun";
@@ -7,6 +7,7 @@ import { FlightRecorder } from "@/components/FlightRecorder";
 import { FindingsRail } from "@/components/FindingsRail";
 import { Inspector } from "@/components/Inspector";
 import { Stage } from "@/components/Stage";
+import { GremlinMark } from "@/components/GremlinMark";
 import type { FindingView, RunSummary } from "@/types";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -16,6 +17,7 @@ import { cn } from "@/lib/utils";
 interface Props {
   runId: string;
   summary: RunSummary | null;
+  missing: boolean;
   onBack: () => void;
   onOpenLedger: () => void;
 }
@@ -30,29 +32,67 @@ function Stat({ icon, label, value }: { icon: React.ReactNode; label: string; va
   );
 }
 
-function statusBadge(state: ReturnType<typeof useRun>) {
-  if (!state.finished) {
+function StatusBadge({ finished, status, phase }: { finished: boolean; status: string | null; phase: string }) {
+  if (!finished) {
+    const label = phase === "launch" ? "starting" : phase;
     return (
-      <Badge className="gap-1.5 rounded-lg border border-foreground bg-primer px-2.5 py-1 font-mono text-[10.5px] font-medium tracking-wide text-ink uppercase hover:bg-primer">
+      <Badge
+        aria-live="polite"
+        className="gap-1.5 rounded-lg border border-foreground bg-primer px-2.5 py-1 font-mono text-[10.5px] font-medium tracking-wide text-ink uppercase hover:bg-primer"
+      >
         <span className="blink-dot size-1.5 rounded-full bg-ink" />
-        {state.phase}
+        {label}
+      </Badge>
+    );
+  }
+  if (status === "failed") {
+    return (
+      <Badge
+        variant="outline"
+        aria-live="polite"
+        className="gap-1.5 rounded-lg border-destructive/40 bg-destructive/10 px-2.5 py-1 font-mono text-[10.5px] font-medium tracking-wide text-destructive uppercase"
+      >
+        <XCircle className="size-3" />
+        run failed
+      </Badge>
+    );
+  }
+  if (status === "stopped") {
+    return (
+      <Badge
+        variant="outline"
+        aria-live="polite"
+        className="gap-1.5 rounded-lg border-foreground/25 bg-muted px-2.5 py-1 font-mono text-[10.5px] font-medium tracking-wide text-muted-foreground uppercase"
+      >
+        <CircleStop className="size-3" />
+        run stopped
       </Badge>
     );
   }
   return (
-    <Badge variant="outline" className="gap-1.5 rounded-lg border-success/40 bg-success/10 px-2.5 py-1 font-mono text-[10.5px] font-medium tracking-wide text-success uppercase">
+    <Badge
+      variant="outline"
+      aria-live="polite"
+      className="gap-1.5 rounded-lg border-success/40 bg-success/10 px-2.5 py-1 font-mono text-[10.5px] font-medium tracking-wide text-success uppercase"
+    >
       <span className="size-1.5 rounded-full bg-success" />
       run complete
     </Badge>
   );
 }
 
-export function Run({ runId, summary, onBack, onOpenLedger }: Props) {
+function firstLine(text: string): string {
+  const line = text.split(/\r?\n/)[0]?.trim() ?? "";
+  return line.length > 180 ? `${line.slice(0, 177)}…` : line;
+}
+
+export function Run({ runId, summary, missing, onBack, onOpenLedger }: Props) {
   const state = useRun(runId);
   const [selectedStep, setSelectedStep] = useState(-1);
   const [selectedFinding, setSelectedFinding] = useState<string | null>(null);
   const [showBefore, setShowBefore] = useState(false);
   const [replayState, setReplayState] = useState<string | null>(null);
+  const [stopping, setStopping] = useState(false);
   // Verdicts on historical runs come back from the API only; keep them locally so the
   // stamp appears immediately without waiting for a reload.
   const [patches, setPatches] = useState<Record<string, FindingView>>({});
@@ -81,8 +121,16 @@ export function Run({ runId, summary, onBack, onOpenLedger }: Props) {
     }
     return [...byId.values()].map((f) => patches[f.id] ?? f);
   }, [persisted, state.findings, patches]);
+
   const finding = useMemo(() => findings.find((f) => f.id === selectedFinding) ?? null, [findings, selectedFinding]);
   const step = state.steps.length ? state.steps[selectedStep < 0 ? state.steps.length - 1 : Math.min(selectedStep, state.steps.length - 1)] : null;
+
+  // A historical run's summary knows whether it finished, stopped or failed even when the
+  // event log has no run.finished event.
+  const summaryFinished = summary != null && summary.status !== "running";
+  const finished = state.finished || summaryFinished;
+  const runStatus = state.status ?? (summaryFinished ? summary.status : null) ?? (finished ? "completed" : null);
+  const runError = state.error ?? summary?.error ?? null;
 
   const selectFinding = (id: string) => {
     setSelectedFinding(id);
@@ -102,12 +150,14 @@ export function Run({ runId, summary, onBack, onOpenLedger }: Props) {
       return Math.max(0, Math.min(state.steps.length - 1, base + delta));
     });
     setSelectedFinding(null);
+    setShowBefore(false);
   };
 
   const moveFinding = (delta: number) => {
     if (!findings.length) return;
     const idx = findings.findIndex((f) => f.id === selectedFinding);
-    const next = findings[(idx + delta + findings.length) % findings.length];
+    const nextIdx = idx < 0 ? (delta > 0 ? 0 : findings.length - 1) : (idx + delta + findings.length) % findings.length;
+    const next = findings[nextIdx];
     if (next) selectFinding(next.id);
   };
 
@@ -135,6 +185,17 @@ export function Run({ runId, summary, onBack, onOpenLedger }: Props) {
       const message = err instanceof Error ? err.message : String(err);
       setReplayState(message);
       toast.error("Replay failed", { description: message });
+    }
+  };
+
+  const stopRun = async () => {
+    if (stopping) return;
+    setStopping(true);
+    try {
+      await api.stopRun(runId);
+    } catch (err) {
+      setStopping(false);
+      toast.error("Could not stop the run", { description: err instanceof Error ? err.message : String(err) });
     }
   };
 
@@ -192,8 +253,30 @@ export function Run({ runId, summary, onBack, onOpenLedger }: Props) {
     return () => window.removeEventListener("keydown", onKey);
   });
 
+  if (missing) {
+    return (
+      <main className="mx-auto flex w-full max-w-[1600px] flex-1 flex-col px-4 py-6 sm:px-6">
+        <div className="flex flex-1 items-center justify-center">
+          <Card className="max-w-md items-center gap-4 rounded-2xl border-2 border-foreground bg-card px-6 py-8 text-center shadow-[5px_5px_0_0_var(--hard-shadow)]">
+            <GremlinMark mood="sleep" className="mark-shadow-lg size-16 -rotate-3" />
+            <div>
+              <h1 className="font-display text-3xl leading-none font-semibold">This run isn't here.</h1>
+              <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
+                It may have been deleted, or the link is wrong. Runs live in <span className="font-mono text-[12px]">.gremlin/runs/</span> on this machine.
+              </p>
+            </div>
+            <Button onClick={onBack} className="rounded-lg">
+              <ArrowLeft /> Back to runs
+            </Button>
+          </Card>
+        </div>
+      </main>
+    );
+  }
+
   const target = summary?.url ?? "";
   const confirmed = findings.filter((f) => f.status === "confirmed" || f.verdict?.decision === "bug").length;
+  const failed = runStatus === "failed";
 
   return (
     <main className="mx-auto flex w-full max-w-[1600px] flex-1 flex-col gap-3 px-4 py-3 sm:px-6">
@@ -208,7 +291,7 @@ export function Run({ runId, summary, onBack, onOpenLedger }: Props) {
           <span className="max-w-[300px] truncate font-mono text-[12.5px] sm:max-w-[420px]">{target || "loading run…"}</span>
         </div>
 
-        {statusBadge(state)}
+        <StatusBadge finished={finished} status={runStatus} phase={state.phase} />
 
         <div className="flex w-full flex-wrap items-center gap-2 sm:ml-auto sm:w-auto">
           <div className="flex items-center divide-x divide-foreground/10 rounded-xl border border-foreground/15 bg-card py-0.5">
@@ -222,29 +305,53 @@ export function Run({ runId, summary, onBack, onOpenLedger }: Props) {
           <Button variant="outline" size="sm" className="h-8 rounded-lg border-foreground/20 bg-card shadow-none" onClick={onOpenLedger}>
             <BookOpen /> Ledger
           </Button>
-          {!state.finished && (
+          {!finished && (
             <Button
               variant="destructive"
               size="sm"
+              disabled={stopping}
               className="h-8 rounded-lg shadow-[2px_2px_0_0_var(--hard-shadow)]"
-              onClick={() => {
-                api.stopRun(runId).catch(() => {});
-              }}
+              onClick={() => void stopRun()}
             >
-              <CircleStop /> Stop run
+              {stopping ? <Loader2 className="animate-spin" /> : <CircleStop />} {stopping ? "Stopping…" : "Stop run"}
             </Button>
           )}
         </div>
       </div>
 
+      {failed && (
+        <div role="alert" className="flex items-start gap-2.5 rounded-xl border border-destructive/30 bg-destructive/[0.06] px-3.5 py-2.5 text-sm">
+          <XCircle className="mt-0.5 size-4 shrink-0 text-destructive" />
+          <div className="min-w-0">
+            <div className="font-semibold text-destructive">The run failed before it finished.</div>
+            <p className="mt-0.5 text-[13px] leading-relaxed break-words text-foreground">
+              {firstLine(runError ?? "No error message was recorded.")}{" "}
+              <span className="text-muted-foreground">Check that the app is running at that address, then release the gremlin again.</span>
+            </p>
+          </div>
+        </div>
+      )}
+
       {/* workspace */}
-      <div className="grid grid-cols-1 gap-3 lg:h-[calc(100svh_-_410px)] lg:min-h-[340px] lg:flex-none lg:grid-cols-[300px_minmax(0,1fr)_360px] xl:h-[calc(100svh_-_372px)] xl:grid-cols-[320px_minmax(0,1fr)_400px]">
+      <div
+        className={cn(
+          "grid grid-cols-1 gap-3 lg:min-h-[340px] lg:flex-none lg:grid-cols-[300px_minmax(0,1fr)_360px] xl:grid-cols-[320px_minmax(0,1fr)_400px]",
+          failed ? "lg:h-[calc(100svh_-_468px)] xl:h-[calc(100svh_-_430px)]" : "lg:h-[calc(100svh_-_410px)] xl:h-[calc(100svh_-_372px)]",
+        )}
+      >
         <Card className="h-[320px] gap-0 overflow-hidden rounded-2xl border-foreground/12 bg-card py-0 shadow-none lg:h-auto">
           <FindingsRail findings={findings} selectedId={selectedFinding} onSelect={selectFinding} />
         </Card>
 
         <Card className="h-[360px] gap-0 overflow-hidden rounded-2xl border-foreground/12 bg-card py-0 shadow-none lg:h-auto">
-          <Stage runId={runId} step={step} finding={finding} showBefore={showBefore} onToggle={() => setShowBefore((v) => !v)} />
+          <Stage
+            runId={runId}
+            step={step}
+            finding={finding}
+            showBefore={showBefore}
+            onToggle={() => setShowBefore((v) => !v)}
+            emptyHint={failed ? "The run failed before it could capture a screen." : undefined}
+          />
         </Card>
 
         <Card className="flex h-[420px] gap-0 overflow-hidden rounded-2xl border-foreground/12 bg-card py-0 shadow-none lg:h-auto">
@@ -279,9 +386,9 @@ export function Run({ runId, summary, onBack, onOpenLedger }: Props) {
             <span className="hidden font-mono tabular-nums sm:inline">
               {state.usedSteps} step{state.usedSteps === 1 ? "" : "s"} · {state.signals.length} signals
             </span>
-            <span className={cn("flex items-center gap-1.5 font-mono", !state.finished && state.connected && "text-success")}>
-              <span className={cn("size-1.5 rounded-full bg-muted-foreground/40", !state.finished && state.connected && "blink-dot bg-success")} />
-              {state.finished ? "complete" : state.connected ? "live" : "connecting…"}
+            <span className={cn("flex items-center gap-1.5 font-mono", !finished && state.connected && "text-success")}>
+              <span className={cn("size-1.5 rounded-full bg-muted-foreground/40", !finished && state.connected && "blink-dot bg-success")} />
+              {finished ? (runStatus === "failed" ? "failed" : runStatus === "stopped" ? "stopped" : "complete") : state.connected ? "live" : "connecting…"}
             </span>
           </div>
         </div>
@@ -291,9 +398,11 @@ export function Run({ runId, summary, onBack, onOpenLedger }: Props) {
             signals={state.signals}
             findings={findings}
             selected={selectedStep}
+            emptyText={failed ? "The run failed before any steps were recorded." : undefined}
             onSelect={(i) => {
               setSelectedStep(i);
               setSelectedFinding(null);
+              setShowBefore(false);
             }}
           />
         </div>

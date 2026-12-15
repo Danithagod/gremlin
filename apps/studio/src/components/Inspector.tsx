@@ -63,7 +63,7 @@ export function Inspector({ step, finding, signals, logs, onVerdict, onReplay, r
         <ScrollArea className="min-h-0 flex-1">
           <div className="space-y-4 p-4">
             <div>
-              <h3 className="text-[15px] leading-snug font-semibold">{finding.title}</h3>
+              <h3 className="text-[15px] leading-snug font-semibold break-words">{finding.title}</h3>
               <p className="annotation mt-1.5">
                 confidence {Math.round(finding.confidence * 100)}% · {finding.category}
               </p>
@@ -140,7 +140,8 @@ export function Inspector({ step, finding, signals, logs, onVerdict, onReplay, r
                   variant="outline"
                   className={cn(
                     "h-9 justify-start rounded-lg border-foreground/15 bg-background/60 shadow-none",
-                    decided === "bug" && "border-destructive bg-destructive text-destructive-foreground hover:bg-destructive/90 hover:text-destructive-foreground",
+                    decided === "bug" &&
+                      "border-destructive bg-destructive text-destructive-foreground hover:bg-destructive/90 hover:text-destructive-foreground dark:border-destructive dark:bg-destructive/60 dark:text-destructive-foreground dark:hover:bg-destructive/50 dark:hover:text-destructive-foreground",
                   )}
                   onClick={() => onVerdict("bug")}
                 >
@@ -151,7 +152,8 @@ export function Inspector({ step, finding, signals, logs, onVerdict, onReplay, r
                   variant="outline"
                   className={cn(
                     "h-9 justify-start rounded-lg border-foreground/15 bg-background/60 shadow-none",
-                    decided === "not-a-bug" && "border-success bg-success text-white hover:bg-success/90 hover:text-white",
+                    decided === "not-a-bug" &&
+                      "border-success bg-success text-white hover:bg-success/90 hover:text-white dark:border-success dark:bg-success dark:text-ink dark:hover:bg-success/90 dark:hover:text-ink",
                   )}
                   onClick={() => onVerdict("not-a-bug")}
                 >
@@ -162,7 +164,8 @@ export function Inspector({ step, finding, signals, logs, onVerdict, onReplay, r
                   variant="outline"
                   className={cn(
                     "h-9 justify-start rounded-lg border-foreground/15 bg-background/60 shadow-none",
-                    decided === "duplicate" && "border-foreground bg-foreground text-background hover:bg-foreground/90 hover:text-background",
+                    decided === "duplicate" &&
+                      "border-foreground bg-foreground text-background hover:bg-foreground/90 hover:text-background dark:border-foreground dark:bg-foreground dark:text-background dark:hover:bg-foreground/90 dark:hover:text-background",
                   )}
                   onClick={() => onVerdict("duplicate")}
                 >
@@ -173,7 +176,8 @@ export function Inspector({ step, finding, signals, logs, onVerdict, onReplay, r
                   variant="outline"
                   className={cn(
                     "h-9 justify-start rounded-lg border-foreground/15 bg-background/60 shadow-none",
-                    decided === "needs-info" && "border-foreground bg-foreground text-background hover:bg-foreground/90 hover:text-background",
+                    decided === "needs-info" &&
+                      "border-foreground bg-foreground text-background hover:bg-foreground/90 hover:text-background dark:border-foreground dark:bg-foreground dark:text-background dark:hover:bg-foreground/90 dark:hover:text-background",
                   )}
                   onClick={() => onVerdict("needs-info")}
                 >

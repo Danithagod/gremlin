@@ -48,7 +48,12 @@ export function Launch({ onStarted, onOpenRun }: { onStarted: (run: RunSummary) 
     api.runs().then(setRuns).catch(() => {});
   }, []);
 
-  const toggleMode = (m: string) => setModes((cur) => (cur.includes(m) ? cur.filter((x) => x !== m) : [...cur, m]));
+  const toggleMode = (m: string) =>
+    setModes((cur) => {
+      if (!cur.includes(m)) return [...cur, m];
+      // At least one mode stays on: an empty mode list would explore nothing.
+      return cur.length === 1 ? cur : cur.filter((x) => x !== m);
+    });
 
   const release = async () => {
     setBusy(true);
@@ -67,11 +72,11 @@ export function Launch({ onStarted, onOpenRun }: { onStarted: (run: RunSummary) 
   };
 
   return (
-    <main className="mx-auto flex w-full max-w-[1400px] flex-1 flex-col px-4 py-4 sm:px-6 xl:py-5">
+    <main className="launch-main mx-auto flex w-full max-w-[1400px] flex-1 flex-col px-4 py-4 sm:px-6 xl:py-5">
       <div className="grid flex-1 items-start gap-6 lg:grid-cols-[minmax(0,1.06fr)_minmax(0,0.94fr)] xl:gap-9">
         {/* Hero + launch form */}
-        <section>
-          <div className="mb-2.5 flex flex-wrap items-center gap-2">
+        <section className="launch-hero min-w-0">
+          <div className="launch-badge-row mb-2.5 flex flex-wrap items-center gap-2">
             <Badge
               variant="outline"
               className="gap-1.5 rounded-full border-foreground/20 bg-card px-2.5 py-1 font-mono text-[10.5px] font-normal tracking-wide text-foreground"
@@ -92,11 +97,11 @@ export function Launch({ onStarted, onOpenRun }: { onStarted: (run: RunSummary) 
             <span className="block text-muted-foreground">Come back to a verified list of what it broke.</span>
           </h1>
 
-          <p className="mt-2.5 max-w-[64ch] text-[14px] leading-relaxed text-muted-foreground">
+          <p className="launch-lede mt-2.5 max-w-[64ch] text-[14px] leading-relaxed text-muted-foreground">
             Gremlin explores screens, presses controls, fills forms with good and terrible input, and re-checks every finding before you see it.
           </p>
 
-          <div className="mt-2.5 flex flex-wrap items-center gap-x-4 gap-y-1 font-mono text-[10.5px] tracking-[0.12em] text-muted-foreground uppercase">
+          <div className="launch-ticks mt-2.5 flex flex-wrap items-center gap-x-4 gap-y-1 font-mono text-[10.5px] tracking-[0.12em] text-muted-foreground uppercase">
             {["maps screens", "presses controls", "verifies repros"].map((t) => (
               <span key={t} className="inline-flex items-center gap-1.5">
                 <span className="size-1.5 rounded-[2px] bg-primer ring-1 ring-ink/70" />
@@ -105,14 +110,14 @@ export function Launch({ onStarted, onOpenRun }: { onStarted: (run: RunSummary) 
             ))}
           </div>
 
-          <Card className="mt-4 gap-0 overflow-hidden rounded-2xl border-2 border-foreground bg-card py-0 shadow-[6px_6px_0_0_var(--hard-shadow)]">
+          <Card className="launch-card mt-4 gap-0 overflow-hidden rounded-2xl border-2 border-foreground bg-card py-0 shadow-[6px_6px_0_0_var(--hard-shadow)]">
             <form
               onSubmit={(e) => {
                 e.preventDefault();
                 void release();
               }}
             >
-              <div className="flex items-center justify-between gap-3 px-5 pt-3.5 pb-2.5">
+              <div className="launch-card-head flex items-center justify-between gap-3 px-5 pt-3.5 pb-2.5">
                 <div>
                   <CardTitle className="font-display text-2xl leading-none font-semibold">New run</CardTitle>
                   <p className="mt-1 text-xs text-muted-foreground">Point it at an app you own or are allowed to test.</p>
@@ -120,7 +125,7 @@ export function Launch({ onStarted, onOpenRun }: { onStarted: (run: RunSummary) 
                 <span className="annotation hidden sm:inline">fill in · release</span>
               </div>
 
-              <div className="grid gap-3.5 px-5 pb-4">
+              <div className="launch-card-body grid gap-3.5 px-5 pb-4">
                 <div className="grid gap-1.5">
                   <Label htmlFor="url" className="annotation">
                     app url
@@ -149,18 +154,18 @@ export function Launch({ onStarted, onOpenRun }: { onStarted: (run: RunSummary) 
                           key={m.id}
                           type="button"
                           aria-pressed={active}
-                          title={m.hint}
+                          title={active && modes.length === 1 ? "At least one mode stays on" : m.hint}
                           onClick={() => toggleMode(m.id)}
                           className={cn(
-                            "group relative flex items-center gap-2 rounded-xl border-2 px-2.5 py-2 text-left transition-all outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50",
+                            "group relative flex min-w-0 items-center gap-2 rounded-xl border-2 px-2 py-2 text-left transition-all outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 sm:px-2.5",
                             active
                               ? "border-foreground bg-primer text-ink shadow-[2px_2px_0_0_var(--hard-shadow)]"
                               : "border-foreground/15 bg-background/50 text-muted-foreground hover:border-foreground/40 hover:bg-card hover:text-foreground",
                           )}
                         >
-                          <m.Icon className={cn("size-4 shrink-0", active ? "text-ink" : "text-muted-foreground group-hover:text-foreground")} />
+                          <m.Icon className={cn("hidden size-4 shrink-0 sm:block", active ? "text-ink" : "text-muted-foreground group-hover:text-foreground")} />
                           <span className="min-w-0 flex-1">
-                            <span className="block text-[13px] leading-tight font-bold">{m.label}</span>
+                            <span className="block truncate text-[13px] leading-tight font-bold">{m.label}</span>
                             <span className={cn("hidden truncate font-mono text-[10px] leading-tight sm:block", active ? "text-ink/70" : "text-muted-foreground")}>
                               {m.hint}
                             </span>
@@ -224,7 +229,7 @@ export function Launch({ onStarted, onOpenRun }: { onStarted: (run: RunSummary) 
                       value={auth}
                       onChange={(e) => setAuth(e.target.value)}
                       placeholder="storage-state.json"
-                      className="h-9 rounded-lg border-foreground/20 bg-background/60 px-2.5 font-mono text-[12px] shadow-none focus-visible:border-foreground/50"
+                      className="h-9 rounded-lg border-foreground/20 bg-background/60 px-2.5 font-mono text-[11px] shadow-none focus-visible:border-foreground/50"
                     />
                   </div>
                 </div>
@@ -237,7 +242,7 @@ export function Launch({ onStarted, onOpenRun }: { onStarted: (run: RunSummary) 
                 )}
               </div>
 
-              <div className="flex flex-col items-stretch gap-2.5 border-t border-dashed bg-muted/50 px-5 py-3.5 sm:flex-row sm:items-center sm:gap-3">
+              <div className="launch-card-foot flex flex-col items-stretch gap-2.5 border-t border-dashed bg-muted/50 px-5 py-3.5 sm:flex-row sm:items-center sm:gap-3">
                 <Button
                   type="submit"
                   size="lg"
@@ -264,7 +269,7 @@ export function Launch({ onStarted, onOpenRun }: { onStarted: (run: RunSummary) 
         </section>
 
         {/* Recent runs */}
-        <aside className="lg:sticky lg:top-[76px]">
+        <aside className="min-w-0 lg:sticky lg:top-[76px]">
           <Card className="max-h-[460px] gap-0 overflow-hidden rounded-2xl border-foreground/15 bg-card py-0 shadow-none lg:max-h-[calc(100svh_-_121px)] xl:max-h-[calc(100svh_-_133px)]">
             <div className="flex items-center justify-between gap-3 border-b px-5 py-4">
               <div>
@@ -288,7 +293,7 @@ export function Launch({ onStarted, onOpenRun }: { onStarted: (run: RunSummary) 
                     <li key={r.runId}>
                       <button
                         onClick={() => onOpenRun(r.runId)}
-                        className="group relative flex w-full items-center gap-3 px-5 py-2.5 text-left transition-colors hover:bg-primer/20"
+                        className="group relative flex w-full items-center gap-3 px-5 py-2.5 text-left transition-colors outline-none hover:bg-primer/20 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
                       >
                         <span
                           aria-hidden
@@ -329,7 +334,7 @@ export function Launch({ onStarted, onOpenRun }: { onStarted: (run: RunSummary) 
         </aside>
       </div>
 
-      <footer className="mt-3 flex flex-wrap items-center xl:mt-4 justify-between gap-x-4 gap-y-1 font-mono text-[10.5px] tracking-[0.12em] text-muted-foreground/80 uppercase">
+      <footer className="launch-footer mt-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-1 font-mono text-[10.5px] tracking-[0.12em] text-muted-foreground uppercase xl:mt-4">
         <span>runs stay on this machine · .gremlin/</span>
         <span>gremlins: aviation folklore since the 1920s</span>
       </footer>

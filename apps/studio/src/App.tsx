@@ -16,6 +16,7 @@ const THEME_KEY = "gremlin-theme";
 export default function App() {
   const [view, setView] = useState<View>({ kind: "launch" });
   const [summary, setSummary] = useState<RunSummary | null>(null);
+  const [summaryMissing, setSummaryMissing] = useState(false);
   const [dark, setDark] = useState(() => {
     try {
       return localStorage.getItem(THEME_KEY) === "dark";
@@ -26,6 +27,7 @@ export default function App() {
 
   useEffect(() => {
     document.documentElement.classList.toggle("dark", dark);
+    document.querySelector('meta[name="theme-color"]')?.setAttribute("content", dark ? "#0f1420" : "#f6f3e9");
     try {
       localStorage.setItem(THEME_KEY, dark ? "dark" : "light");
     } catch {
@@ -47,13 +49,21 @@ export default function App() {
     if (view.kind === "launch") {
       history.replaceState({}, "", location.pathname);
       setSummary(null);
+      setSummaryMissing(false);
       return;
     }
     history.replaceState({}, "", `?${view.kind === "ledger" ? "ledger" : "run"}=${view.runId}`);
+    setSummaryMissing(false);
     api
       .run(view.runId)
-      .then(setSummary)
-      .catch(() => setSummary(null));
+      .then((s) => {
+        setSummary(s);
+        setSummaryMissing(false);
+      })
+      .catch(() => {
+        setSummary(null);
+        setSummaryMissing(true);
+      });
   }, [view]);
 
   return (
@@ -83,7 +93,7 @@ export default function App() {
                   type="button"
                   aria-label="Toggle light or dark theme"
                   onClick={() => setDark((d) => !d)}
-                  className="flex size-9 items-center justify-center rounded-lg border border-foreground/15 bg-card text-foreground transition-all hover:border-foreground/40 hover:bg-accent active:translate-y-px"
+                  className="flex size-9 items-center justify-center rounded-lg border border-foreground/15 bg-card text-foreground transition-all outline-none hover:border-foreground/40 hover:bg-accent focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 active:translate-y-px"
                 >
                   {dark ? <Sun className="size-4" /> : <Moon className="size-4" />}
                 </button>
@@ -100,11 +110,19 @@ export default function App() {
           key={view.runId}
           runId={view.runId}
           summary={summary}
+          missing={summaryMissing}
           onBack={() => setView({ kind: "launch" })}
           onOpenLedger={() => setView({ kind: "ledger", runId: view.runId })}
         />
       )}
-      {view.kind === "ledger" && <Ledger runId={view.runId} onBack={() => setView({ kind: "run", runId: view.runId })} />}
+      {view.kind === "ledger" && (
+        <Ledger
+          runId={view.runId}
+          missing={summaryMissing}
+          onBack={() => setView({ kind: "run", runId: view.runId })}
+          onHome={() => setView({ kind: "launch" })}
+        />
+      )}
       <Toaster theme={dark ? "dark" : "light"} position="bottom-right" />
     </div>
   );

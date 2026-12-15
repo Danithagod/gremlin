@@ -49,7 +49,7 @@ function StatCard({
   );
 }
 
-export function Ledger({ runId, onBack }: { runId: string; onBack: () => void }) {
+export function Ledger({ runId, missing, onBack, onHome }: { runId: string; missing: boolean; onBack: () => void; onHome: () => void }) {
   const [calls, setCalls] = useState<ModelCallView[]>([]);
   const [error, setError] = useState<string | null>(null);
 
@@ -76,6 +76,27 @@ export function Ledger({ runId, onBack }: { runId: string; onBack: () => void })
   }, [calls]);
 
   const top = stats.byModel[0];
+
+  if (missing) {
+    return (
+      <main className="mx-auto flex w-full max-w-[1200px] flex-1 flex-col px-4 py-6 sm:px-6">
+        <div className="flex flex-1 items-center justify-center">
+          <Card className="max-w-md items-center gap-4 rounded-2xl border-2 border-foreground bg-card px-6 py-8 text-center shadow-[5px_5px_0_0_var(--hard-shadow)]">
+            <GremlinMark mood="sleep" className="mark-shadow-lg size-16 -rotate-3" />
+            <div>
+              <h1 className="font-display text-3xl leading-none font-semibold">No ledger for this run.</h1>
+              <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
+                The run isn't on this machine, so there are no model calls to show.
+              </p>
+            </div>
+            <Button onClick={onHome} className="rounded-lg">
+              <ArrowLeft /> Back to runs
+            </Button>
+          </Card>
+        </div>
+      </main>
+    );
+  }
 
   return (
     <main className="mx-auto flex w-full max-w-[1200px] flex-1 flex-col gap-6 px-4 py-6 sm:px-6">
@@ -148,7 +169,7 @@ export function Ledger({ runId, onBack }: { runId: string; onBack: () => void })
               <div className="tape mt-4 flex items-center gap-3 overflow-x-auto rounded-xl border border-foreground/20 px-4 py-3 font-mono text-[12px] text-[#e4ecd4]">
                 <span className="text-primer">$</span>
                 <span>export GREMLIN_LLM_API_KEY=…</span>
-                <span className="ml-auto hidden shrink-0 text-white/35 sm:inline">then release the gremlin again</span>
+                <span className="ml-auto hidden shrink-0 text-white/60 sm:inline">then release the gremlin again</span>
               </div>
               <div className="mt-3 flex flex-wrap items-center gap-2">
                 <Badge variant="outline" className="rounded-md border-foreground/15 bg-background/60 font-mono text-[10px] font-normal tracking-wide uppercase">

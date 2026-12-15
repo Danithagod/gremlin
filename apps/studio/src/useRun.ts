@@ -12,6 +12,10 @@ export interface RunState {
   usedSteps: number;
   connected: boolean;
   finished: boolean;
+  /** Set by the run.finished event (live runs) or inferred from the run summary. */
+  status: "completed" | "stopped" | "failed" | null;
+  error: string | null;
+  stopReason: string | null;
 }
 
 const EMPTY: RunState = {
@@ -25,6 +29,9 @@ const EMPTY: RunState = {
   usedSteps: 0,
   connected: false,
   finished: false,
+  status: null,
+  error: null,
+  stopReason: null,
 };
 
 /** Subscribe to a run's event stream and fold events into view state. */
@@ -64,10 +71,21 @@ export function useRun(runId: string | null): RunState {
 function reduce(s: RunState, evt: Record<string, unknown>): RunState {
   switch (evt.type) {
     case "run.started":
-      return { ...s, finished: false };
+      return { ...s, finished: false, status: null, error: null, stopReason: null };
     case "run.completed":
-    case "run.finished":
       return { ...s, finished: true, phase: s.phase === "verify" || s.phase === "triage" ? "report" : s.phase };
+    case "run.finished": {
+      const summary = (evt.summary ?? {}) as { status?: string; error?: string; stopReason?: string };
+      const status = summary.status === "stopped" || summary.status === "failed" || summary.status === "completed" ? summary.status : "completed";
+      return {
+        ...s,
+        finished: true,
+        status,
+        error: summary.error ?? null,
+        stopReason: summary.stopReason ?? null,
+        phase: s.phase === "verify" || s.phase === "triage" ? "report" : s.phase,
+      };
+    }
     case "phase.changed":
       return { ...s, phase: String(evt.phase) };
     case "surface.discovered":

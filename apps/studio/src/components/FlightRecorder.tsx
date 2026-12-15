@@ -8,17 +8,24 @@ interface Props {
   findings: FindingView[];
   selected: number; // selected step index, -1 = latest
   onSelect: (index: number) => void;
+  emptyText?: string;
 }
 
 const TAPE_PRIMER = "#c7ec4a";
 const TAPE_RED = "#ff6b5e";
+
+interface TagLayout {
+  f: FindingView;
+  fx: number;
+  row: number;
+}
 
 /**
  * The flight recorder: the whole run on one dark tape. Every step is a tick, the primer
  * line is interaction latency, red ticks are steps that raised signals, and findings
  * hang below as parts tags.
  */
-export function FlightRecorder({ steps, signals, findings, selected, onSelect }: Props) {
+export function FlightRecorder({ steps, signals, findings, selected, onSelect, emptyText }: Props) {
   const W = 1000;
   const H = 148;
   const padL = 14;
@@ -47,7 +54,41 @@ export function FlightRecorder({ steps, signals, findings, selected, onSelect }:
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [steps, signals, n]);
 
-  const stepIndexOf = (stepId: string) => steps.findIndex((s) => s.stepId === stepId);
+  // Place findings on the strip. Chaos and soak findings carry step ids that never emit a
+  // step.completed event, so they happen "after" the recorded steps: park them at the right
+  // edge. Then nudge colliding tags into a second row (or left) so none hide each other.
+  const tagLayout = useMemo<TagLayout[]>(() => {
+    const baseX = (f: FindingView) => {
+      const idx = steps.findIndex((s) => s.stepId === f.stepIds[0]);
+      return idx >= 0 ? x(idx) : W - padR - 16;
+    };
+    const ordered = findings.map((f) => ({ f, bx: baseX(f) })).sort((a, b) => a.bx - b.bx || a.f.id.localeCompare(b.f.id));
+    const placed: { x: number; row: number }[] = [];
+    const out: TagLayout[] = [];
+    for (const item of ordered) {
+      let chosen: { x: number; row: number } | null = null;
+      for (let row = 0; row < 2 && !chosen; row++) {
+        for (let k = 0; k < 16; k++) {
+          const cx = item.bx - k * 30;
+          if (cx < padL + 13) break;
+          if (!placed.some((p) => p.row === row && Math.abs(p.x - cx) < 29)) {
+            chosen = { x: cx, row };
+            break;
+          }
+        }
+      }
+      if (!chosen) {
+        const row0 = placed.filter((p) => p.row === 0).map((p) => p.x);
+        const leftMost = row0.length ? Math.min(...row0) : W - padR;
+        chosen = { x: Math.max(padL + 13, leftMost - 30), row: 0 };
+      }
+      placed.push(chosen);
+      out.push({ f: item.f, fx: chosen.x, row: chosen.row });
+    }
+    return out;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [findings, steps, n]);
+
   const sel = selected < 0 || selected >= steps.length ? steps.length - 1 : selected;
 
   const handlePointer = (e: React.PointerEvent<SVGSVGElement>) => {
@@ -60,9 +101,9 @@ export function FlightRecorder({ steps, signals, findings, selected, onSelect }:
 
   if (steps.length === 0) {
     return (
-      <div className="flex h-full min-h-28 items-center justify-center gap-3 px-6 text-sm text-white/55">
-        <span className="size-2 animate-pulse rounded-full bg-[#c7ec4a]" />
-        The recorder fills in as the gremlin acts. Every tick is one step.
+      <div className="flex h-full min-h-28 items-center justify-center gap-3 px-6 text-center text-sm text-white/65">
+        <span className="size-2 shrink-0 animate-pulse rounded-full bg-[#c7ec4a]" />
+        {emptyText ?? "The recorder fills in as the gremlin acts. Every tick is one step."}
       </div>
     );
   }
@@ -71,12 +112,13 @@ export function FlightRecorder({ steps, signals, findings, selected, onSelect }:
     <svg
       viewBox={`0 0 ${W} ${H}`}
       preserveAspectRatio="none"
-      className="h-full w-full cursor-crosshair touch-none select-none"
+      className="recorder-svg h-full w-full cursor-crosshair touch-none rounded-lg select-none"
       role="slider"
       aria-label="Flight recorder"
       aria-valuemin={0}
       aria-valuemax={steps.length - 1}
       aria-valuenow={sel}
+      aria-valuetext={`Step ${sel + 1} of ${steps.length}`}
       tabIndex={0}
       onPointerDown={handlePointer}
       onPointerMove={(e) => {
@@ -92,7 +134,7 @@ export function FlightRecorder({ steps, signals, findings, selected, onSelect }:
         x={padL}
         y={top - 5}
         fontSize={9}
-        fill="rgba(255,255,255,0.55)"
+        fill="rgba(255,255,255,0.62)"
         className="hidden sm:inline"
         style={{ fontFamily: "'B612 Mono', monospace", letterSpacing: "0.08em" }}
       >
@@ -103,7 +145,7 @@ export function FlightRecorder({ steps, signals, findings, selected, onSelect }:
         y={top - 5}
         fontSize={9}
         textAnchor="end"
-        fill="rgba(255,255,255,0.55)"
+        fill="rgba(255,255,255,0.62)"
         className="hidden sm:inline"
         style={{ fontFamily: "'B612 Mono', monospace", letterSpacing: "0.08em" }}
       >
@@ -138,23 +180,22 @@ export function FlightRecorder({ steps, signals, findings, selected, onSelect }:
       })}
 
       {/* finding tags hanging from the strip */}
-      {findings.map((f) => {
-        const idx = stepIndexOf(f.stepIds[0] ?? "");
-        const fx = idx >= 0 ? x(idx) : padL + 14;
+      {tagLayout.map(({ f, fx, row }) => {
+        const ty = findingsY + row * 18;
         const cleared = f.verdict?.decision === "not-a-bug";
         const confirmed = f.verdict?.decision === "bug" || f.status === "confirmed";
         const dead = f.status === "not-reproduced";
-        const tone = cleared ? "fill-[#2e9d63]" : confirmed ? "fill-[#e5484d]" : dead ? "fill-[#4b5568]" : "fill-[#e3a917]";
+        const tone = cleared ? "fill-[#237a4f]" : confirmed ? "fill-[#cf333a]" : dead ? "fill-[#4b5568]" : "fill-[#e3a917]";
         const ink = !cleared && !confirmed && !dead;
         const short = f.id.replace("GR-", "");
         return (
           <g key={f.id} className="hidden sm:inline">
-            <line x1={fx} x2={fx} y1={axisY + 4} y2={findingsY} stroke="rgba(255,255,255,0.22)" strokeWidth={1} vectorEffect="non-scaling-stroke" />
-            <rect x={fx - 13} y={findingsY} width={26} height={17} rx={4} className={tone} stroke="#101625" strokeWidth={1.5} />
-            <circle cx={fx - 8.5} cy={findingsY + 8.5} r={1.4} fill={ink ? "rgba(20,27,46,0.45)" : "rgba(16,22,37,0.55)"} />
+            <line x1={fx} x2={fx} y1={axisY + 4} y2={ty} stroke="rgba(255,255,255,0.22)" strokeWidth={1} vectorEffect="non-scaling-stroke" />
+            <rect x={fx - 13} y={ty} width={26} height={17} rx={4} className={tone} stroke="#101625" strokeWidth={1.5} />
+            <circle cx={fx - 8.5} cy={ty + 8.5} r={1.4} fill={ink ? "rgba(20,27,46,0.45)" : "rgba(16,22,37,0.55)"} />
             <text
               x={fx + 1.5}
-              y={findingsY + 11.8}
+              y={ty + 11.8}
               fontSize={9}
               textAnchor="middle"
               className={cn("font-mono font-bold", ink ? "fill-[#141b2e]" : "fill-white")}

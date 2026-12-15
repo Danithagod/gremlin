@@ -276,3 +276,46 @@ shadcn/ui (no backend behaviour changed beyond the fixes below):
   mount, so stamps survive a reload.
 - Stage shows a quiet empty state instead of a broken-image alt pill if a screenshot file is
   missing or fails to load.
+
+## 2026-12-16 — Deeper sweep: live/failed/stopped runs, recorder collisions, contrast and fit
+
+A second pass exercised live runs, stopping, failed and missing runs, replay, every
+finding's before/after screenshots, filters, keyboard shortcuts, focus order, contrast in
+both themes, and a wider viewport matrix (360, 768, 1024, 1152x720, 1366x768, 1440x900,
+1536x864, 1920x1080, 2560x1440). What changed:
+
+- **Run states are honest now.** `useRun` tracks `status`, `error` and `stopReason` from
+  `run.finished`, and Run combines that with the run summary. Stopped runs show a grey
+  "run stopped" badge and "stopped" on the recorder instead of "run complete"; failed runs
+  show a red "run failed" badge, an error banner with the first line of the failure and
+  what to do next, and an empty stage/recorder message that fits. The Stop button shows a
+  disabled "Stopping..." state while the engine winds down. Server `readSummary` now
+  recovers `failed` + the error and the target URL from `events.jsonl` for run folders
+  that never wrote `run.json` (previously they read back as "stopped" after a restart).
+- **Missing runs.** Opening `?run=<unknown>` used to show a stuck "loading run..." screen
+  with a live Stop button; `?ledger=<unknown>` claimed there were no model calls. Both now
+  show a "run isn't here / no ledger" card with a way back to the runs list.
+- **Flight recorder collisions.** Chaos and soak findings carry step ids that never emit
+  `step.completed`, so they all piled up under the left edge and hid each other. They are
+  now parked at the right edge (after the recorded steps) and any colliding tags are
+  nudged left (or into a second row), so every finding is visible. Tag fill colours were
+  darkened slightly to keep small white labels above 4.5:1, and the slider has a visible
+  focus outline and `aria-valuetext`.
+- **Dark-mode verdict buttons.** The outline variant's `dark:bg-input/30` was overriding
+  the active verdict fills in dark mode, so a stamped "Confirm bug" / "Clear" button lost
+  its colour. Explicit dark variants restore them (red/60 with light text for bug, bright
+  success with ink text for clear, inverted ink for duplicate/needs-info). Dark critical
+  badges use red/60 for contrast; light success green was darkened to pass 4.5:1.
+- **Fit on short laptop screens.** Launch now compacts via a `max-height: 820px` media
+  query (smaller display headline, tighter padding/gaps) so it fits above the fold at
+  1366x768 and 1152x720 as well as 1280x800, 1440x900 and 1024x768. At 360px the mode
+  toggles drop their icons/hints and no longer force a horizontal scroll. Session input
+  text is 11px so its placeholder is not clipped in the 4-column row at 1152.
+- **Small behaviour fixes**: at least one mode always stays selected (and the server falls
+  back to explore if given an empty list — previously deselecting all modes started a run
+  that explored nothing); `K` with no finding selected picks the last finding instead of
+  the second-to-last; state filter gained Unverified, Stamped (any verdict), Duplicate and
+  Needs info; finding cards use `aria-pressed` (tabs keep `aria-selected`); long titles
+  wrap in the rail and inspector; step captions show before/after and Space resets when
+  stepping; recent-run rows, theme toggle and recorder got visible keyboard focus rings;
+  `theme-color` meta follows the theme; footer text and empty-ledger hint meet contrast.

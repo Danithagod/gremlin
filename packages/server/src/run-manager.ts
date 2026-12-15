@@ -84,16 +84,41 @@ export class RunManager {
     if (fs.existsSync(findingsPath)) {
       findings = (JSON.parse(fs.readFileSync(findingsPath, "utf8")) as { findings: Finding[] }).findings;
     }
+    let status: RunSummary["status"] = fs.existsSync(runJsonPath) ? "completed" : "stopped";
+    let error: string | undefined;
+    let url = config?.url ?? "";
+    if (!fs.existsSync(runJsonPath)) {
+      // A run folder without run.json either failed before finalising or was interrupted.
+      // Recover the target URL and the failure message from the event log.
+      const evFile = path.join(folder, "events.jsonl");
+      if (fs.existsSync(evFile)) {
+        for (const line of fs.readFileSync(evFile, "utf8").split("\n")) {
+          if (!line.trim()) continue;
+          try {
+            const evt = JSON.parse(line) as Record<string, unknown>;
+            const evtConfig = evt.config as { url?: string } | undefined;
+            if (evt.type === "run.started" && evtConfig?.url) url = evtConfig.url;
+            if (evt.type === "log" && typeof evt.message === "string" && evt.message.startsWith("Run failed:")) {
+              status = "failed";
+              error = evt.message.replace(/^Run failed:\s*/, "");
+            }
+          } catch {
+            // skip malformed line
+          }
+        }
+      }
+    }
     return {
       runId,
-      status: fs.existsSync(runJsonPath) ? "completed" : "stopped",
-      url: config?.url ?? "",
+      status,
+      url,
       startedAt: fs.statSync(folder).mtimeMs,
       steps: totals?.steps ?? 0,
       surfaces: totals?.surfaces ?? 0,
       signals: totals?.signals ?? 0,
       findings: findings.length,
       modelCalls: totals?.modelCalls ?? 0,
+      ...(error ? { error } : {}),
     };
   }
 
@@ -109,7 +134,7 @@ export class RunManager {
     const startUrl = new URL(input.url);
     const config: RunConfig = {
       url: input.url,
-      modes: input.modes ?? ["explore"],
+      modes: input.modes?.length ? input.modes : ["explore"],
       budgets: defaultBudgets({
         steps: input.steps ?? 250,
         timeMs: input.timeMs ?? 5 * 60_000,

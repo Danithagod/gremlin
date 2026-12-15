@@ -12,6 +12,7 @@ interface Props {
   finding: FindingView | null;
   showBefore: boolean;
   onToggle: () => void;
+  emptyHint?: string;
 }
 
 function CornerMarks() {
@@ -27,7 +28,7 @@ function CornerMarks() {
 }
 
 /** The stage: a screenshot in an inspection frame, with a before/after switch in review. */
-export function Stage({ runId, step, finding, showBefore, onToggle }: Props) {
+export function Stage({ runId, step, finding, showBefore, onToggle, emptyHint }: Props) {
   const [failedShot, setFailedShot] = useState<string | null>(null);
   const evidence = finding?.evidence ?? [];
   const shot = finding
@@ -45,7 +46,7 @@ export function Stage({ runId, step, finding, showBefore, onToggle }: Props) {
   const caption = finding
     ? `${finding.id} · ${showBefore ? "before" : "after"} · press Space to flip`
     : step
-      ? `${step.actionLabel}`
+      ? `${step.actionLabel}${showBefore ? " · before" : ""} · press Space to flip`
       : "Waiting for the first step";
   const showShot = Boolean(shot) && failedShot !== shot;
 
@@ -69,7 +70,7 @@ export function Stage({ runId, step, finding, showBefore, onToggle }: Props) {
                 ? shot
                   ? "This screenshot could not be loaded."
                   : "This finding has no screenshots stored."
-                : "Release a gremlin and its screens appear here, one step at a time."}
+                : (emptyHint ?? "Release a gremlin and its screens appear here, one step at a time.")}
             </p>
           </div>
         )}

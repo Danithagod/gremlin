@@ -18,7 +18,7 @@ const SEVERITY_ORDER: Record<string, number> = { critical: 0, high: 1, medium: 2
 export function severityClass(severity: string): string {
   switch (severity) {
     case "critical":
-      return "border-transparent bg-destructive text-destructive-foreground";
+      return "border-transparent bg-destructive text-destructive-foreground dark:bg-destructive/60";
     case "high":
       return "border-transparent bg-warning text-ink";
     case "medium":
@@ -72,7 +72,7 @@ function verdictStamp(f: FindingView): { text: string; tone: string } | null {
   if (!f.verdict) return null;
   switch (f.verdict.decision) {
     case "bug":
-      return { text: "bug", tone: "border-destructive text-destructive" };
+      return { text: "bug", tone: "border-destructive text-destructive dark:border-[#ff9d94] dark:text-[#ff9d94]" };
     case "not-a-bug":
       return { text: "cleared", tone: "border-success text-success" };
     case "duplicate":
@@ -123,8 +123,12 @@ export function FindingsRail({ findings, selectedId, onSelect }: Props) {
             <SelectItem value="confirmed">Confirmed</SelectItem>
             <SelectItem value="flaky">Flaky</SelectItem>
             <SelectItem value="not-reproduced">Not reproduced</SelectItem>
+            <SelectItem value="candidate">Unverified</SelectItem>
+            <SelectItem value="stamped">Stamped (any verdict)</SelectItem>
             <SelectItem value="bug">Stamped bug</SelectItem>
             <SelectItem value="not-a-bug">Cleared</SelectItem>
+            <SelectItem value="duplicate">Duplicate</SelectItem>
+            <SelectItem value="needs-info">Needs info</SelectItem>
           </SelectContent>
         </Select>
         <Select value={severity} onValueChange={setSeverity}>
@@ -162,7 +166,7 @@ export function FindingsRail({ findings, selectedId, onSelect }: Props) {
               <button
                 key={f.id}
                 onClick={() => onSelect(f.id)}
-                aria-selected={selected}
+                aria-pressed={selected}
                 className={cn(
                   "group relative w-full overflow-hidden rounded-xl border bg-card py-2.5 pr-3 pl-4 text-left transition-all outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50",
                   selected
@@ -183,7 +187,7 @@ export function FindingsRail({ findings, selectedId, onSelect }: Props) {
                   </Badge>
                 </div>
 
-                <div className="mt-1.5 line-clamp-2 text-[13px] leading-snug font-medium">{f.title}</div>
+                <div className="mt-1.5 line-clamp-2 text-[13px] leading-snug font-medium break-words">{f.title}</div>
 
                 <div className="mt-1.5 flex items-center gap-1.5 text-[11.5px] text-muted-foreground">
                   <span>{statusLabel(f)}</span>
