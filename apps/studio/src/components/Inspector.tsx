@@ -63,7 +63,7 @@ export function Inspector({ step, finding, signals, logs, onVerdict, onReplay, r
         <ScrollArea className="min-h-0 flex-1">
           <div className="space-y-4 p-4">
             <div>
-              <h3 className="text-[15px] leading-snug font-semibold break-words">{finding.title}</h3>
+              <h3 className="text-[15px] leading-snug font-semibold [overflow-wrap:anywhere]">{finding.title}</h3>
               <p className="annotation mt-1.5">
                 confidence {Math.round(finding.confidence * 100)}% · {finding.category}
               </p>
@@ -75,7 +75,7 @@ export function Inspector({ step, finding, signals, logs, onVerdict, onReplay, r
                   <span className="tabular-nums">
                     Reproduced <b>{finding.repro.reproduced}</b> of <b>{finding.repro.attempts}</b>
                   </span>
-                  <span className="ml-auto truncate font-mono text-[10.5px] text-muted-foreground" title={finding.repro.scriptPath}>
+                  <span className="ml-auto min-w-0 truncate font-mono text-[10.5px] text-muted-foreground" title={finding.repro.scriptPath}>
                     {finding.repro.scriptPath.split(/[\\/]/).pop()}
                   </span>
                 </div>
@@ -104,13 +104,13 @@ export function Inspector({ step, finding, signals, logs, onVerdict, onReplay, r
                 <div className="annotation mb-1 flex items-center gap-1.5">
                   <CheckCircle2 className="size-3.5 text-success" /> expected
                 </div>
-                <p className="text-[13px] leading-relaxed">{finding.expected}</p>
+                <p className="text-[13px] leading-relaxed [overflow-wrap:anywhere]">{finding.expected}</p>
               </div>
               <div className="rounded-xl border border-destructive/25 bg-destructive/[0.045] p-2.5">
                 <div className="annotation mb-1 flex items-center gap-1.5 !text-destructive">
                   <TriangleAlert className="size-3.5" /> what happened
                 </div>
-                <p className="text-[13px] leading-relaxed break-words">{finding.actual}</p>
+                <p className="text-[13px] leading-relaxed [overflow-wrap:anywhere]">{finding.actual}</p>
               </div>
             </div>
 
@@ -124,7 +124,7 @@ export function Inspector({ step, finding, signals, logs, onVerdict, onReplay, r
                     <span className="mt-px flex size-5 shrink-0 items-center justify-center rounded-md bg-primer font-mono text-[10.5px] font-bold text-ink ring-1 ring-ink/60">
                       {i + 1}
                     </span>
-                    <span className="leading-snug">{s}</span>
+                    <span className="min-w-0 leading-snug [overflow-wrap:anywhere]">{s}</span>
                   </li>
                 ))}
               </ol>
@@ -139,7 +139,7 @@ export function Inspector({ step, finding, signals, logs, onVerdict, onReplay, r
                   size="sm"
                   variant="outline"
                   className={cn(
-                    "h-9 justify-start rounded-lg border-foreground/15 bg-background/60 shadow-none",
+                    "h-9 justify-start gap-1 rounded-lg border-foreground/15 bg-background/60 px-2 text-[13px] shadow-none",
                     decided === "bug" &&
                       "border-destructive bg-destructive text-destructive-foreground hover:bg-destructive/90 hover:text-destructive-foreground dark:border-destructive dark:bg-destructive/60 dark:text-destructive-foreground dark:hover:bg-destructive/50 dark:hover:text-destructive-foreground",
                   )}
@@ -151,7 +151,7 @@ export function Inspector({ step, finding, signals, logs, onVerdict, onReplay, r
                   size="sm"
                   variant="outline"
                   className={cn(
-                    "h-9 justify-start rounded-lg border-foreground/15 bg-background/60 shadow-none",
+                    "h-9 justify-start gap-1 rounded-lg border-foreground/15 bg-background/60 px-2 text-[13px] shadow-none",
                     decided === "not-a-bug" &&
                       "border-success bg-success text-white hover:bg-success/90 hover:text-white dark:border-success dark:bg-success dark:text-ink dark:hover:bg-success/90 dark:hover:text-ink",
                   )}
@@ -163,7 +163,7 @@ export function Inspector({ step, finding, signals, logs, onVerdict, onReplay, r
                   size="sm"
                   variant="outline"
                   className={cn(
-                    "h-9 justify-start rounded-lg border-foreground/15 bg-background/60 shadow-none",
+                    "h-9 justify-start gap-1 rounded-lg border-foreground/15 bg-background/60 px-2 text-[13px] shadow-none",
                     decided === "duplicate" &&
                       "border-foreground bg-foreground text-background hover:bg-foreground/90 hover:text-background dark:border-foreground dark:bg-foreground dark:text-background dark:hover:bg-foreground/90 dark:hover:text-background",
                   )}
@@ -175,7 +175,7 @@ export function Inspector({ step, finding, signals, logs, onVerdict, onReplay, r
                   size="sm"
                   variant="outline"
                   className={cn(
-                    "h-9 justify-start rounded-lg border-foreground/15 bg-background/60 shadow-none",
+                    "h-9 justify-start gap-1 rounded-lg border-foreground/15 bg-background/60 px-2 text-[13px] shadow-none",
                     decided === "needs-info" &&
                       "border-foreground bg-foreground text-background hover:bg-foreground/90 hover:text-background dark:border-foreground dark:bg-foreground dark:text-background dark:hover:bg-foreground/90 dark:hover:text-background",
                   )}
@@ -213,7 +213,7 @@ export function Inspector({ step, finding, signals, logs, onVerdict, onReplay, r
                       ) : (
                         <FileCode2 className="size-3.5 shrink-0 text-muted-foreground" />
                       )}
-                      <span className="truncate">{e.path}</span>
+                      <span className="min-w-0 truncate">{e.path}</span>
                     </li>
                   ))}
                 </ul>
@@ -288,7 +288,7 @@ export function Inspector({ step, finding, signals, logs, onVerdict, onReplay, r
                         )}
                       >
                         <div className="font-mono text-[10.5px] font-bold tracking-wide uppercase">{s.detector}</div>
-                        <div className="mt-1 text-[13px] break-words">{s.message}</div>
+                        <div className="mt-1 text-[13px] [overflow-wrap:anywhere]">{s.message}</div>
                       </div>
                     ))
                   )}

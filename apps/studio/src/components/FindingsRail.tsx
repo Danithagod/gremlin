@@ -187,7 +187,7 @@ export function FindingsRail({ findings, selectedId, onSelect }: Props) {
                   </Badge>
                 </div>
 
-                <div className="mt-1.5 line-clamp-2 text-[13px] leading-snug font-medium break-words">{f.title}</div>
+                <div className="mt-1.5 line-clamp-2 min-w-0 text-[13px] leading-snug font-medium [overflow-wrap:anywhere]">{f.title}</div>
 
                 <div className="mt-1.5 flex items-center gap-1.5 text-[11.5px] text-muted-foreground">
                   <span>{statusLabel(f)}</span>

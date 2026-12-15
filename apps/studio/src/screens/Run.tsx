@@ -166,9 +166,13 @@ export function Run({ runId, summary, missing, onBack, onOpenLedger }: Props) {
     try {
       const updated = await api.verdict(runId, finding.id, { decision });
       setPatches((p) => ({ ...p, [finding.id]: updated }));
-      toast.success(`Stamped ${finding.id}`, {
-        description: decision === "bug" ? "Confirmed as a real bug" : decision === "not-a-bug" ? "Cleared" : decision,
-      });
+      const descriptions: Record<string, string> = {
+        bug: "Confirmed as a real bug",
+        "not-a-bug": "Cleared",
+        duplicate: "Marked as a duplicate",
+        "needs-info": "Flagged as needing more info",
+      };
+      toast.success(`Stamped ${finding.id}`, { description: descriptions[decision] ?? decision });
     } catch (err) {
       toast.error("Could not save the verdict", { description: err instanceof Error ? err.message : String(err) });
     }

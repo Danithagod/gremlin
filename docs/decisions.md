@@ -319,3 +319,36 @@ both themes, and a wider viewport matrix (360, 768, 1024, 1152x720, 1366x768, 14
   wrap in the rail and inspector; step captions show before/after and Space resets when
   stepping; recent-run rows, theme toggle and recorder got visible keyboard focus rings;
   `theme-color` meta follows the theme; footer text and empty-ledger hint meet contrast.
+
+## 2026-12-16 — Third sweep: long-content wrapping, history, screenshot fallback, report
+
+Another pass covered synthetic findings in every severity/status/verdict combination
+(including long unbroken URLs, missing screenshots, no screenshots, colliding steps),
+browser back/forward, dark toasts, console warnings, mobile inspector bottom, report at
+390/768/1440, and launch with an error alert. Fixes:
+
+- **Long unbroken text broke the rail and inspector.** Radix ScrollArea's inner table grows
+  to the min-content width of its children, and `overflow-wrap: break-word` does not shrink
+  min-content — a long URL in a finding title widened the whole panel and scrolled it
+  sideways. Titles, expected/actual text, steps, signal messages and evidence paths now use
+  `overflow-wrap: anywhere` (and `min-w-0` where truncating), so they wrap inside the card.
+  The report CSS got the same treatment and its "mischief, verified" pill no longer wraps
+  at 390px.
+- **Stage ignored finding evidence screenshots** unless they carried a `note: "after"`
+  field, which real findings never have — it silently used the step fallback instead. It
+  now picks the first `after.png` from evidence, derives the `before.png` sibling, and
+  falls back to the finding's step only when there is no evidence. The broken-image
+  fallback also had a race (an effect could clear the error flag after `onError` fired);
+  it is now derived from the failed path, so a 404 shows "This screenshot could not be
+  loaded." and a finding with no shots shows "This finding has no screenshots stored."
+- **Browser Back left the Studio.** Views were written with `replaceState`, so pressing
+  Back from a run exited the app. Navigation now pushes history and a `popstate` listener
+  restores the view, so Back walks ledger → run → launch and Forward re-enters.
+- **Mobile verdict buttons** clipped "Mark duplicate" by 3px at 360px; the 2×2 buttons are
+  slightly tighter (13px text, 8px padding, 4px gap) and now fit exactly.
+- Toast descriptions for duplicate/needs-info read "duplicate"/"needs-info"; they now say
+  "Marked as a duplicate" and "Flagged as needing more info".
+- Checked: no React console warnings on any screen (only the expected 404 when opening a
+  missing run); report has no horizontal overflow at 390/768/1440; dark toasts, needs-info
+  and duplicate stamps, high/low severity badges and flaky/candidate/not-reproduced states
+  all render correctly in both themes.

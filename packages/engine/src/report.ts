@@ -32,13 +32,13 @@ const CSS = `
     background-image:radial-gradient(rgba(20,27,46,.1) 1px,transparent 1px);background-size:22px 22px}
   .topbar{height:4px;background:var(--primer)}
   .wrap{max-width:1000px;margin:0 auto;padding:28px 24px 72px}
-  header{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;margin-bottom:18px}
+  header{display:flex;flex-wrap:wrap;align-items:flex-start;justify-content:space-between;gap:16px;margin-bottom:18px}
   .brand{display:flex;align-items:center;gap:10px;font-family:"Barlow Condensed",system-ui,sans-serif;
     font-size:28px;font-weight:600;letter-spacing:-.01em;line-height:1}
   .mark{width:34px;height:34px;flex:none;transform:rotate(-3deg);filter:drop-shadow(2px 2px 0 var(--ink))}
   .annotation{font-family:"B612 Mono",monospace;font-size:10.5px;letter-spacing:.14em;text-transform:uppercase;color:var(--ink-soft)}
-  .pill{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--border);background:var(--card);
-    border-radius:999px;padding:4px 10px;font-family:"B612 Mono",monospace;font-size:10.5px;letter-spacing:.06em}
+  .pill{display:inline-flex;flex:none;align-items:center;gap:6px;border:1px solid var(--border);background:var(--card);
+    border-radius:999px;padding:4px 10px;font-family:"B612 Mono",monospace;font-size:10.5px;letter-spacing:.06em;white-space:nowrap}
   .dot{width:6px;height:6px;border-radius:50%;background:var(--primer);box-shadow:0 0 0 1px var(--ink)}
   h1{font-family:"Barlow Condensed",system-ui,sans-serif;font-size:52px;font-weight:600;line-height:.95;
     letter-spacing:-.01em;margin:10px 0 8px}
@@ -70,7 +70,8 @@ const CSS = `
   .finding::before{content:"";position:absolute;left:0;top:0;bottom:0;width:5px;background:#8a93a3}
   .finding.red::before{background:var(--tag-red)} .finding.yellow::before{background:var(--tag-yellow)}
   .finding.green::before{background:var(--tag-green)}
-  .finding h3{margin:10px 0 2px;font-size:17px;line-height:1.4}
+  .finding h3{margin:10px 0 2px;font-size:17px;line-height:1.4;overflow-wrap:anywhere}
+  .box,ol.steps li,.lede,td,.finding .meta{overflow-wrap:anywhere}
   .finding .meta{font-family:"B612 Mono",monospace;font-size:10.5px;letter-spacing:.1em;text-transform:uppercase;color:var(--ink-soft)}
   .grid2{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:12px 0}
   .box{background:rgba(246,243,233,.6);border:1px solid var(--border);border-radius:12px;padding:10px 12px}

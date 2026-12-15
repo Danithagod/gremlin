@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { ImageOff } from "lucide-react";
 import { artifactUrl } from "@/api";
 import type { FindingView, StepView } from "@/types";
@@ -31,17 +31,19 @@ function CornerMarks() {
 export function Stage({ runId, step, finding, showBefore, onToggle, emptyHint }: Props) {
   const [failedShot, setFailedShot] = useState<string | null>(null);
   const evidence = finding?.evidence ?? [];
+  // Evidence screenshots are stored as steps/<id>/after.png without a note field, so pick
+  // the first after.png and derive its before.png sibling; fall back to the finding's step.
+  const shots = evidence.filter((e) => e.kind === "screenshot").map((e) => e.path);
+  const evidenceAfter = shots.find((p) => /after\.png$/i.test(p)) ?? shots[0] ?? null;
+  const evidenceBefore = shots.find((p) => /before\.png$/i.test(p)) ?? (evidenceAfter && /after\.png$/i.test(evidenceAfter) ? evidenceAfter.replace(/after\.png$/i, "before.png") : null);
+  const stepFallback = finding?.stepIds?.[0] ? `steps/${finding.stepIds[0]}` : null;
   const shot = finding
     ? showBefore
-      ? (evidence.find((e) => e.kind === "screenshot" && e.note === "before")?.path ?? (finding.stepIds?.[0] ? `steps/${finding.stepIds[0]}/before.png` : null))
-      : (evidence.find((e) => e.kind === "screenshot" && e.note === "after")?.path ?? (finding.stepIds?.[0] ? `steps/${finding.stepIds[0]}/after.png` : null))
+      ? (evidenceBefore ?? (stepFallback ? `${stepFallback}/before.png` : null))
+      : (evidenceAfter ?? (stepFallback ? `${stepFallback}/after.png` : null))
     : showBefore
       ? step?.screenshotBefore
       : step?.screenshotAfter;
-
-  useEffect(() => {
-    setFailedShot(null);
-  }, [shot]);
 
   const caption = finding
     ? `${finding.id} · ${showBefore ? "before" : "after"} · press Space to flip`
@@ -84,7 +86,7 @@ export function Stage({ runId, step, finding, showBefore, onToggle, emptyHint }:
             finding ? "bg-destructive" : showShot ? "bg-primer ring-1 ring-ink/70" : "bg-muted-foreground/40",
           )}
         />
-        <span className="truncate font-mono text-[11px] text-muted-foreground">{caption}</span>
+        <span className="min-w-0 truncate font-mono text-[11px] text-muted-foreground">{caption}</span>
         <span className="flex-1" />
         {step && !finding && (
           <span className="hidden font-mono text-[11px] text-muted-foreground tabular-nums sm:inline">

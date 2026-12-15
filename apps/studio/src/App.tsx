@@ -13,8 +13,22 @@ type View = { kind: "launch" } | { kind: "run"; runId: string } | { kind: "ledge
 
 const THEME_KEY = "gremlin-theme";
 
+function viewFromLocation(): View {
+  const params = new URLSearchParams(location.search);
+  const runId = params.get("run");
+  const ledger = params.get("ledger");
+  if (ledger) return { kind: "ledger", runId: ledger };
+  if (runId) return { kind: "run", runId };
+  return { kind: "launch" };
+}
+
+function searchForView(view: View): string {
+  if (view.kind === "launch") return "";
+  return `?${view.kind === "ledger" ? "ledger" : "run"}=${view.runId}`;
+}
+
 export default function App() {
-  const [view, setView] = useState<View>({ kind: "launch" });
+  const [view, setView] = useState<View>(() => viewFromLocation());
   const [summary, setSummary] = useState<RunSummary | null>(null);
   const [summaryMissing, setSummaryMissing] = useState(false);
   const [dark, setDark] = useState(() => {
@@ -35,24 +49,23 @@ export default function App() {
     }
   }, [dark]);
 
-  // Remember the current view in the URL so a reload reopens it.
+  // Browser back/forward walks through the Studio's views.
   useEffect(() => {
-    const params = new URLSearchParams(location.search);
-    const runId = params.get("run");
-    const ledger = params.get("ledger");
-    if (ledger) setView({ kind: "ledger", runId: ledger });
-    else if (runId) setView({ kind: "run", runId });
+    const onPop = () => setView(viewFromLocation());
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
   }, []);
 
+  // Remember the current view in the URL so a reload reopens it.
   useEffect(() => {
     document.title = view.kind === "launch" ? "Gremlin — exploratory tester" : view.kind === "run" ? "Run · Gremlin" : "Model ledger · Gremlin";
+    const target = searchForView(view);
+    if (location.search !== target) history.pushState({}, "", location.pathname + target);
     if (view.kind === "launch") {
-      history.replaceState({}, "", location.pathname);
       setSummary(null);
       setSummaryMissing(false);
       return;
     }
-    history.replaceState({}, "", `?${view.kind === "ledger" ? "ledger" : "run"}=${view.runId}`);
     setSummaryMissing(false);
     api
       .run(view.runId)
