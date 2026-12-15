@@ -1,0 +1,195 @@
+/** Core data model. PRD section 8. Web-specific data lives only in `payload` fields. */
+
+export type TargetKind = "web" | "mcp" | "chat-agent" | "desktop" | "flutter";
+
+export type Category =
+  | "crash"
+  | "error"
+  | "network"
+  | "performance"
+  | "degradation"
+  | "layout"
+  | "accessibility"
+  | "form"
+  | "navigation"
+  | "dead-control";
+
+export type Risk = "safe" | "destructive" | "external" | "unknown";
+
+export type Severity = "critical" | "high" | "medium" | "low";
+
+export type FindingStatus = "candidate" | "confirmed" | "flaky" | "not-reproduced";
+
+export interface EvidenceRef {
+  kind: "screenshot" | "video" | "log" | "network" | "script" | "trace" | "har";
+  path: string; // relative to the run folder
+  note?: string;
+}
+
+export interface Surface {
+  id: string;
+  /** Identity hash, stable within a run. See fingerprint.ts */
+  fingerprint: string;
+  /** Human name, filled in by the Brain when available */
+  label?: string;
+  /** Compact text summary of the surface, shown to the model */
+  summary: string;
+  /** Target-specific detail, e.g. url + flags for the web target */
+  payload: unknown;
+}
+
+export interface Action {
+  id: string;
+  kind: "click" | "fill" | "select" | "press" | "navigate";
+  label: string;
+  risk: Risk;
+  /** Target-specific detail, e.g. the locator recipe and value for the web target */
+  payload: unknown;
+}
+
+export interface Signal {
+  id: string;
+  detector: string;
+  category: Category;
+  weight: number;
+  message: string;
+  data: unknown;
+  stepId: string;
+  /** ms since run start */
+  at: number;
+}
+
+export interface Observation {
+  stepId: string;
+  before: string; // surface id
+  after: string; // surface id
+  durationMs: number;
+  settleMs: number;
+  settleCapped: boolean;
+  signals: Signal[];
+  evidence: EvidenceRef[];
+  /** Slowest interaction in the step, from the event-timing observer. Null if none. */
+  interactionMs?: number | null;
+  /** Set when the action itself failed (timeout, element gone). */
+  actionError?: string;
+}
+
+export interface ReproInfo {
+  scriptPath: string;
+  attempts: number;
+  reproduced: number;
+}
+
+export interface Verdict {
+  findingId: string;
+  decision: "bug" | "not-a-bug" | "duplicate" | "needs-info";
+  severityOverride?: Severity;
+  note?: string;
+  at: string; // ISO time
+}
+
+export interface Finding {
+  id: string; // "GR-014"
+  title: string;
+  category: Category;
+  severity: Severity;
+  confidence: number;
+  status: FindingStatus;
+  expected: string;
+  actual: string;
+  steps: string[];
+  stepIds: string[];
+  signalIds: string[];
+  evidence: EvidenceRef[];
+  repro: ReproInfo | null;
+  dedupeKey: string;
+  verdict?: Verdict;
+}
+
+export interface ModelCall {
+  id: string;
+  task: string;
+  servedModel: string | null;
+  promptTokens: number | null;
+  completionTokens: number | null;
+  latencyMs: number;
+  tokensPerSec: number | null;
+  cached: boolean;
+  ok: boolean;
+  error?: string;
+}
+
+export interface Budgets {
+  steps: number;
+  timeMs: number;
+  modelCalls: number;
+  maxDepth: number;
+  perSurfaceActions: number;
+}
+
+export type ModeName = "explore" | "chaos" | "soak" | "mission";
+
+export interface RunConfig {
+  url: string;
+  modes: ModeName[];
+  budgets: Budgets;
+  allowDestructive: boolean;
+  allowedOrigins: string[];
+  headed: boolean;
+  authFile?: string;
+  loginFile?: string;
+  vision: boolean;
+}
+
+// ---------------------------------------------------------------------------
+// Web-target payload types. Only these know a browser exists.
+// ---------------------------------------------------------------------------
+
+/** How to find an element again, for performing and for generated repro scripts. */
+export type LocatorRecipe =
+  | { strategy: "role"; role: string; name: string; index: number }
+  | { strategy: "testid"; testId: string }
+  | { strategy: "label"; label: string; index: number }
+  | { strategy: "css"; css: string };
+
+export interface WebSurfacePayload {
+  url: string;
+  title: string;
+  hasDialog: boolean;
+  hasMenu: boolean;
+}
+
+export interface WebActionPayload {
+  locator: LocatorRecipe;
+  value?: string;
+  option?: string;
+  key?: string;
+  elementRole?: string;
+  /** Set on external links: recorded and never followed */
+  href?: string;
+}
+
+// ---------------------------------------------------------------------------
+// Target interface (PRD 8.2). The engine depends only on this.
+// ---------------------------------------------------------------------------
+
+export interface TargetConfig {
+  url: string;
+  allowedOrigins: string[];
+  headed: boolean;
+  authFile?: string;
+  loginFile?: string;
+  vision: boolean;
+  allowDestructive: boolean;
+  perSurfaceActionCap: number;
+}
+
+export interface Target {
+  kind: TargetKind;
+  open(config: TargetConfig): Promise<void>;
+  observe(): Promise<Surface>;
+  actions(surface: Surface): Promise<Action[]>;
+  perform(action: Action, stepId?: string): Promise<Observation>;
+  reset(): Promise<void>;
+  close(): Promise<void>;
+}

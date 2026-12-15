@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Buggy Shop</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <a class="brand" href="/" data-link>Buggy Shop</a>
+      <nav aria-label="Main">
+        <a href="/" data-link>Products</a>
+        <a href="/cart" data-link>Cart <span id="cart-count" class="pill">0</span></a>
+        <a href="/contact" data-link>Contact</a>
+        <a href="/about" data-link>About</a>
+      </nav>
+    </header>
+
+    <main id="view" aria-live="polite"></main>
+
+    <footer class="footer">
+      <nav aria-label="Footer">
+        <a href="/about" data-link>About us</a>
+        <a href="/shipping">Shipping</a>
+        <a href="/contact" data-link>Contact</a>
+        <a href="https://example.com/returns" rel="noopener">Returns (external)</a>
+      </nav>
+      <p>Buggy Shop. A deliberately broken shop for testing Gremlin.</p>
+    </footer>
+
+    <dialog id="product-dialog" aria-label="Product details"></dialog>
+    <script type="module" src="/app.js"></script>
+  </body>
+</html>

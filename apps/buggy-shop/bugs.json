@@ -1,0 +1,100 @@
+[
+  {
+    "id": "B01",
+    "description": "Opening the 'Aurora Lamp' product dialog throws an exception",
+    "route": "/ (product dialog)",
+    "detector": "js.exception",
+    "milestone": "M1"
+  },
+  {
+    "id": "B02",
+    "description": "Setting a cart quantity to zero returns a server error",
+    "route": "/cart",
+    "detector": "net.5xx",
+    "milestone": "M1"
+  },
+  {
+    "id": "B14",
+    "description": "The footer 'Shipping' link leads to a not-found page",
+    "route": "/shipping",
+    "detector": "nav.404",
+    "milestone": "M1"
+  },
+  {
+    "id": "B03",
+    "description": "The 'Apply coupon' button does nothing",
+    "route": "/cart",
+    "detector": "control.dead",
+    "milestone": "M2"
+  },
+  {
+    "id": "B04",
+    "description": "Each open/close of the product dialog leaks listeners and DOM nodes",
+    "route": "/ (product dialog)",
+    "detector": "soak.dom, soak.listeners",
+    "milestone": "M2"
+  },
+  {
+    "id": "B05",
+    "description": "The price filter blocks the main thread for about 800 ms",
+    "route": "/",
+    "detector": "perf.slow-interaction",
+    "milestone": "M2"
+  },
+  {
+    "id": "B06",
+    "description": "A long product name overflows the page at 360 px wide",
+    "route": "/ (narrow viewport)",
+    "detector": "layout.overflow-x",
+    "milestone": "M2"
+  },
+  {
+    "id": "B07",
+    "description": "The checkout form accepts an invalid email address",
+    "route": "/checkout",
+    "detector": "form.accepts-invalid",
+    "milestone": "M2"
+  },
+  {
+    "id": "B08",
+    "description": "Double-clicking 'Place order' creates two orders",
+    "route": "/checkout",
+    "detector": "form.duplicate-submit",
+    "milestone": "M2"
+  },
+  {
+    "id": "B09",
+    "description": "Going back from the confirmation page shows a broken state",
+    "route": "/confirmation",
+    "detector": "nav.back-broken",
+    "milestone": "M2"
+  },
+  {
+    "id": "B10",
+    "description": "One product image fails to load",
+    "route": "/",
+    "detector": "layout.broken-image",
+    "milestone": "M2"
+  },
+  {
+    "id": "B11",
+    "description": "An icon-only button has no accessible name",
+    "route": "/product",
+    "detector": "a11y.violation",
+    "milestone": "M2"
+  },
+  {
+    "id": "B12",
+    "description": "The search term is rendered into the page unescaped",
+    "route": "/",
+    "detector": "form.unescaped-reflection",
+    "milestone": "M2"
+  },
+  {
+    "id": "B13",
+    "description": "An empty category shows a spinner forever",
+    "route": "/",
+    "detector": "nav.stuck-loading",
+    "milestone": "M2"
+  }
+]

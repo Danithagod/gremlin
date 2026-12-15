@@ -1,0 +1,13 @@
+{
+  "name": "@gremlin/engine",
+  "version": "0.1.0",
+  "type": "module",
+  "exports": { ".": "./dist/index.js" },
+  "files": ["dist"],
+  "scripts": { "build": "tsc -b" },
+  "dependencies": {
+    "@gremlin/brain": "workspace:*",
+    "@gremlin/core": "workspace:*",
+    "zod": "^3.24.0"
+  }
+}

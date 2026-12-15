@@ -1,0 +1,17 @@
+{
+  "name": "gremlin-monorepo",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "build": "tsc -b packages/core packages/brain packages/target-web packages/engine apps/cli",
+    "test": "vitest run",
+    "shop": "node apps/buggy-shop/server.mjs",
+    "cli": "node apps/cli/dist/index.js"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "^5.7.0",
+    "vitest": "^3.0.0"
+  }
+}

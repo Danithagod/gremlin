@@ -1,0 +1,12 @@
+{
+  "name": "@gremlin/target-web",
+  "version": "0.1.0",
+  "type": "module",
+  "exports": { ".": "./dist/index.js" },
+  "files": ["dist"],
+  "scripts": { "build": "tsc -b" },
+  "dependencies": {
+    "@gremlin/core": "workspace:*",
+    "playwright": "^1.66.0"
+  }
+}

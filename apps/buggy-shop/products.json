@@ -1,0 +1,14 @@
+[
+  { "id": 1, "name": "Trail Runner Shoe", "price": 89, "category": "shoes", "blurb": "Grippy trail shoe with a rock plate.", "emoji": "👟" },
+  { "id": 2, "name": "Road Racer", "price": 129, "category": "shoes", "blurb": "Light and fast for road racing.", "emoji": "🥾" },
+  { "id": 3, "name": "Aurora Lamp", "price": 45, "category": "home", "blurb": "A lamp with three brightness modes.", "emoji": "💡" },
+  { "id": 4, "name": "Field Notebook", "price": 12, "category": "stationery", "blurb": "Dot grid, lays flat, 192 pages.", "emoji": "📓" },
+  { "id": 5, "name": "Ceramic Mug", "price": 18, "category": "home", "blurb": "350 ml, dishwasher safe.", "emoji": "☕" },
+  { "id": 6, "name": "Trail Backpack 22L", "price": 79, "category": "outdoor", "blurb": "Water resistant with a hip belt.", "emoji": "🎒" },
+  { "id": 7, "name": "Merino Beanie", "price": 24, "category": "outdoor", "blurb": "Warm, soft, itch free.", "emoji": "🧢" },
+  { "id": 8, "name": "Fountain Pen", "price": 32, "category": "stationery", "blurb": "Brass body, medium nib.", "emoji": "🖊️" },
+  { "id": 9, "name": "Camping Stove", "price": 55, "category": "outdoor", "blurb": "Boils a litre in three minutes.", "emoji": "🔥" },
+  { "id": 10, "name": "Desk Organizer", "price": 27, "category": "home", "blurb": "Walnut wood, six compartments.", "emoji": "🗄️" },
+  { "id": 11, "name": "Wool Socks", "price": 15, "category": "shoes", "blurb": "Cushioned heel and toe.", "emoji": "🧦" },
+  { "id": 12, "name": "Ruler", "price": 4, "category": "stationery", "blurb": "30 cm, cork backing.", "emoji": "📏" }
+]

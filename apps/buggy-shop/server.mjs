@@ -1,0 +1,176 @@
+// buggy-shop: a small shop app with deliberately planted bugs (PRD 17).
+// One command: node server.mjs   (state resets on restart)
+// Bugs off: ?bugs=off on any page, or BUGS=off in the environment.
+import http from "node:http";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const PUBLIC = path.join(__dirname, "public");
+const PORT = Number(process.env.PORT || 4319);
+const BUGS_ENV_OFF = String(process.env.BUGS || "").toLowerCase() === "off";
+
+const products = JSON.parse(fs.readFileSync(path.join(__dirname, "products.json"), "utf8"));
+
+// In-memory state, reset on restart.
+let cart = []; // { productId, qty }
+let orders = [];
+let contactMessages = [];
+
+const MIME = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".svg": "image/svg+xml",
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".webp": "image/webp",
+  ".ico": "image/x-icon",
+};
+
+function sendJson(res, status, body) {
+  const text = JSON.stringify(body);
+  res.writeHead(status, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
+  res.end(text);
+}
+
+function readBody(req) {
+  return new Promise((resolve) => {
+    let data = "";
+    req.on("data", (c) => {
+      data += c;
+      if (data.length > 1e6) req.destroy();
+    });
+    req.on("end", () => {
+      try {
+        resolve(data ? JSON.parse(data) : {});
+      } catch {
+        resolve({});
+      }
+    });
+  });
+}
+
+function bugsEnabled(url) {
+  if (BUGS_ENV_OFF) return false;
+  return url.searchParams.get("bugs") !== "off";
+}
+
+const server = http.createServer(async (req, res) => {
+  const url = new URL(req.url, `http://${req.headers.host}`);
+  const bugs = bugsEnabled(url);
+  const p = url.pathname;
+
+  // ---- API ----
+  if (p === "/api/products" && req.method === "GET") {
+    const q = (url.searchParams.get("q") || "").toLowerCase();
+    const category = url.searchParams.get("category") || "";
+    const maxPrice = Number(url.searchParams.get("maxPrice") || 0);
+    let list = products;
+    if (q) list = list.filter((x) => x.name.toLowerCase().includes(q) || x.blurb.toLowerCase().includes(q));
+    if (category) list = list.filter((x) => x.category === category);
+    if (maxPrice) list = list.filter((x) => x.price <= maxPrice);
+    return sendJson(res, 200, { products: list });
+  }
+
+  if (p.startsWith("/api/products/") && req.method === "GET") {
+    const id = Number(p.split("/").pop());
+    const product = products.find((x) => x.id === id);
+    if (!product) return sendJson(res, 404, { error: "No such product" });
+    return sendJson(res, 200, { product });
+  }
+
+  if (p === "/api/cart" && req.method === "GET") {
+    const lines = cart.map((line) => {
+      const product = products.find((x) => x.id === line.productId);
+      return { ...line, name: product?.name ?? "Unknown", price: product?.price ?? 0 };
+    });
+    const total = lines.reduce((sum, l) => sum + l.price * l.qty, 0);
+    return sendJson(res, 200, { lines, total });
+  }
+
+  if (p === "/api/cart" && req.method === "POST") {
+    const body = await readBody(req);
+    const id = Number(body.productId);
+    if (!products.some((x) => x.id === id)) return sendJson(res, 404, { error: "No such product" });
+    const existing = cart.find((l) => l.productId === id);
+    if (existing) existing.qty += 1;
+    else cart.push({ productId: id, qty: 1 });
+    return sendJson(res, 200, { ok: true, cart });
+  }
+
+  if (p === "/api/cart" && req.method === "PATCH") {
+    const body = await readBody(req);
+    const id = Number(body.productId);
+    const qty = Number(body.qty);
+    // B02: setting the quantity to zero hits an unguarded server path.
+    if (bugs && qty === 0) {
+      return sendJson(res, 500, { error: "Cannot read properties of undefined (reading 'price')" });
+    }
+    if (qty < 0) return sendJson(res, 400, { error: "Quantity cannot be negative" });
+    const line = cart.find((l) => l.productId === id);
+    if (!line) return sendJson(res, 404, { error: "Not in cart" });
+    line.qty = qty;
+    return sendJson(res, 200, { ok: true, cart });
+  }
+
+  if (p === "/api/cart/remove" && req.method === "POST") {
+    const body = await readBody(req);
+    cart = cart.filter((l) => l.productId !== Number(body.productId));
+    return sendJson(res, 200, { ok: true, cart });
+  }
+
+  if (p === "/api/orders" && req.method === "POST") {
+    const body = await readBody(req);
+    if (!cart.length) return sendJson(res, 400, { error: "The cart is empty" });
+    const order = {
+      id: `ORD-${1000 + orders.length + 1}`,
+      email: body.email || "",
+      name: body.name || "",
+      address: body.address || "",
+      lines: cart.map((l) => ({ ...l })),
+      total: cart.reduce((sum, l) => sum + (products.find((x) => x.id === l.productId)?.price ?? 0) * l.qty, 0),
+      at: new Date().toISOString(),
+    };
+    orders.push(order);
+    cart = [];
+    return sendJson(res, 201, { order });
+  }
+
+  if (p === "/api/contact" && req.method === "POST") {
+    const body = await readBody(req);
+    contactMessages.push({ ...body, at: new Date().toISOString() });
+    return sendJson(res, 200, { ok: true });
+  }
+
+  // ---- Static ----
+  let filePath = p === "/" ? path.join(PUBLIC, "index.html") : path.join(PUBLIC, p);
+  if (!filePath.startsWith(PUBLIC)) return sendJson(res, 403, { error: "Forbidden" });
+
+  if (fs.existsSync(filePath) && fs.statSync(filePath).isFile()) {
+    const ext = path.extname(filePath);
+    res.writeHead(200, { "content-type": MIME[ext] || "application/octet-stream" });
+    fs.createReadStream(filePath).pipe(res);
+    return;
+  }
+
+  // Client-side routes all serve the app shell; /shipping deliberately does not (B14).
+  const shellRoutes = ["/", "/cart", "/checkout", "/confirmation", "/about", "/contact"];
+  if (shellRoutes.includes(p)) {
+    res.writeHead(200, { "content-type": MIME[".html"] });
+    fs.createReadStream(path.join(PUBLIC, "index.html")).pipe(res);
+    return;
+  }
+
+  res.writeHead(404, { "content-type": MIME[".html"] });
+  res.end(`<!doctype html><html><head><title>Page not found</title></head>
+<body><h1>Page not found</h1><p>We could not find that page.</p>
+<p><a href="/">Back to the shop</a></p></body></html>`);
+});
+
+server.listen(PORT, "127.0.0.1", () => {
+  console.log(`buggy-shop running at http://127.0.0.1:${PORT}/  (bugs ${BUGS_ENV_OFF ? "OFF" : "ON"})`);
+  console.log(`  turn bugs off with ?bugs=off or BUGS=off node server.mjs`);
+});
