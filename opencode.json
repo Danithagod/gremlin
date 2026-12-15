@@ -1,0 +1,14 @@
+{
+  "mcp": {
+    "servers": {
+      "gremlin": {
+        "type": "local",
+        "command": [
+          "node",
+          "C:/Users/user/Documents/GitHub/gremlin/apps/cli/dist/index.js",
+          "mcp"
+        ]
+      }
+    }
+  }
+}

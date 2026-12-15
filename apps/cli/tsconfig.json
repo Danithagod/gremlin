@@ -1,6 +1,30 @@
 {
   "extends": "../../tsconfig.base.json",
-  "compilerOptions": { "outDir": "dist", "rootDir": "src" },
-  "include": ["src"],
-  "references": [{ "path": "../../packages/core" }, { "path": "../../packages/brain" }, { "path": "../../packages/engine" }, { "path": "../../packages/target-web" }, { "path": "../../packages/server" }]
+  "compilerOptions": {
+    "outDir": "dist",
+    "rootDir": "src"
+  },
+  "include": [
+    "src"
+  ],
+  "references": [
+    {
+      "path": "../../packages/core"
+    },
+    {
+      "path": "../../packages/brain"
+    },
+    {
+      "path": "../../packages/engine"
+    },
+    {
+      "path": "../../packages/target-web"
+    },
+    {
+      "path": "../../packages/server"
+    },
+    {
+      "path": "../../packages/mcp"
+    }
+  ]
 }

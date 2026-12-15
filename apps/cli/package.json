@@ -2,14 +2,19 @@
   "name": "@gremlin/cli",
   "version": "0.1.0",
   "type": "module",
-  "bin": { "gremlin": "./dist/index.js" },
-  "scripts": { "build": "tsc -b" },
+  "bin": {
+    "gremlin": "./dist/index.js"
+  },
+  "scripts": {
+    "build": "tsc -b"
+  },
   "dependencies": {
     "@gremlin/brain": "workspace:*",
     "@gremlin/core": "workspace:*",
     "@gremlin/engine": "workspace:*",
     "@gremlin/server": "workspace:*",
     "@gremlin/target-web": "workspace:*",
-    "commander": "^12.0.0"
+    "commander": "^12.0.0",
+    "@gremlin/mcp": "workspace:*"
   }
 }

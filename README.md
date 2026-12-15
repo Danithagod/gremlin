@@ -23,7 +23,8 @@ Built for the Fireworks Ultra-fast Buildathon (Indie track) on Nexus Auto with o
 | Studio: launch, live run, flight recorder, review with verdicts, ledger | ✅ |
 | `gremlin report <runId>` static HTML | ✅ |
 | `gremlin eval` against the planted bugs | ✅ (recall below target — see Results) |
-| Mission mode, map screen, MCP server | ❌ not built (cut, see Cut lines) |
+| MCP server (`gremlin mcp`) | ✅ registered in OpenCode; agent can run, read, replay |
+| Mission mode, map screen | ❌ not built (cut, see Cut lines) |
 | Brain: `direct`, `opencode`, `off` adapters | ✅ code complete; live runs need a key |
 
 ## Quick start
@@ -34,6 +35,7 @@ pnpm build
 node apps/buggy-shop/server.mjs          # demo app on http://127.0.0.1:4319
 node apps/cli/dist/index.js run http://127.0.0.1:4319/ --steps 120
 node apps/cli/dist/index.js studio       # http://127.0.0.1:4318
+node apps/cli/dist/index.js mcp          # MCP server on stdio for coding agents
 ```
 
 Add a model:
@@ -95,7 +97,7 @@ report and eval are derived from it.
 
 ## Cut lines (PRD 19.7)
 
-Not built, in the order the PRD says to cut: **map screen**, **mission mode**, **MCP server**.
+Not built, in the order the PRD says to cut: **map screen**, **mission mode**. The MCP server was built after all, because it is the strongest demonstration of the Nexus loop.
 Mission mode is the most consequential cut: it is the mechanism for reaching checkout-shaped
 bugs, and its absence is the main reason recall is below target.
 

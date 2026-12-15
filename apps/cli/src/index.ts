@@ -17,6 +17,7 @@ import { createBrain } from "@gremlin/brain";
 import { Engine, defaultBudgets } from "@gremlin/engine";
 import { createWebTarget, verifyRepro } from "@gremlin/target-web";
 import { RunManager, serveStudio } from "@gremlin/server";
+import { startMcpServer } from "@gremlin/mcp";
 
 const VALID_MODES: ModeName[] = ["explore", "chaos", "soak", "mission"];
 
@@ -294,6 +295,13 @@ program
     } finally {
       shop.stop();
     }
+  });
+
+program
+  .command("mcp")
+  .description("Start the MCP server on stdio, so a coding agent can use Gremlin")
+  .action(async () => {
+    await startMcpServer(defaultBaseDir(process.cwd()));
   });
 
 program

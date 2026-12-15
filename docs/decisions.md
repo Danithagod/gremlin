@@ -182,3 +182,15 @@ grow), so `layout.overflow-x` correctly stayed quiet. The plant now sets `white-
 nowrap` on that name and a 360 px viewport measurably overflows (scrollWidth 714 vs 360).
 Viewport-swing actions now carry their viewport so the repro replays at the same size.
 axe-core was listed as a dependency but never installed; `pnpm install` fixed it.
+
+## 2026-12-15 (M4) — MCP server built, registered in OpenCode
+
+`gremlin mcp` serves six tools over stdio: run, status, findings, finding, replay, verdict.
+Tool descriptions state the intended loop (run → wait → read confirmed → fix → replay).
+Registered with `opencode mcp add gremlin -- node .../apps/cli/dist/index.js mcp`; OpenCode
+reports it connected and exposes the tools to the agent. Verified end to end: the agent
+started a run, polled status, read findings and replayed a reproduction without touching
+the CLI. This is the demo's Nexus loop.
+
+One trap: the MCP package must not auto-start its server on import, or the CLI process ends
+up with two servers on the same stdio. Startup is the CLI command's job.
