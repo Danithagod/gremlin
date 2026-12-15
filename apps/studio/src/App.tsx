@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
-import { Bug, BookOpen, Moon, Sun } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import { Moon, Sun } from "lucide-react";
+import { Toaster } from "@/components/ui/sonner";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { GremlinMark } from "@/components/GremlinMark";
 import { api } from "./api";
 import { Launch } from "./screens/Launch";
 import { Run } from "./screens/Run";
@@ -9,13 +11,26 @@ import type { RunSummary } from "./types";
 
 type View = { kind: "launch" } | { kind: "run"; runId: string } | { kind: "ledger"; runId: string };
 
+const THEME_KEY = "gremlin-theme";
+
 export default function App() {
   const [view, setView] = useState<View>({ kind: "launch" });
   const [summary, setSummary] = useState<RunSummary | null>(null);
-  const [dark, setDark] = useState(false);
+  const [dark, setDark] = useState(() => {
+    try {
+      return localStorage.getItem(THEME_KEY) === "dark";
+    } catch {
+      return false;
+    }
+  });
 
   useEffect(() => {
     document.documentElement.classList.toggle("dark", dark);
+    try {
+      localStorage.setItem(THEME_KEY, dark ? "dark" : "light");
+    } catch {
+      // private mode: ignore
+    }
   }, [dark]);
 
   // Remember the current view in the URL so a reload reopens it.
@@ -28,6 +43,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    document.title = view.kind === "launch" ? "Gremlin — exploratory tester" : view.kind === "run" ? "Run · Gremlin" : "Model ledger · Gremlin";
     if (view.kind === "launch") {
       history.replaceState({}, "", location.pathname);
       setSummary(null);
@@ -41,25 +57,39 @@ export default function App() {
   }, [view]);
 
   return (
-    <div className="flex min-h-svh flex-col bg-muted/40">
-      <header className="sticky top-0 z-30 flex h-14 items-center border-b bg-background/80 backdrop-blur">
-        <div className="mx-auto flex w-full max-w-[1600px] items-center gap-3 px-4 sm:px-6">
-          <button onClick={() => setView({ kind: "launch" })} className="flex items-center gap-2 text-sm font-semibold tracking-tight">
-            <span className="flex size-7 items-center justify-center rounded-md bg-primary text-primary-foreground">
-              <Bug className="size-4" />
-            </span>
-            Gremlin
+    <div className="flex min-h-svh flex-col">
+      <header className="sticky top-0 z-30 border-b bg-background/85 backdrop-blur-md">
+        <div aria-hidden className="h-1 w-full bg-primer" />
+        <div className="mx-auto flex h-14 w-full max-w-[1600px] items-center gap-3 px-4 sm:px-6">
+          <button
+            onClick={() => setView({ kind: "launch" })}
+            className="gremlin-hover group flex items-center gap-2.5 rounded-lg outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+            aria-label="Gremlin — back to launch"
+          >
+            <GremlinMark className="mark-shadow size-8 -rotate-3 transition-transform duration-200 group-hover:rotate-0" />
+            <span className="font-display text-[26px] leading-none font-semibold tracking-tight">Gremlin</span>
           </button>
-          <span className="hidden text-sm text-muted-foreground sm:inline">exploratory tester for web apps</span>
+
+          <span aria-hidden className="mx-1 hidden h-5 w-px bg-border sm:block" />
+          <span className="hidden items-center gap-1.5 text-[13px] text-muted-foreground md:flex">
+            exploratory tester for web apps
+          </span>
+          <span className="annotation hidden rounded-full border border-foreground/15 bg-card px-2 py-1 lg:inline">mischief, verified</span>
+
           <div className="ml-auto flex items-center gap-2">
-            {view.kind !== "launch" && (
-              <Button variant="outline" size="sm" onClick={() => setView({ kind: "ledger", runId: view.runId })}>
-                <BookOpen /> Model ledger
-              </Button>
-            )}
-            <Button variant="ghost" size="icon" aria-label="Toggle theme" onClick={() => setDark((d) => !d)}>
-              {dark ? <Sun /> : <Moon />}
-            </Button>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <button
+                  type="button"
+                  aria-label="Toggle light or dark theme"
+                  onClick={() => setDark((d) => !d)}
+                  className="flex size-9 items-center justify-center rounded-lg border border-foreground/15 bg-card text-foreground transition-all hover:border-foreground/40 hover:bg-accent active:translate-y-px"
+                >
+                  {dark ? <Sun className="size-4" /> : <Moon className="size-4" />}
+                </button>
+              </TooltipTrigger>
+              <TooltipContent side="bottom">{dark ? "Day shift" : "Night shift"}</TooltipContent>
+            </Tooltip>
           </div>
         </div>
       </header>
@@ -75,6 +105,7 @@ export default function App() {
         />
       )}
       {view.kind === "ledger" && <Ledger runId={view.runId} onBack={() => setView({ kind: "run", runId: view.runId })} />}
+      <Toaster theme={dark ? "dark" : "light"} position="bottom-right" />
     </div>
   );
 }

@@ -1,11 +1,12 @@
 import { useState } from "react";
-import { Activity, CheckCircle2, CircleSlash, FileCode2, HelpCircle, History, Image as ImageIcon, ListChecks, RotateCw, ScrollText, SquareStack, TriangleAlert, XCircle } from "lucide-react";
+import { Activity, CheckCircle2, CircleSlash, FileCode2, HelpCircle, History, Image as ImageIcon, ListChecks, RotateCw, ScrollText, SquareStack, TriangleAlert } from "lucide-react";
 import type { FindingView, SignalView, StepView } from "@/types";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Separator } from "@/components/ui/separator";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { GremlinMark } from "@/components/GremlinMark";
 import { severityClass, statusLabel } from "./FindingsRail";
 import { cn } from "@/lib/utils";
 
@@ -20,11 +21,20 @@ interface Props {
 }
 
 export function statusBadgeClass(f: FindingView): string {
-  if (f.verdict?.decision === "not-a-bug") return "border-emerald-600/30 bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300";
-  if (f.status === "confirmed") return "border-destructive/30 bg-destructive/10 text-destructive";
-  if (f.status === "flaky" || f.status === "candidate") return "border-amber-500/30 bg-amber-50 text-amber-800 dark:bg-amber-500/10 dark:text-amber-300";
-  return "";
+  if (f.verdict?.decision === "not-a-bug") return "border-success/35 bg-success/10 text-success";
+  if (f.verdict?.decision === "bug") return "border-destructive/35 bg-destructive/10 text-destructive";
+  if (f.verdict) return "border-foreground/20 bg-muted text-muted-foreground";
+  if (f.status === "confirmed") return "border-destructive/35 bg-destructive/10 text-destructive";
+  if (f.status === "flaky" || f.status === "candidate") return "border-warning/50 bg-warning/15 text-foreground";
+  return "border-foreground/15 text-muted-foreground";
 }
+
+const VERDICT_STAMP: Record<string, { label: string; tone: string }> = {
+  bug: { label: "bug confirmed", tone: "border-destructive text-destructive" },
+  "not-a-bug": { label: "cleared", tone: "border-success text-success" },
+  duplicate: { label: "duplicate", tone: "border-muted-foreground text-muted-foreground" },
+  "needs-info": { label: "needs info", tone: "border-muted-foreground text-muted-foreground" },
+};
 
 /** The inspector: the selected finding's full detail, or the selected step's evidence. */
 export function Inspector({ step, finding, signals, logs, onVerdict, onReplay, replayState }: Props) {
@@ -34,63 +44,86 @@ export function Inspector({ step, finding, signals, logs, onVerdict, onReplay, r
   if (finding) {
     const evidence = finding.evidence ?? [];
     const decided = finding.verdict?.decision;
+    const stamp = finding.verdict ? VERDICT_STAMP[finding.verdict.decision] : null;
+    const stampedAt = finding.verdict ? new Date(finding.verdict.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : null;
     return (
       <div className="flex h-full min-h-0 flex-col">
-        <div className="flex items-center justify-between border-b px-4 py-3">
-          <span className="font-mono text-xs font-medium text-muted-foreground">{finding.id}</span>
+        <div className="flex items-center justify-between gap-2 border-b px-4 py-3">
+          <span className="rounded-md border border-foreground/15 bg-background/60 px-2 py-1 font-mono text-[11px] font-medium text-foreground">{finding.id}</span>
           <div className="flex items-center gap-1.5">
-            <Badge variant="outline" className={cn("capitalize", severityClass(finding.severity))}>
+            <Badge variant="outline" className={cn("rounded-md font-mono text-[10px] tracking-wide uppercase", severityClass(finding.severity))}>
               {finding.severity}
             </Badge>
-            <Badge variant="outline" className={statusBadgeClass(finding)}>
+            <Badge variant="outline" className={cn("rounded-md text-[11px]", statusBadgeClass(finding))}>
               {statusLabel(finding)}
             </Badge>
           </div>
         </div>
 
         <ScrollArea className="min-h-0 flex-1">
-          <div className="space-y-5 p-4">
+          <div className="space-y-4 p-4">
             <div>
               <h3 className="text-[15px] leading-snug font-semibold">{finding.title}</h3>
-              <p className="mt-1 text-xs text-muted-foreground">
-                Confidence {Math.round(finding.confidence * 100)}% · {finding.category}
+              <p className="annotation mt-1.5">
+                confidence {Math.round(finding.confidence * 100)}% · {finding.category}
               </p>
               {finding.repro && (
-                <div className="mt-2 flex items-center gap-2 rounded-md border bg-muted/50 px-2.5 py-1.5 text-xs">
-                  <RotateCw className="size-3.5 shrink-0 text-muted-foreground" />
+                <div className="mt-2.5 flex items-center gap-2 rounded-lg border border-foreground/15 bg-background/60 px-2.5 py-2 text-xs">
+                  <span className="flex size-6 shrink-0 items-center justify-center rounded-md bg-foreground text-background">
+                    <RotateCw className="size-3" />
+                  </span>
                   <span className="tabular-nums">
                     Reproduced <b>{finding.repro.reproduced}</b> of <b>{finding.repro.attempts}</b>
                   </span>
-                  <span className="ml-auto truncate font-mono text-[11px] text-muted-foreground" title={finding.repro.scriptPath}>
+                  <span className="ml-auto truncate font-mono text-[10.5px] text-muted-foreground" title={finding.repro.scriptPath}>
                     {finding.repro.scriptPath.split(/[\\/]/).pop()}
+                  </span>
+                </div>
+              )}
+
+              {finding.verdict && stamp && (
+                <div
+                  key={`${finding.verdict.decision}-${finding.verdict.at}`}
+                  className={cn(
+                    "stamp-in mt-3 flex w-fit -rotate-2 items-center gap-3 rounded-lg border-[2.5px] bg-background/70 px-3 py-1.5",
+                    stamp.tone,
+                  )}
+                >
+                  <span className="font-display text-[21px] leading-none font-semibold tracking-[0.12em] uppercase">{stamp.label}</span>
+                  <span className="text-right font-mono text-[9.5px] leading-tight opacity-80">
+                    stamped
+                    <br />
+                    {stampedAt}
                   </span>
                 </div>
               )}
             </div>
 
-            <div className="grid gap-3">
-              <div className="rounded-lg border bg-background p-3">
-                <div className="mb-1 flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
-                  <CheckCircle2 className="size-3.5" /> Expected
+            <div className="grid gap-2.5">
+              <div className="rounded-xl border border-foreground/12 bg-background/60 p-2.5">
+                <div className="annotation mb-1 flex items-center gap-1.5">
+                  <CheckCircle2 className="size-3.5 text-success" /> expected
                 </div>
-                <p className="text-sm leading-relaxed">{finding.expected}</p>
+                <p className="text-[13px] leading-relaxed">{finding.expected}</p>
               </div>
-              <div className="rounded-lg border border-destructive/20 bg-destructive/[0.03] p-3">
-                <div className="mb-1 flex items-center gap-1.5 text-xs font-medium text-destructive">
-                  <TriangleAlert className="size-3.5" /> What happened
+              <div className="rounded-xl border border-destructive/25 bg-destructive/[0.045] p-2.5">
+                <div className="annotation mb-1 flex items-center gap-1.5 !text-destructive">
+                  <TriangleAlert className="size-3.5" /> what happened
                 </div>
-                <p className="text-sm leading-relaxed break-words">{finding.actual}</p>
+                <p className="text-[13px] leading-relaxed break-words">{finding.actual}</p>
               </div>
             </div>
 
             <div>
-              <div className="mb-2 flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
-                <ListChecks className="size-3.5" /> Steps to reproduce
+              <div className="annotation mb-2 flex items-center gap-1.5">
+                <ListChecks className="size-3.5" /> steps to reproduce
               </div>
-              <ol className="space-y-1.5 text-sm">
+              <ol className="space-y-1.5 text-[13px]">
                 {finding.steps.map((s, i) => (
                   <li key={i} className="flex gap-2.5">
-                    <span className="mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-full bg-muted font-mono text-[11px] text-muted-foreground">{i + 1}</span>
+                    <span className="mt-px flex size-5 shrink-0 items-center justify-center rounded-md bg-primer font-mono text-[10.5px] font-bold text-ink ring-1 ring-ink/60">
+                      {i + 1}
+                    </span>
                     <span className="leading-snug">{s}</span>
                   </li>
                 ))}
@@ -100,61 +133,82 @@ export function Inspector({ step, finding, signals, logs, onVerdict, onReplay, r
             <Separator />
 
             <div>
-              <div className="mb-2 text-xs font-medium text-muted-foreground">Your verdict</div>
+              <div className="annotation mb-2">your verdict</div>
               <div className="grid grid-cols-2 gap-2">
                 <Button
                   size="sm"
-                  variant={decided === "bug" ? "default" : "outline"}
-                  className={cn("justify-start", decided === "bug" && "bg-destructive text-white hover:bg-destructive/90")}
+                  variant="outline"
+                  className={cn(
+                    "h-9 justify-start rounded-lg border-foreground/15 bg-background/60 shadow-none",
+                    decided === "bug" && "border-destructive bg-destructive text-destructive-foreground hover:bg-destructive/90 hover:text-destructive-foreground",
+                  )}
                   onClick={() => onVerdict("bug")}
                 >
                   <CheckCircle2 /> Confirm bug <kbd className="ml-auto font-mono text-[10px] opacity-60">B</kbd>
                 </Button>
                 <Button
                   size="sm"
-                  variant={decided === "not-a-bug" ? "default" : "outline"}
-                  className={cn("justify-start", decided === "not-a-bug" && "bg-emerald-600 text-white hover:bg-emerald-600/90")}
+                  variant="outline"
+                  className={cn(
+                    "h-9 justify-start rounded-lg border-foreground/15 bg-background/60 shadow-none",
+                    decided === "not-a-bug" && "border-success bg-success text-white hover:bg-success/90 hover:text-white",
+                  )}
                   onClick={() => onVerdict("not-a-bug")}
                 >
                   <CircleSlash /> Clear <kbd className="ml-auto font-mono text-[10px] opacity-60">C</kbd>
                 </Button>
-                <Button size="sm" variant={decided === "duplicate" ? "default" : "outline"} className="justify-start" onClick={() => onVerdict("duplicate")}>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className={cn(
+                    "h-9 justify-start rounded-lg border-foreground/15 bg-background/60 shadow-none",
+                    decided === "duplicate" && "border-foreground bg-foreground text-background hover:bg-foreground/90 hover:text-background",
+                  )}
+                  onClick={() => onVerdict("duplicate")}
+                >
                   <SquareStack /> Mark duplicate <kbd className="ml-auto font-mono text-[10px] opacity-60">D</kbd>
                 </Button>
-                <Button size="sm" variant={decided === "needs-info" ? "default" : "outline"} className="justify-start" onClick={() => onVerdict("needs-info")}>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className={cn(
+                    "h-9 justify-start rounded-lg border-foreground/15 bg-background/60 shadow-none",
+                    decided === "needs-info" && "border-foreground bg-foreground text-background hover:bg-foreground/90 hover:text-background",
+                  )}
+                  onClick={() => onVerdict("needs-info")}
+                >
                   <HelpCircle /> Needs info <kbd className="ml-auto font-mono text-[10px] opacity-60">N</kbd>
                 </Button>
               </div>
 
-              {finding.verdict && (
-                <div className="mt-3 flex items-center gap-2 rounded-md border bg-muted/40 px-3 py-2 text-xs">
-                  <span className="font-medium">Stamped:</span>
-                  <span className="capitalize">{finding.verdict.decision}</span>
-                  {finding.verdict.note && <span className="truncate text-muted-foreground">— {finding.verdict.note}</span>}
-                </div>
-              )}
-
               <div className="mt-3 flex items-center gap-2">
-                <Button size="sm" variant="secondary" onClick={onReplay}>
+                <Button size="sm" variant="secondary" className="h-9 rounded-lg" onClick={onReplay}>
                   <RotateCw /> Replay reproduction <kbd className="ml-auto font-mono text-[10px] opacity-60">R</kbd>
                 </Button>
-                {replayState && <span className="truncate font-mono text-xs text-muted-foreground">{replayState}</span>}
+                {replayState && <span className="truncate font-mono text-[11px] text-muted-foreground">{replayState}</span>}
               </div>
             </div>
 
             <Separator />
 
             <div>
-              <div className="mb-2 flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
-                <FileCode2 className="size-3.5" /> Evidence
+              <div className="annotation mb-2 flex items-center gap-1.5">
+                <FileCode2 className="size-3.5" /> evidence
               </div>
               {evidence.length === 0 ? (
                 <p className="text-xs text-muted-foreground">No evidence files.</p>
               ) : (
-                <ul className="space-y-1">
+                <ul className="space-y-1.5">
                   {evidence.map((e, i) => (
-                    <li key={i} className="flex items-center gap-2 rounded-md border bg-background px-2.5 py-1.5 font-mono text-[11px]">
-                      {e.kind === "screenshot" ? <ImageIcon className="size-3.5 shrink-0 text-muted-foreground" /> : <FileCode2 className="size-3.5 shrink-0 text-muted-foreground" />}
+                    <li
+                      key={i}
+                      className="flex items-center gap-2 rounded-lg border border-foreground/12 bg-background/60 px-2.5 py-1.5 font-mono text-[10.5px]"
+                    >
+                      {e.kind === "screenshot" ? (
+                        <ImageIcon className="size-3.5 shrink-0 text-muted-foreground" />
+                      ) : (
+                        <FileCode2 className="size-3.5 shrink-0 text-muted-foreground" />
+                      )}
                       <span className="truncate">{e.path}</span>
                     </li>
                   ))}
@@ -170,42 +224,48 @@ export function Inspector({ step, finding, signals, logs, onVerdict, onReplay, r
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="flex items-center justify-between border-b px-4 py-3">
-        <div className="flex items-center gap-2 text-sm font-semibold">
-          <Activity className="size-4 text-muted-foreground" />
-          Inspector
+        <div className="flex items-center gap-2">
+          <span className="flex size-6 items-center justify-center rounded-md bg-foreground text-background">
+            <Activity className="size-3.5" />
+          </span>
+          <span className="font-display text-xl leading-none font-semibold">Inspector</span>
         </div>
-        {step && <span className="font-mono text-xs text-muted-foreground">{step.stepId}</span>}
+        {step && <span className="rounded-md border border-foreground/15 bg-background/60 px-2 py-1 font-mono text-[11px] text-muted-foreground">{step.stepId}</span>}
       </div>
 
       {!step ? (
-        <div className="p-4 text-sm text-muted-foreground">Pick a step on the recorder, or a finding on the left.</div>
+        <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center">
+          <GremlinMark mood="sleep" className="size-12 -rotate-3 opacity-90" />
+          <p className="max-w-[26ch] text-[13px] leading-relaxed text-muted-foreground">Pick a step on the recorder, or a finding on the left, to inspect it.</p>
+        </div>
       ) : (
         <>
-          <div className="border-b p-4">
+          <div className="border-b border-dashed p-4">
+            <div className="annotation mb-1.5">action</div>
             <h3 className="text-sm leading-snug font-semibold">{step.actionLabel}</h3>
-            <dl className="mt-3 grid grid-cols-[88px_1fr] gap-x-3 gap-y-1.5 text-sm">
-              <dt className="text-muted-foreground">From</dt>
-              <dd className="font-mono text-xs">{step.surfaceId}</dd>
-              <dt className="text-muted-foreground">To</dt>
-              <dd className="font-mono text-xs">{step.afterSurfaceId}</dd>
-              <dt className="text-muted-foreground">Took</dt>
-              <dd className="tabular-nums">{step.durationMs} ms</dd>
-              <dt className="text-muted-foreground">Settle</dt>
-              <dd className="tabular-nums">{step.settleMs} ms</dd>
+            <dl className="mt-3 grid grid-cols-[64px_1fr] gap-x-3 gap-y-1.5 text-sm">
+              <dt className="annotation self-center">from</dt>
+              <dd className="truncate font-mono text-[11px]">{step.surfaceId}</dd>
+              <dt className="annotation self-center">to</dt>
+              <dd className="truncate font-mono text-[11px]">{step.afterSurfaceId}</dd>
+              <dt className="annotation self-center">took</dt>
+              <dd className="font-mono text-[12px] tabular-nums">{step.durationMs} ms</dd>
+              <dt className="annotation self-center">settle</dt>
+              <dd className="font-mono text-[12px] tabular-nums">{step.settleMs} ms</dd>
             </dl>
           </div>
-          <Tabs value={tab} onValueChange={setTab} className="flex min-h-0 flex-1 flex-col">
-            <TabsList className="mx-4 mt-3 w-fit">
-              <TabsTrigger value="signals" className="gap-1.5">
+          <Tabs value={tab} onValueChange={setTab} className="flex min-h-0 flex-1 flex-col gap-0">
+            <TabsList className="mx-4 mt-3 w-fit rounded-lg border border-foreground/10 bg-muted/60 p-1">
+              <TabsTrigger value="signals" className="gap-1.5 rounded-md px-2.5 text-xs">
                 <TriangleAlert className="size-3.5" /> Signals
-                <Badge variant="secondary" className="h-4 px-1 text-[10px] tabular-nums">
+                <Badge variant="secondary" className="h-4 rounded px-1 font-mono text-[10px] tabular-nums">
                   {stepSignals.length}
                 </Badge>
               </TabsTrigger>
-              <TabsTrigger value="log" className="gap-1.5">
+              <TabsTrigger value="log" className="gap-1.5 rounded-md px-2.5 text-xs">
                 <ScrollText className="size-3.5" /> Log
               </TabsTrigger>
-              <TabsTrigger value="timing" className="gap-1.5">
+              <TabsTrigger value="timing" className="gap-1.5 rounded-md px-2.5 text-xs">
                 <History className="size-3.5" /> Timing
               </TabsTrigger>
             </TabsList>
@@ -213,33 +273,40 @@ export function Inspector({ step, finding, signals, logs, onVerdict, onReplay, r
               <div className="p-4">
                 <TabsContent value="signals" className="mt-0 space-y-2">
                   {stepSignals.length === 0 ? (
-                    <p className="text-sm text-muted-foreground">No signals on this step.</p>
+                    <p className="text-[13px] text-muted-foreground">No signals on this step. A quiet step is a good step.</p>
                   ) : (
                     stepSignals.map((s) => (
                       <div
                         key={s.id}
                         className={cn(
-                          "rounded-md border border-l-[3px] bg-background p-2.5",
-                          s.category === "error" || s.category === "crash" ? "border-l-destructive" : "border-l-amber-400",
+                          "rounded-lg border border-l-[3px] border-foreground/12 bg-background/60 p-2.5",
+                          s.category === "error" || s.category === "crash" ? "border-l-destructive" : "border-l-warning",
                         )}
                       >
-                        <div className="font-mono text-[11px] font-medium">{s.detector}</div>
-                        <div className="mt-0.5 text-[13px] break-words">{s.message}</div>
+                        <div className="font-mono text-[10.5px] font-bold tracking-wide uppercase">{s.detector}</div>
+                        <div className="mt-1 text-[13px] break-words">{s.message}</div>
                       </div>
                     ))
                   )}
                 </TabsContent>
                 <TabsContent value="log" className="mt-0">
-                  <pre className="max-h-[320px] overflow-auto rounded-md border bg-background p-3 font-mono text-[11px] leading-relaxed whitespace-pre-wrap">{logs.slice(-60).join("\n") || "No log lines yet."}</pre>
+                  <pre className="tape max-h-[320px] overflow-auto rounded-xl border border-foreground/20 p-3 font-mono text-[11px] leading-relaxed whitespace-pre-wrap text-[#e4ecd4]">
+                    {logs.slice(-60).join("\n") || "No log lines yet."}
+                  </pre>
                 </TabsContent>
                 <TabsContent value="timing" className="mt-0">
-                  <dl className="grid grid-cols-[120px_1fr] gap-x-3 gap-y-2 text-sm">
-                    <dt className="text-muted-foreground">Slowest input</dt>
-                    <dd className="tabular-nums">{step.interactionMs == null ? "none observed" : `${step.interactionMs} ms`}</dd>
-                    <dt className="text-muted-foreground">Step total</dt>
-                    <dd className="tabular-nums">{step.durationMs} ms</dd>
-                    <dt className="text-muted-foreground">Settle wait</dt>
-                    <dd className="tabular-nums">{step.settleMs} ms</dd>
+                  <dl className="grid grid-cols-3 gap-2">
+                    {[
+                      { label: "slowest input", value: step.interactionMs == null ? "—" : `${step.interactionMs} ms`, hint: step.interactionMs == null ? "none observed" : "worst event" },
+                      { label: "step total", value: `${step.durationMs} ms`, hint: "wall clock" },
+                      { label: "settle wait", value: `${step.settleMs} ms`, hint: "quiet network" },
+                    ].map((s) => (
+                      <div key={s.label} className="rounded-xl border border-foreground/12 bg-background/60 p-3">
+                        <dt className="annotation">{s.label}</dt>
+                        <dd className="mt-1.5 font-display text-2xl leading-none font-semibold tabular-nums">{s.value}</dd>
+                        <dd className="mt-1 font-mono text-[10px] text-muted-foreground">{s.hint}</dd>
+                      </div>
+                    ))}
                   </dl>
                 </TabsContent>
               </div>

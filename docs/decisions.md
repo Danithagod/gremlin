@@ -237,3 +237,42 @@ Notes for whoever personalizes it next:
   it); it now uses Tailwind `stroke-*`/`fill-*` classes bound to theme tokens.
 - The standalone `report.html` export still uses the old hangar-log tokens; it was not
   part of this rebuild.
+
+## 2026-12-16 — Gremlin brand pass over the Studio and report; two API bugs found
+
+Danish asked for the whole Studio to be double-checked for fit and dressed in the Gremlin
+branding: modern, beautiful, a bit eccentric. Done as a token + component pass on top of
+shadcn/ui (no backend behaviour changed beyond the fixes below):
+
+- **Theme** (`apps/studio/src/index.css`): warm paper background with a faint blueprint dot
+  grid, deep ink text, a louder primer lime (`#c7ec4a`, up from PRD 16.3 `#B9C24B`) for brand
+  moments only, and a dark "night shift" theme. Red / amber / green stay reserved for finding
+  state. Body font is now B612 (it was listed after Inter, which is not shipped, so the old
+  Studio silently fell back to system sans); Barlow Condensed for display; B612 Mono for
+  annotations and evidence.
+- **Brand mark** (`components/GremlinMark.tsx`, `public/favicon.svg`): a hand-drawn
+  pointy-eared, lopsided-eyed gremlin sticker replacing the generic bug icon. Used in the
+  header, launch CTA, empty states, ledger and the static report. Hovering the header mark
+  wiggles it.
+- **Screens**: Launch (sticker-shadow form card, icon mode toggles, scrollable logbook, fits
+  above the fold at 1440x900, 1280x800 and 1024x768), Run (inspection-frame stage with corner
+  marks, parts-tag findings rail with verdict stamps, dark tape flight recorder, stamp
+  animation on verdicts, inspector tabs), Ledger (stat cards with sub-lines, dark code strip
+  empty state, themed table), plus a restyled static report (`packages/engine/src/report.ts`)
+  that now shares the same paper / ink / primer / mascot language.
+- **Layout fixes**: recorder now sits above the fold at 1440x900 and 1920x1080; workspace
+  height accounts for the taller wrapped run header between 1024 and 1279 px; inspector is no
+  longer hidden below 1024 px (stacks under the stage); mobile header, mode toggles, footer
+  and recorder labels no longer overflow or truncate; theme choice persists in localStorage
+  and toasts follow it.
+- **Bug found and fixed — verdicts hit the wrong run**: finding ids (`GR-001` ...) are only
+  unique within a run, and `RunManager.findFinding` scanned runs newest-first. Recording a
+  verdict (or replaying) from the Studio on an older run could patch whichever run happened to
+  have that id first. `findFinding` / `recordVerdict` / `replayFinding` now accept an optional
+  `runId`, the HTTP endpoints accept `?runId=`, and the Studio always sends it.
+- **Bug found and fixed — verdict stamps vanished on reload**: the SSE stream replays the
+  original event log, which predates verdicts added after the run finished. The server now
+  sends persisted findings after the replay, and the Studio also merges `GET /findings` on
+  mount, so stamps survive a reload.
+- Stage shows a quiet empty state instead of a broken-image alt pill if a screenshot file is
+  missing or fails to load.

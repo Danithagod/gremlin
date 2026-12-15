@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Activity, ArrowLeft, BookOpen, CircleStop, Globe, Layers, ListTree, Square, Sparkles } from "lucide-react";
+import { Activity, ArrowLeft, BookOpen, CircleStop, Globe, Layers, ListTree, Square } from "lucide-react";
 import { toast } from "sonner";
 import { api } from "@/api";
 import { useRun } from "@/useRun";
@@ -7,7 +7,7 @@ import { FlightRecorder } from "@/components/FlightRecorder";
 import { FindingsRail } from "@/components/FindingsRail";
 import { Inspector } from "@/components/Inspector";
 import { Stage } from "@/components/Stage";
-import type { RunSummary } from "@/types";
+import type { FindingView, RunSummary } from "@/types";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -22,11 +22,28 @@ interface Props {
 
 function Stat({ icon, label, value }: { icon: React.ReactNode; label: string; value: React.ReactNode }) {
   return (
-    <div className="flex items-center gap-2 rounded-lg border bg-background px-2.5 py-1.5">
+    <div className="flex items-center gap-2 px-2.5 py-1">
       <span className="text-muted-foreground">{icon}</span>
-      <span className="hidden text-xs text-muted-foreground sm:inline">{label}</span>
-      <span className="text-sm font-semibold tabular-nums">{value}</span>
+      <span className="annotation hidden sm:inline">{label}</span>
+      <span className="font-display text-[19px] leading-none font-semibold tabular-nums">{value}</span>
     </div>
+  );
+}
+
+function statusBadge(state: ReturnType<typeof useRun>) {
+  if (!state.finished) {
+    return (
+      <Badge className="gap-1.5 rounded-lg border border-foreground bg-primer px-2.5 py-1 font-mono text-[10.5px] font-medium tracking-wide text-ink uppercase hover:bg-primer">
+        <span className="blink-dot size-1.5 rounded-full bg-ink" />
+        {state.phase}
+      </Badge>
+    );
+  }
+  return (
+    <Badge variant="outline" className="gap-1.5 rounded-lg border-success/40 bg-success/10 px-2.5 py-1 font-mono text-[10.5px] font-medium tracking-wide text-success uppercase">
+      <span className="size-1.5 rounded-full bg-success" />
+      run complete
+    </Badge>
   );
 }
 
@@ -36,15 +53,42 @@ export function Run({ runId, summary, onBack, onOpenLedger }: Props) {
   const [selectedFinding, setSelectedFinding] = useState<string | null>(null);
   const [showBefore, setShowBefore] = useState(false);
   const [replayState, setReplayState] = useState<string | null>(null);
+  // Verdicts on historical runs come back from the API only; keep them locally so the
+  // stamp appears immediately without waiting for a reload.
+  const [patches, setPatches] = useState<Record<string, FindingView>>({});
+  // The SSE replay carries the events as they happened, before later verdicts. Load the
+  // persisted findings too so stamps survive a reload.
+  const [persisted, setPersisted] = useState<FindingView[]>([]);
+  useEffect(() => {
+    let alive = true;
+    api
+      .findings(runId)
+      .then((list) => {
+        if (alive) setPersisted(list);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [runId]);
 
-  const finding = useMemo(() => state.findings.find((f) => f.id === selectedFinding) ?? null, [state.findings, selectedFinding]);
+  const findings = useMemo(() => {
+    const byId = new Map<string, FindingView>();
+    for (const f of persisted) byId.set(f.id, f);
+    for (const f of state.findings) {
+      const prev = byId.get(f.id);
+      byId.set(f.id, prev?.verdict && !f.verdict ? { ...f, verdict: prev.verdict } : f);
+    }
+    return [...byId.values()].map((f) => patches[f.id] ?? f);
+  }, [persisted, state.findings, patches]);
+  const finding = useMemo(() => findings.find((f) => f.id === selectedFinding) ?? null, [findings, selectedFinding]);
   const step = state.steps.length ? state.steps[selectedStep < 0 ? state.steps.length - 1 : Math.min(selectedStep, state.steps.length - 1)] : null;
 
   const selectFinding = (id: string) => {
     setSelectedFinding(id);
     setShowBefore(false);
     setReplayState(null);
-    const f = state.findings.find((x) => x.id === id);
+    const f = findings.find((x) => x.id === id);
     if (f?.stepIds[0]) {
       const idx = state.steps.findIndex((s) => s.stepId === f.stepIds[0]);
       if (idx >= 0) setSelectedStep(idx);
@@ -61,17 +105,20 @@ export function Run({ runId, summary, onBack, onOpenLedger }: Props) {
   };
 
   const moveFinding = (delta: number) => {
-    if (!state.findings.length) return;
-    const idx = state.findings.findIndex((f) => f.id === selectedFinding);
-    const next = state.findings[(idx + delta + state.findings.length) % state.findings.length];
+    if (!findings.length) return;
+    const idx = findings.findIndex((f) => f.id === selectedFinding);
+    const next = findings[(idx + delta + findings.length) % findings.length];
     if (next) selectFinding(next.id);
   };
 
   const verdict = async (decision: string) => {
     if (!finding) return;
     try {
-      await api.verdict(finding.id, { decision });
-      toast.success(`Stamped ${finding.id}`, { description: decision === "bug" ? "Confirmed as a real bug" : decision === "not-a-bug" ? "Cleared" : decision });
+      const updated = await api.verdict(runId, finding.id, { decision });
+      setPatches((p) => ({ ...p, [finding.id]: updated }));
+      toast.success(`Stamped ${finding.id}`, {
+        description: decision === "bug" ? "Confirmed as a real bug" : decision === "not-a-bug" ? "Cleared" : decision,
+      });
     } catch (err) {
       toast.error("Could not save the verdict", { description: err instanceof Error ? err.message : String(err) });
     }
@@ -81,7 +128,7 @@ export function Run({ runId, summary, onBack, onOpenLedger }: Props) {
     if (!finding) return;
     setReplayState("Replaying three times…");
     try {
-      const result = await api.replay(finding.id);
+      const result = await api.replay(runId, finding.id);
       setReplayState(`Reproduced ${result.reproduced} of ${result.attempts}`);
       toast.info(`${finding.id}: reproduced ${result.reproduced} of ${result.attempts}`);
     } catch (err) {
@@ -146,59 +193,61 @@ export function Run({ runId, summary, onBack, onOpenLedger }: Props) {
   });
 
   const target = summary?.url ?? "";
-  const confirmed = state.findings.filter((f) => f.status === "confirmed").length;
+  const confirmed = findings.filter((f) => f.status === "confirmed" || f.verdict?.decision === "bug").length;
 
   return (
-    <main className="mx-auto flex w-full max-w-[1600px] flex-1 flex-col gap-4 px-4 py-4 sm:px-6">
+    <main className="mx-auto flex w-full max-w-[1600px] flex-1 flex-col gap-3 px-4 py-3 sm:px-6">
       {/* run header */}
-      <div className="flex flex-wrap flex-wrap items-center gap-3">
-        <Button variant="ghost" size="sm" onClick={onBack} className="-ml-2">
+      <div className="flex flex-wrap items-center gap-2.5">
+        <Button variant="ghost" size="sm" onClick={onBack} className="-ml-2 h-8 rounded-lg text-muted-foreground hover:text-foreground">
           <ArrowLeft /> Runs
         </Button>
-        <div className="flex min-w-0 items-center gap-2">
-          <Globe className="size-4 shrink-0 text-muted-foreground" />
-          <span className="truncate font-mono text-sm">{target || "loading run…"}</span>
-        </div>
-        <Badge variant={state.finished ? "secondary" : "default"} className="gap-1.5">
-          {!state.finished && <span className="size-1.5 animate-pulse rounded-full bg-current" />}
-          {state.finished ? "Completed" : state.phase}
-        </Badge>
 
-        <div className="ml-auto flex flex-wrap items-center gap-2">
-          <Stat icon={<ListTree className="size-3.5" />} label="Steps" value={state.usedSteps} />
-          <Stat icon={<Layers className="size-3.5" />} label="Screens" value={state.surfaces.length} />
-          <Stat icon={<Sparkles className="size-3.5" />} label="Confirmed" value={confirmed} />
-          <Stat icon={<Activity className="size-3.5" />} label="Model calls" value={state.modelCalls} />
-          {!state.finished ? (
+        <div className="flex min-w-0 items-center gap-2 rounded-lg border border-foreground/15 bg-card px-3 py-1.5">
+          <Globe className="size-3.5 shrink-0 text-muted-foreground" />
+          <span className="max-w-[300px] truncate font-mono text-[12.5px] sm:max-w-[420px]">{target || "loading run…"}</span>
+        </div>
+
+        {statusBadge(state)}
+
+        <div className="flex w-full flex-wrap items-center gap-2 sm:ml-auto sm:w-auto">
+          <div className="flex items-center divide-x divide-foreground/10 rounded-xl border border-foreground/15 bg-card py-0.5">
+            <Stat icon={<ListTree className="size-3.5" />} label="steps" value={state.usedSteps} />
+            <Stat icon={<Layers className="size-3.5" />} label="screens" value={state.surfaces.length} />
+            <Stat icon={<Activity className="size-3.5" />} label="confirmed" value={confirmed} />
+            <div className="hidden sm:block">
+              <Stat icon={<Square className="size-3 fill-current" />} label="calls" value={state.modelCalls} />
+            </div>
+          </div>
+          <Button variant="outline" size="sm" className="h-8 rounded-lg border-foreground/20 bg-card shadow-none" onClick={onOpenLedger}>
+            <BookOpen /> Ledger
+          </Button>
+          {!state.finished && (
             <Button
               variant="destructive"
               size="sm"
-              className="ml-1"
+              className="h-8 rounded-lg shadow-[2px_2px_0_0_var(--hard-shadow)]"
               onClick={() => {
                 api.stopRun(runId).catch(() => {});
               }}
             >
               <CircleStop /> Stop run
             </Button>
-          ) : (
-            <Button variant="outline" size="sm" className="ml-1" onClick={onOpenLedger}>
-              <BookOpen /> Ledger
-            </Button>
           )}
         </div>
       </div>
 
       {/* workspace */}
-      <div className="grid min-h-[520px] flex-1 grid-cols-1 gap-4 lg:h-[calc(100svh_-_350px)] lg:min-h-[400px] lg:flex-none lg:grid-cols-[300px_minmax(0,1fr)_360px] xl:grid-cols-[320px_minmax(0,1fr)_400px]">
-        <Card className="flex max-h-[70svh] min-h-0 flex-col overflow-hidden py-0 lg:max-h-none">
-          <FindingsRail findings={state.findings} selectedId={selectedFinding} onSelect={selectFinding} />
+      <div className="grid grid-cols-1 gap-3 lg:h-[calc(100svh_-_410px)] lg:min-h-[340px] lg:flex-none lg:grid-cols-[300px_minmax(0,1fr)_360px] xl:h-[calc(100svh_-_372px)] xl:grid-cols-[320px_minmax(0,1fr)_400px]">
+        <Card className="h-[320px] gap-0 overflow-hidden rounded-2xl border-foreground/12 bg-card py-0 shadow-none lg:h-auto">
+          <FindingsRail findings={findings} selectedId={selectedFinding} onSelect={selectFinding} />
         </Card>
 
-        <Card className="flex max-h-[70svh] min-h-0 flex-col overflow-hidden py-0 lg:max-h-none">
+        <Card className="h-[360px] gap-0 overflow-hidden rounded-2xl border-foreground/12 bg-card py-0 shadow-none lg:h-auto">
           <Stage runId={runId} step={step} finding={finding} showBefore={showBefore} onToggle={() => setShowBefore((v) => !v)} />
         </Card>
 
-        <Card className="hidden max-h-[70svh] min-h-0 flex-col overflow-hidden py-0 lg:flex lg:max-h-none">
+        <Card className="flex h-[420px] gap-0 overflow-hidden rounded-2xl border-foreground/12 bg-card py-0 shadow-none lg:h-auto">
           <Inspector
             step={step}
             finding={finding}
@@ -212,27 +261,35 @@ export function Run({ runId, summary, onBack, onOpenLedger }: Props) {
       </div>
 
       {/* flight recorder */}
-      <Card className="overflow-hidden py-0 shadow-sm">
-        <div className="flex items-center justify-between gap-2 border-b px-4 py-2">
-          <div className="flex items-center gap-2 text-xs font-medium text-muted-foreground">
-            <Square className="size-3 fill-current" />
-            Flight recorder
+      <Card className="gap-0 overflow-hidden rounded-2xl border-foreground/15 bg-card py-0 shadow-[3px_3px_0_0_var(--hard-shadow)]">
+        <div className="flex items-center justify-between gap-3 border-b px-4 py-2">
+          <div className="flex items-center gap-2">
+            <span className="flex size-6 items-center justify-center rounded-md bg-foreground text-background">
+              <Square className="size-3 fill-current" />
+            </span>
+            <span className="font-display text-lg leading-none font-semibold">Flight recorder</span>
+            <span className="annotation hidden md:inline">the whole run on one tape</span>
           </div>
-          <div className="flex items-center gap-3 text-xs text-muted-foreground">
-            <span className="tabular-nums">
+          <div className="flex items-center gap-3 text-[11px] text-muted-foreground">
+            <span className="hidden items-center gap-1.5 font-mono lg:inline-flex">
+              <span className="h-0.5 w-3 rounded bg-[#8fae2f]" /> latency
+              <span className="ml-2 inline-block h-2.5 w-0.5 rounded bg-destructive" /> signal
+              <span className="ml-2 inline-block size-2 rounded-[2px] bg-warning" /> finding
+            </span>
+            <span className="hidden font-mono tabular-nums sm:inline">
               {state.usedSteps} step{state.usedSteps === 1 ? "" : "s"} · {state.signals.length} signals
             </span>
-            <span className={cn("flex items-center gap-1.5", !state.finished && state.connected && "text-emerald-600")}>
-              <span className={cn("size-1.5 rounded-full bg-muted-foreground/40", !state.finished && state.connected && "animate-pulse bg-emerald-500")} />
+            <span className={cn("flex items-center gap-1.5 font-mono", !state.finished && state.connected && "text-success")}>
+              <span className={cn("size-1.5 rounded-full bg-muted-foreground/40", !state.finished && state.connected && "blink-dot bg-success")} />
               {state.finished ? "complete" : state.connected ? "live" : "connecting…"}
             </span>
           </div>
         </div>
-        <div className="h-36 w-full">
+        <div className="tape h-36 w-full">
           <FlightRecorder
             steps={state.steps}
             signals={state.signals}
-            findings={state.findings}
+            findings={findings}
             selected={selectedStep}
             onSelect={(i) => {
               setSelectedStep(i);
@@ -240,17 +297,23 @@ export function Run({ runId, summary, onBack, onOpenLedger }: Props) {
             }}
           />
         </div>
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t bg-muted/30 px-4 py-1.5 text-[11px] text-muted-foreground">
-          <span>
-            <kbd className="rounded border bg-background px-1 font-mono">J</kbd>/<kbd className="rounded border bg-background px-1 font-mono">K</kbd> findings
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-dashed bg-muted/30 px-4 py-1.5 text-[11px] text-muted-foreground">
+          <span className="inline-flex items-center gap-1">
+            <kbd className="rounded border border-foreground/20 bg-background px-1 font-mono text-[10px] text-foreground">J</kbd>
+            <kbd className="rounded border border-foreground/20 bg-background px-1 font-mono text-[10px] text-foreground">K</kbd>
+            <span className="ml-1">findings</span>
           </span>
-          <span>
-            <kbd className="rounded border bg-background px-1 font-mono">B</kbd> bug · <kbd className="rounded border bg-background px-1 font-mono">C</kbd> clear ·{" "}
-            <kbd className="rounded border bg-background px-1 font-mono">D</kbd> duplicate · <kbd className="rounded border bg-background px-1 font-mono">N</kbd> needs info
+          <span className="inline-flex items-center gap-1">
+            <kbd className="rounded border border-foreground/20 bg-background px-1 font-mono text-[10px] text-foreground">B</kbd> bug
+            <kbd className="ml-1 rounded border border-foreground/20 bg-background px-1 font-mono text-[10px] text-foreground">C</kbd> clear
+            <kbd className="ml-1 rounded border border-foreground/20 bg-background px-1 font-mono text-[10px] text-foreground">D</kbd> duplicate
+            <kbd className="ml-1 rounded border border-foreground/20 bg-background px-1 font-mono text-[10px] text-foreground">N</kbd> needs info
           </span>
-          <span>
-            <kbd className="rounded border bg-background px-1 font-mono">Space</kbd> before/after · <kbd className="rounded border bg-background px-1 font-mono">←</kbd>/
-            <kbd className="rounded border bg-background px-1 font-mono">→</kbd> step · <kbd className="rounded border bg-background px-1 font-mono">R</kbd> replay
+          <span className="inline-flex items-center gap-1">
+            <kbd className="rounded border border-foreground/20 bg-background px-1 font-mono text-[10px] text-foreground">Space</kbd> before/after
+            <kbd className="ml-1 rounded border border-foreground/20 bg-background px-1 font-mono text-[10px] text-foreground">←</kbd>
+            <kbd className="rounded border border-foreground/20 bg-background px-1 font-mono text-[10px] text-foreground">→</kbd> step
+            <kbd className="ml-1 rounded border border-foreground/20 bg-background px-1 font-mono text-[10px] text-foreground">R</kbd> replay
           </span>
         </div>
       </Card>

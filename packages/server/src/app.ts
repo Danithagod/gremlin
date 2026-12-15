@@ -50,6 +50,9 @@ export function createApp(manager: RunManager, opts: { studioDir?: string; fontD
         seq += 1;
       };
       for (const event of manager.events(runId, since)) await send(event);
+      // Replayed events predate verdicts recorded after the run finished. Send the
+      // persisted findings too, so stamps show up when a finished run is reopened.
+      for (const finding of manager.findings(runId)) await send({ type: "finding.updated", finding });
       const unsubscribe = manager.subscribe(runId, (event) => void send(event));
       stream.onAbort(() => {
         closed = true;
@@ -74,7 +77,7 @@ export function createApp(manager: RunManager, opts: { studioDir?: string; fontD
   app.get("/api/runs/:id/ledger", (c) => c.json({ calls: manager.ledger(c.req.param("id")) }));
 
   app.get("/api/findings/:findingId", (c) => {
-    const found = manager.findFinding(c.req.param("findingId"));
+    const found = manager.findFinding(c.req.param("findingId"), c.req.query("runId") || undefined);
     return found ? c.json(found) : c.json({ error: "No such finding" }, 404);
   });
 
@@ -84,16 +87,21 @@ export function createApp(manager: RunManager, opts: { studioDir?: string; fontD
     if (!["bug", "not-a-bug", "duplicate", "needs-info"].includes(decision)) {
       return c.json({ error: "Decision must be bug, not-a-bug, duplicate or needs-info." }, 400);
     }
-    const finding = manager.recordVerdict(c.req.param("findingId"), {
-      decision: decision as never,
-      note: body.note ? String(body.note) : undefined,
-      severityOverride: body.severityOverride as never,
-    });
+    const runId = c.req.query("runId") || (typeof body.runId === "string" ? body.runId : undefined);
+    const finding = manager.recordVerdict(
+      c.req.param("findingId"),
+      {
+        decision: decision as never,
+        note: body.note ? String(body.note) : undefined,
+        severityOverride: body.severityOverride as never,
+      },
+      runId,
+    );
     return finding ? c.json(finding) : c.json({ error: "No such finding" }, 404);
   });
 
   app.post("/api/findings/:findingId/replay", async (c) => {
-    const result = await manager.replayFinding(c.req.param("findingId"));
+    const result = await manager.replayFinding(c.req.param("findingId"), c.req.query("runId") || undefined);
     return result ? c.json(result) : c.json({ error: "No reproduction script for that finding." }, 404);
   });
 

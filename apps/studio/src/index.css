@@ -3,85 +3,116 @@
 
 @custom-variant dark (&:is(.dark *));
 
+/*
+ * Gremlin brand theme — "hangar log, after hours".
+ * Warm paper, deep ink, and a loud primer-lime gremlin that lives in the margins.
+ * Red / amber / green stay reserved for finding state (PRD 16.3).
+ */
 :root {
-  --radius: 0.625rem;
-  --background: oklch(1 0 0);
-  --foreground: oklch(0.141 0.005 285.823);
-  --card: oklch(1 0 0);
-  --card-foreground: oklch(0.141 0.005 285.823);
-  --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.141 0.005 285.823);
-  --primary: oklch(0.21 0.006 285.885);
-  --primary-foreground: oklch(0.985 0 0);
-  --secondary: oklch(0.967 0.001 286.375);
-  --secondary-foreground: oklch(0.21 0.006 285.885);
-  --muted: oklch(0.967 0.001 286.375);
-  --muted-foreground: oklch(0.552 0.016 285.938);
-  --accent: oklch(0.967 0.001 286.375);
-  --accent-foreground: oklch(0.21 0.006 285.885);
-  --destructive: oklch(0.577 0.245 27.325);
-  --destructive-foreground: oklch(0.985 0 0);
-  --border: oklch(0.92 0.004 286.32);
-  --input: oklch(0.92 0.004 286.32);
-  --ring: oklch(0.705 0.015 286.067);
-  --chart-1: oklch(0.646 0.222 41.116);
-  --chart-2: oklch(0.6 0.118 184.704);
-  --chart-3: oklch(0.398 0.07 227.392);
-  --chart-4: oklch(0.828 0.189 84.429);
-  --chart-5: oklch(0.769 0.188 70.08);
-  --sidebar: oklch(0.985 0 0);
-  --sidebar-foreground: oklch(0.141 0.005 285.823);
-  --sidebar-primary: oklch(0.21 0.006 285.885);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.967 0.001 286.375);
-  --sidebar-accent-foreground: oklch(0.21 0.006 285.885);
-  --sidebar-border: oklch(0.92 0.004 286.32);
-  --sidebar-ring: oklch(0.705 0.015 286.067);
+  --radius: 0.75rem;
+
+  --paper: #f6f3e9;
+  --ink: #141b2e;
+  --primer: #c7ec4a;
+
+  --background: oklch(0.957 0.013 94);
+  --foreground: oklch(0.222 0.036 264);
+  --card: oklch(0.993 0.005 96);
+  --card-foreground: oklch(0.222 0.036 264);
+  --popover: oklch(0.993 0.005 96);
+  --popover-foreground: oklch(0.222 0.036 264);
+  --primary: oklch(0.222 0.036 264);
+  --primary-foreground: oklch(0.965 0.012 94);
+  --secondary: oklch(0.928 0.017 94);
+  --secondary-foreground: oklch(0.222 0.036 264);
+  --muted: oklch(0.932 0.015 94);
+  --muted-foreground: oklch(0.49 0.024 262);
+  --accent: oklch(0.93 0.048 116);
+  --accent-foreground: oklch(0.222 0.036 264);
+  --destructive: oklch(0.53 0.195 28);
+  --destructive-foreground: oklch(0.985 0.008 90);
+  --border: oklch(0.222 0.036 264 / 14%);
+  --input: oklch(0.222 0.036 264 / 20%);
+  --ring: oklch(0.46 0.17 265);
+
+  --success: oklch(0.51 0.105 155);
+  --warning: oklch(0.76 0.15 82);
+  --blueprint: oklch(0.45 0.17 265);
+  --hard-shadow: #141b2e;
+  --tape: #101625;
+
+  --chart-1: oklch(0.45 0.17 265);
+  --chart-2: oklch(0.53 0.195 28);
+  --chart-3: oklch(0.76 0.15 82);
+  --chart-4: oklch(0.51 0.105 155);
+  --chart-5: oklch(0.55 0.19 300);
+
+  --sidebar: oklch(0.993 0.005 96);
+  --sidebar-foreground: oklch(0.222 0.036 264);
+  --sidebar-primary: oklch(0.222 0.036 264);
+  --sidebar-primary-foreground: oklch(0.965 0.012 94);
+  --sidebar-accent: oklch(0.93 0.048 116);
+  --sidebar-accent-foreground: oklch(0.222 0.036 264);
+  --sidebar-border: oklch(0.222 0.036 264 / 14%);
+  --sidebar-ring: oklch(0.46 0.17 265);
 }
 
 .dark {
-  --background: oklch(0.141 0.005 285.823);
-  --foreground: oklch(0.985 0 0);
-  --card: oklch(0.21 0.006 285.885);
-  --card-foreground: oklch(0.985 0 0);
-  --popover: oklch(0.21 0.006 285.885);
-  --popover-foreground: oklch(0.985 0 0);
-  --primary: oklch(0.92 0.004 286.32);
-  --primary-foreground: oklch(0.21 0.006 285.885);
-  --secondary: oklch(0.274 0.006 286.033);
-  --secondary-foreground: oklch(0.985 0 0);
-  --muted: oklch(0.274 0.006 286.033);
-  --muted-foreground: oklch(0.705 0.015 286.067);
-  --accent: oklch(0.274 0.006 286.033);
-  --accent-foreground: oklch(0.985 0 0);
-  --destructive: oklch(0.704 0.191 22.216);
-  --destructive-foreground: oklch(0.985 0 0);
-  --border: oklch(1 0 0 / 10%);
-  --input: oklch(1 0 0 / 15%);
-  --ring: oklch(0.552 0.016 285.938);
-  --chart-1: oklch(0.488 0.243 264.376);
-  --chart-2: oklch(0.696 0.17 162.48);
-  --chart-3: oklch(0.769 0.188 70.08);
-  --chart-4: oklch(0.627 0.265 303.9);
-  --chart-5: oklch(0.645 0.246 16.439);
-  --sidebar: oklch(0.21 0.006 285.885);
-  --sidebar-foreground: oklch(0.985 0 0);
-  --sidebar-primary: oklch(0.488 0.243 264.376);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.274 0.006 286.033);
-  --sidebar-accent-foreground: oklch(0.985 0 0);
-  --sidebar-border: oklch(1 0 0 / 10%);
-  --sidebar-ring: oklch(0.552 0.016 285.938);
+  --background: oklch(0.165 0.022 264);
+  --foreground: oklch(0.955 0.012 94);
+  --card: oklch(0.215 0.027 264);
+  --card-foreground: oklch(0.955 0.012 94);
+  --popover: oklch(0.23 0.028 264);
+  --popover-foreground: oklch(0.955 0.012 94);
+  --primary: oklch(0.885 0.19 121);
+  --primary-foreground: oklch(0.2 0.03 264);
+  --secondary: oklch(0.268 0.028 264);
+  --secondary-foreground: oklch(0.955 0.012 94);
+  --muted: oklch(0.245 0.026 264);
+  --muted-foreground: oklch(0.72 0.025 262);
+  --accent: oklch(0.29 0.045 122);
+  --accent-foreground: oklch(0.955 0.012 94);
+  --destructive: oklch(0.67 0.19 27);
+  --destructive-foreground: oklch(0.985 0.008 90);
+  --border: oklch(0.955 0.012 94 / 13%);
+  --input: oklch(0.955 0.012 94 / 20%);
+  --ring: oklch(0.885 0.19 121);
+
+  --success: oklch(0.72 0.13 155);
+  --warning: oklch(0.8 0.15 82);
+  --blueprint: oklch(0.74 0.13 265);
+  --hard-shadow: #05070d;
+  --tape: #0b101b;
+
+  --chart-1: oklch(0.74 0.13 265);
+  --chart-2: oklch(0.67 0.19 27);
+  --chart-3: oklch(0.8 0.15 82);
+  --chart-4: oklch(0.72 0.13 155);
+  --chart-5: oklch(0.72 0.16 300);
+
+  --sidebar: oklch(0.215 0.027 264);
+  --sidebar-foreground: oklch(0.955 0.012 94);
+  --sidebar-primary: oklch(0.885 0.19 121);
+  --sidebar-primary-foreground: oklch(0.2 0.03 264);
+  --sidebar-accent: oklch(0.29 0.045 122);
+  --sidebar-accent-foreground: oklch(0.955 0.012 94);
+  --sidebar-border: oklch(0.955 0.012 94 / 13%);
+  --sidebar-ring: oklch(0.885 0.19 121);
 }
 
 @theme inline {
-  --font-sans: "Inter", "B612", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "B612", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "B612 Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
   --font-display: "Barlow Condensed", "B612", system-ui, sans-serif;
+
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
   --radius-lg: var(--radius);
   --radius-xl: calc(var(--radius) + 4px);
+  --radius-2xl: calc(var(--radius) + 8px);
+  --radius-3xl: calc(var(--radius) + 12px);
+  --radius-4xl: calc(var(--radius) + 16px);
+
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-card: var(--card);
@@ -114,18 +145,146 @@
   --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-ring: var(--sidebar-ring);
-  --radius-2xl: calc(var(--radius) + 8px);
-  --radius-3xl: calc(var(--radius) + 12px);
-  --radius-4xl: calc(var(--radius) + 16px);
+
+  /* Brand tokens */
+  --color-paper: var(--paper);
+  --color-ink: var(--ink);
+  --color-primer: var(--primer);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+  --color-blueprint: var(--blueprint);
+  --color-hard-shadow: var(--hard-shadow);
+  --color-tape: var(--tape);
 }
 
 @layer base {
   * {
     @apply border-border outline-ring/50;
   }
+  html {
+    color-scheme: light;
+  }
+  html.dark {
+    color-scheme: dark;
+  }
   body {
     @apply bg-background text-foreground antialiased;
+    background-image: radial-gradient(color-mix(in oklab, var(--foreground) 10%, transparent) 1px, transparent 1px);
+    background-size: 22px 22px;
+    background-attachment: fixed;
   }
+  ::selection {
+    background: var(--primer);
+    color: var(--ink);
+  }
+  kbd {
+    font-family: var(--font-mono);
+  }
+}
+
+@layer components {
+  /* The flight recorder tape: dark strip with faint scan lines. */
+  .tape {
+    background-color: var(--tape);
+    background-image: repeating-linear-gradient(
+      0deg,
+      rgba(255, 255, 255, 0) 0px,
+      rgba(255, 255, 255, 0) 23px,
+      rgba(255, 255, 255, 0.045) 23px,
+      rgba(255, 255, 255, 0.045) 24px
+    );
+  }
+
+  /* Small mono annotation used above panels and in the header. */
+  .annotation {
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    line-height: 1.2;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--muted-foreground);
+  }
+
+  /* Hard offset shadow that survives both themes. */
+  .sticker-shadow {
+    box-shadow: 4px 4px 0 0 var(--hard-shadow);
+  }
+  .sticker-shadow-sm {
+    box-shadow: 2px 2px 0 0 var(--hard-shadow);
+  }
+
+  /* Gremlin mark hover wiggle. */
+  .gremlin-hover:hover .gremlin-mark {
+    animation: gremlin-wiggle 620ms ease-in-out;
+  }
+
+  /* Faint blueprint grid behind the inspection stage. */
+  .stage-bg {
+    background-image:
+      linear-gradient(to right, color-mix(in oklab, var(--foreground) 6%, transparent) 1px, transparent 1px),
+      linear-gradient(to bottom, color-mix(in oklab, var(--foreground) 6%, transparent) 1px, transparent 1px);
+    background-size: 24px 24px;
+  }
+
+  /* Sticker shadow that follows the shape of the gremlin tile. */
+  .mark-shadow {
+    filter: drop-shadow(2px 2px 0 var(--hard-shadow));
+  }
+  .mark-shadow-lg {
+    filter: drop-shadow(4px 4px 0 var(--hard-shadow));
+  }
+}
+
+@keyframes gremlin-wiggle {
+  0%,
+  100% {
+    transform: rotate(-4deg);
+  }
+  20% {
+    transform: rotate(5deg) translateY(-1px);
+  }
+  45% {
+    transform: rotate(-7deg);
+  }
+  70% {
+    transform: rotate(3deg);
+  }
+  85% {
+    transform: rotate(-4deg);
+  }
+}
+
+@keyframes stamp-in {
+  0% {
+    opacity: 0;
+    transform: scale(1.8) rotate(-16deg);
+  }
+  60% {
+    opacity: 1;
+    transform: scale(0.93) rotate(-6deg);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) rotate(-6deg);
+  }
+}
+
+.stamp-in {
+  animation: stamp-in 280ms cubic-bezier(0.2, 1.35, 0.4, 1) both;
+}
+
+@keyframes blink-dot {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
+  }
+}
+
+.blink-dot {
+  animation: blink-dot 1.4s ease-in-out infinite;
 }
 
 @font-face {
@@ -150,4 +309,15 @@
   src: url("/fonts/barlow-condensed-600.woff2") format("woff2");
   font-weight: 600;
   font-display: swap;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
 }

@@ -10,19 +10,23 @@ interface Props {
   onSelect: (index: number) => void;
 }
 
+const TAPE_PRIMER = "#c7ec4a";
+const TAPE_RED = "#ff6b5e";
+
 /**
- * The flight recorder: the whole run on one axis. Every step is a tick, the line is
- * interaction latency, red ticks are steps that raised signals, and findings hang below.
+ * The flight recorder: the whole run on one dark tape. Every step is a tick, the primer
+ * line is interaction latency, red ticks are steps that raised signals, and findings
+ * hang below as parts tags.
  */
 export function FlightRecorder({ steps, signals, findings, selected, onSelect }: Props) {
   const W = 1000;
   const H = 148;
-  const padL = 10;
-  const padR = 10;
-  const top = 16;
-  const bottom = 86;
-  const axisY = 98;
-  const findingsY = 112;
+  const padL = 14;
+  const padR = 14;
+  const top = 18;
+  const bottom = 84;
+  const axisY = 97;
+  const findingsY = 113;
 
   const n = Math.max(steps.length, 1);
   const x = (i: number) => padL + ((W - padL - padR) * (i + 0.5)) / n;
@@ -56,7 +60,8 @@ export function FlightRecorder({ steps, signals, findings, selected, onSelect }:
 
   if (steps.length === 0) {
     return (
-      <div className="flex h-full min-h-28 items-center justify-center px-6 text-sm text-muted-foreground">
+      <div className="flex h-full min-h-28 items-center justify-center gap-3 px-6 text-sm text-white/55">
+        <span className="size-2 animate-pulse rounded-full bg-[#c7ec4a]" />
         The recorder fills in as the gremlin acts. Every tick is one step.
       </div>
     );
@@ -79,18 +84,37 @@ export function FlightRecorder({ steps, signals, findings, selected, onSelect }:
       }}
     >
       {/* grid lines */}
-      <line x1={padL} x2={W - padR} y1={top} y2={top} className="stroke-border" strokeWidth={1} strokeDasharray="2 4" vectorEffect="non-scaling-stroke" />
-      <line x1={padL} x2={W - padR} y1={bottom} y2={bottom} className="stroke-border" strokeWidth={1} strokeDasharray="2 4" vectorEffect="non-scaling-stroke" />
-      <line x1={padL} x2={W - padR} y1={axisY} y2={axisY} className="stroke-border" strokeWidth={1} vectorEffect="non-scaling-stroke" />
-      <text x={padL} y={top - 4} fontSize={9} className="fill-muted-foreground font-mono">
-        interaction latency · peak {maxLatency} ms
+      <line x1={padL} x2={W - padR} y1={top} y2={top} stroke="rgba(255,255,255,0.14)" strokeWidth={1} strokeDasharray="2 5" vectorEffect="non-scaling-stroke" />
+      <line x1={padL} x2={W - padR} y1={bottom} y2={bottom} stroke="rgba(255,255,255,0.1)" strokeWidth={1} strokeDasharray="2 5" vectorEffect="non-scaling-stroke" />
+      <line x1={padL} x2={W - padR} y1={axisY} y2={axisY} stroke="rgba(255,255,255,0.16)" strokeWidth={1} vectorEffect="non-scaling-stroke" />
+
+      <text
+        x={padL}
+        y={top - 5}
+        fontSize={9}
+        fill="rgba(255,255,255,0.55)"
+        className="hidden sm:inline"
+        style={{ fontFamily: "'B612 Mono', monospace", letterSpacing: "0.08em" }}
+      >
+        INTERACTION LATENCY · PEAK {maxLatency} MS
+      </text>
+      <text
+        x={W - padR}
+        y={top - 5}
+        fontSize={9}
+        textAnchor="end"
+        fill="rgba(255,255,255,0.55)"
+        className="hidden sm:inline"
+        style={{ fontFamily: "'B612 Mono', monospace", letterSpacing: "0.08em" }}
+      >
+        STEP {sel + 1}/{steps.length}
       </text>
 
       {/* latency trace */}
       {hasLatency && (
         <>
-          <path d={`${latencyPath} L${x(steps.length - 1).toFixed(1)},${bottom} L${x(0).toFixed(1)},${bottom} Z`} className="fill-primary/10" />
-          <path d={latencyPath} fill="none" className="stroke-primary" strokeWidth={1.6} strokeLinejoin="round" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
+          <path d={`${latencyPath} L${x(steps.length - 1).toFixed(1)},${bottom} L${x(0).toFixed(1)},${bottom} Z`} fill={TAPE_PRIMER} fillOpacity={0.13} />
+          <path d={latencyPath} fill="none" stroke={TAPE_PRIMER} strokeWidth={1.7} strokeLinejoin="round" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
         </>
       )}
 
@@ -102,13 +126,13 @@ export function FlightRecorder({ steps, signals, findings, selected, onSelect }:
             <line
               x1={x(i)}
               x2={x(i)}
-              y1={axisY - (err ? 10 : 5)}
+              y1={axisY - (err ? 11 : 5)}
               y2={axisY + 4}
-              className={err ? "stroke-destructive" : "stroke-muted-foreground/50"}
-              strokeWidth={err ? 2.5 : 1}
+              stroke={err ? TAPE_RED : "rgba(255,255,255,0.32)"}
+              strokeWidth={err ? 2.4 : 1}
               vectorEffect="non-scaling-stroke"
             />
-            {err && <circle cx={x(i)} cy={axisY - 13} r={2.2} className="fill-destructive" />}
+            {err && <circle cx={x(i)} cy={axisY - 14} r={2.3} fill={TAPE_RED} />}
           </g>
         );
       })}
@@ -116,26 +140,24 @@ export function FlightRecorder({ steps, signals, findings, selected, onSelect }:
       {/* finding tags hanging from the strip */}
       {findings.map((f) => {
         const idx = stepIndexOf(f.stepIds[0] ?? "");
-        const fx = idx >= 0 ? x(idx) : padL + 12;
-        const tone =
-          f.verdict?.decision === "not-a-bug"
-            ? "fill-emerald-500"
-            : f.status === "confirmed"
-              ? "fill-destructive"
-              : f.status === "not-reproduced"
-                ? "fill-muted-foreground/40"
-                : "fill-amber-400";
+        const fx = idx >= 0 ? x(idx) : padL + 14;
+        const cleared = f.verdict?.decision === "not-a-bug";
+        const confirmed = f.verdict?.decision === "bug" || f.status === "confirmed";
+        const dead = f.status === "not-reproduced";
+        const tone = cleared ? "fill-[#2e9d63]" : confirmed ? "fill-[#e5484d]" : dead ? "fill-[#4b5568]" : "fill-[#e3a917]";
+        const ink = !cleared && !confirmed && !dead;
         const short = f.id.replace("GR-", "");
         return (
-          <g key={f.id}>
-            <line x1={fx} x2={fx} y1={axisY + 4} y2={findingsY} className="stroke-border" strokeWidth={1} vectorEffect="non-scaling-stroke" />
-            <rect x={fx - 12} y={findingsY} width={24} height={16} rx={3} className={cn(tone, "stroke-background")} strokeWidth={1.5} />
+          <g key={f.id} className="hidden sm:inline">
+            <line x1={fx} x2={fx} y1={axisY + 4} y2={findingsY} stroke="rgba(255,255,255,0.22)" strokeWidth={1} vectorEffect="non-scaling-stroke" />
+            <rect x={fx - 13} y={findingsY} width={26} height={17} rx={4} className={tone} stroke="#101625" strokeWidth={1.5} />
+            <circle cx={fx - 8.5} cy={findingsY + 8.5} r={1.4} fill={ink ? "rgba(20,27,46,0.45)" : "rgba(16,22,37,0.55)"} />
             <text
-              x={fx}
-              y={findingsY + 11.5}
+              x={fx + 1.5}
+              y={findingsY + 11.8}
               fontSize={9}
               textAnchor="middle"
-              className={cn("font-mono font-medium", f.status === "confirmed" ? "fill-white" : "fill-foreground")}
+              className={cn("font-mono font-bold", ink ? "fill-[#141b2e]" : "fill-white")}
             >
               {short}
             </text>
@@ -149,12 +171,12 @@ export function FlightRecorder({ steps, signals, findings, selected, onSelect }:
         x2={x(sel)}
         y1={2}
         y2={H - 2}
-        className="stroke-foreground"
+        stroke={TAPE_PRIMER}
         strokeWidth={1.5}
         vectorEffect="non-scaling-stroke"
         style={{ transition: "all 120ms linear" }}
       />
-      <rect x={x(sel) - 4} y={0} width={8} height={6} rx={1.5} className="fill-foreground" />
+      <rect x={x(sel) - 4} y={0} width={8} height={6} rx={1.5} fill={TAPE_PRIMER} />
     </svg>
   );
 }

@@ -103,7 +103,7 @@ packages/brain      the only place model calls happen; adapters, tasks, budget, 
 packages/engine     explore/chaos/soak, frontier, graph, findings pipeline, repro, report, eval
 packages/server     local HTTP API + SSE, run manager, verdicts
 apps/cli            the gremlin command
-apps/studio         React Studio (hangar-log design language)
+apps/studio         React Studio (shadcn/ui, Gremlin brand theme, light + dark)
 apps/buggy-shop     demo app with 14 planted bugs and bugs.json
 ```
 

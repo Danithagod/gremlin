@@ -1,7 +1,9 @@
-import { ImageOff, MonitorPlay } from "lucide-react";
+import { useEffect, useState } from "react";
+import { ImageOff } from "lucide-react";
 import { artifactUrl } from "@/api";
 import type { FindingView, StepView } from "@/types";
 import { Button } from "@/components/ui/button";
+import { GremlinMark } from "@/components/GremlinMark";
 import { cn } from "@/lib/utils";
 
 interface Props {
@@ -12,8 +14,21 @@ interface Props {
   onToggle: () => void;
 }
 
-/** The stage: a screenshot in a subtle frame, with a before/after switch in review. */
+function CornerMarks() {
+  const base = "pointer-events-none absolute size-3.5 border-foreground/45";
+  return (
+    <>
+      <span aria-hidden className={cn(base, "top-2.5 left-2.5 border-t-2 border-l-2")} />
+      <span aria-hidden className={cn(base, "top-2.5 right-2.5 border-t-2 border-r-2")} />
+      <span aria-hidden className={cn(base, "bottom-2.5 left-2.5 border-b-2 border-l-2")} />
+      <span aria-hidden className={cn(base, "right-2.5 bottom-2.5 border-r-2 border-b-2")} />
+    </>
+  );
+}
+
+/** The stage: a screenshot in an inspection frame, with a before/after switch in review. */
 export function Stage({ runId, step, finding, showBefore, onToggle }: Props) {
+  const [failedShot, setFailedShot] = useState<string | null>(null);
   const evidence = finding?.evidence ?? [];
   const shot = finding
     ? showBefore
@@ -23,44 +38,60 @@ export function Stage({ runId, step, finding, showBefore, onToggle }: Props) {
       ? step?.screenshotBefore
       : step?.screenshotAfter;
 
+  useEffect(() => {
+    setFailedShot(null);
+  }, [shot]);
+
   const caption = finding
     ? `${finding.id} · ${showBefore ? "before" : "after"} · press Space to flip`
     : step
       ? `${step.actionLabel}`
       : "Waiting for the first step";
+  const showShot = Boolean(shot) && failedShot !== shot;
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="flex min-h-0 flex-1 items-center justify-center overflow-hidden p-4 sm:p-6">
-        {shot ? (
-          <div className="flex h-full w-full items-center justify-center">
-            <img
-              key={shot}
-              src={artifactUrl(runId, shot)}
-              alt={caption}
-              className="block max-h-full max-w-full rounded-lg border bg-background object-contain shadow-sm ring-1 ring-black/5 transition-opacity duration-200"
-            />
-          </div>
+      <div className="stage-bg relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-muted/30 p-5 sm:p-6">
+        <CornerMarks />
+        {shot && showShot ? (
+          <img
+            key={shot}
+            src={artifactUrl(runId, shot)}
+            alt={caption}
+            onError={() => setFailedShot(shot)}
+            className="block max-h-full max-w-full rounded-lg border-2 border-foreground/80 bg-background object-contain shadow-[4px_4px_0_0_var(--hard-shadow)] transition-opacity duration-200"
+          />
         ) : (
-          <div className="flex max-w-sm flex-col items-center gap-3 text-center text-muted-foreground">
-            <div className="flex size-12 items-center justify-center rounded-full bg-muted">
-              {finding ? <ImageOff className="size-5" /> : <MonitorPlay className="size-5" />}
-            </div>
-            <p className="text-sm">{finding ? "This finding has no screenshots stored." : "Release a gremlin and its screens appear here, one step at a time."}</p>
+          <div className="flex max-w-xs flex-col items-center gap-3 text-center text-muted-foreground">
+            <GremlinOrOff finding={finding} />
+            <p className="text-[13px] leading-relaxed">
+              {finding
+                ? shot
+                  ? "This screenshot could not be loaded."
+                  : "This finding has no screenshots stored."
+                : "Release a gremlin and its screens appear here, one step at a time."}
+            </p>
           </div>
         )}
       </div>
 
-      <div className="flex min-h-12 items-center gap-3 border-t bg-background/60 px-4 py-2">
-        <span className="truncate font-mono text-xs text-muted-foreground">{caption}</span>
+      <div className="flex min-h-11 items-center gap-3 border-t bg-card px-4 py-2">
+        <span
+          aria-hidden
+          className={cn(
+            "size-1.5 shrink-0 rounded-[2px]",
+            finding ? "bg-destructive" : showShot ? "bg-primer ring-1 ring-ink/70" : "bg-muted-foreground/40",
+          )}
+        />
+        <span className="truncate font-mono text-[11px] text-muted-foreground">{caption}</span>
         <span className="flex-1" />
         {step && !finding && (
-          <span className="hidden font-mono text-xs text-muted-foreground tabular-nums sm:inline">
+          <span className="hidden font-mono text-[11px] text-muted-foreground tabular-nums sm:inline">
             {step.durationMs} ms · settle {step.settleMs} ms
           </span>
         )}
         {finding && (
-          <div className="flex rounded-md border bg-muted/50 p-0.5" role="group" aria-label="Before or after">
+          <div className="flex rounded-lg border border-foreground/15 bg-background/60 p-0.5" role="group" aria-label="Before or after">
             {(
               [
                 { key: false, label: "After" },
@@ -72,7 +103,10 @@ export function Stage({ runId, step, finding, showBefore, onToggle }: Props) {
                 type="button"
                 size="sm"
                 variant={showBefore === opt.key ? "default" : "ghost"}
-                className={cn("h-7 px-2.5 text-xs", showBefore !== opt.key && "hover:bg-background")}
+                className={cn(
+                  "h-7 rounded-md px-2.5 text-xs shadow-none",
+                  showBefore === opt.key ? "bg-foreground text-background hover:bg-foreground/90" : "hover:bg-background",
+                )}
                 onClick={() => {
                   if (showBefore !== opt.key) onToggle();
                 }}
@@ -85,4 +119,15 @@ export function Stage({ runId, step, finding, showBefore, onToggle }: Props) {
       </div>
     </div>
   );
+}
+
+function GremlinOrOff({ finding }: { finding: FindingView | null }) {
+  if (finding) {
+    return (
+      <span className="flex size-11 items-center justify-center rounded-xl border border-foreground/15 bg-card">
+        <ImageOff className="size-5 text-muted-foreground" />
+      </span>
+    );
+  }
+  return <GremlinMark mood="sleep" className="size-12 -rotate-3 opacity-90" />;
 }

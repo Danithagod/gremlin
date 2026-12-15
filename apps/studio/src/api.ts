@@ -16,12 +16,16 @@ export const api = {
   startRun: (body: Record<string, unknown>) =>
     fetch("/api/runs", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }).then((r) => json<RunSummary>(r)),
   stopRun: (id: string) => fetch(`/api/runs/${id}/stop`, { method: "POST" }).then((r) => json<{ ok: boolean }>(r)),
-  verdict: (findingId: string, body: { decision: string; note?: string; severityOverride?: string }) =>
-    fetch(`/api/findings/${findingId}/verdict`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }).then((r) =>
-      json<FindingView>(r),
+  verdict: (runId: string, findingId: string, body: { decision: string; note?: string; severityOverride?: string }) =>
+    fetch(`/api/findings/${findingId}/verdict?runId=${encodeURIComponent(runId)}`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    }).then((r) => json<FindingView>(r)),
+  replay: (runId: string, findingId: string) =>
+    fetch(`/api/findings/${findingId}/replay?runId=${encodeURIComponent(runId)}`, { method: "POST" }).then((r) =>
+      json<{ attempts: number; reproduced: number }>(r),
     ),
-  replay: (findingId: string) =>
-    fetch(`/api/findings/${findingId}/replay`, { method: "POST" }).then((r) => json<{ attempts: number; reproduced: number }>(r)),
 };
 
 export function artifactUrl(runId: string, relPath: string): string {

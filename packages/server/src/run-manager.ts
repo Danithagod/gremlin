@@ -239,18 +239,26 @@ export class RunManager {
     return fs.existsSync(file) ? (JSON.parse(fs.readFileSync(file, "utf8")) as { calls: unknown[] }).calls : [];
   }
 
-  /** Find a finding across runs (the Studio links by id). */
-  findFinding(findingId: string): { runId: string; finding: Finding } | null {
-    for (const summary of this.listRuns()) {
-      const found = this.findings(summary.runId).find((f) => f.id === findingId);
-      if (found) return { runId: summary.runId, finding: found };
+  /**
+   * Find a finding by id. Finding ids are only unique within a run (GR-001 exists in every
+   * run), so callers acting on a specific run must pass runId.
+   */
+  findFinding(findingId: string, runId?: string): { runId: string; finding: Finding } | null {
+    const runIds = runId ? [runId] : this.listRuns().map((s) => s.runId);
+    for (const id of runIds) {
+      const found = this.findings(id).find((f) => f.id === findingId);
+      if (found) return { runId: id, finding: found };
     }
     return null;
   }
 
   /** Record a verdict: append to the eval log and patch the run's findings.json. */
-  recordVerdict(findingId: string, input: { decision: Verdict["decision"]; note?: string; severityOverride?: Verdict["severityOverride"] }): Finding | null {
-    const found = this.findFinding(findingId);
+  recordVerdict(
+    findingId: string,
+    input: { decision: Verdict["decision"]; note?: string; severityOverride?: Verdict["severityOverride"] },
+    runId?: string,
+  ): Finding | null {
+    const found = this.findFinding(findingId, runId);
     if (!found) return null;
     const verdict: Verdict = {
       findingId,
@@ -288,8 +296,8 @@ export class RunManager {
     return finding;
   }
 
-  async replayFinding(findingId: string): Promise<{ attempts: number; reproduced: number } | null> {
-    const found = this.findFinding(findingId);
+  async replayFinding(findingId: string, runId?: string): Promise<{ attempts: number; reproduced: number } | null> {
+    const found = this.findFinding(findingId, runId);
     if (!found?.finding.repro) return null;
     const spec = path.join(this.runsDir(), found.runId, found.finding.repro.scriptPath);
     if (!fs.existsSync(spec)) return null;

@@ -1,9 +1,10 @@
 import { useMemo, useState } from "react";
-import { CheckCircle2, CircleDashed, Clock, Filter, ListFilter, ShieldAlert, TriangleAlert } from "lucide-react";
+import { CheckCircle2, CircleDashed, Clock, ListFilter, ShieldAlert, SlidersHorizontal, TriangleAlert } from "lucide-react";
 import type { FindingView } from "@/types";
 import { Badge } from "@/components/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import { GremlinMark } from "@/components/GremlinMark";
 import { cn } from "@/lib/utils";
 
 interface Props {
@@ -17,13 +18,13 @@ const SEVERITY_ORDER: Record<string, number> = { critical: 0, high: 1, medium: 2
 export function severityClass(severity: string): string {
   switch (severity) {
     case "critical":
-      return "border-transparent bg-destructive text-white";
+      return "border-transparent bg-destructive text-destructive-foreground";
     case "high":
-      return "border-transparent bg-amber-500 text-white";
+      return "border-transparent bg-warning text-ink";
     case "medium":
-      return "border-transparent bg-amber-100 text-amber-900 dark:bg-amber-500/20 dark:text-amber-200";
+      return "border-warning/40 bg-warning/15 text-foreground";
     default:
-      return "";
+      return "border-foreground/15 text-muted-foreground";
   }
 }
 
@@ -46,14 +47,39 @@ export function statusLabel(f: FindingView): string {
   }
 }
 
+/** Colour of the parts-tag stripe on a finding card. Reserved for state. */
+export function statusAccent(f: FindingView): string {
+  if (f.verdict?.decision === "bug") return "bg-destructive";
+  if (f.verdict?.decision === "not-a-bug") return "bg-success";
+  if (f.verdict) return "bg-muted-foreground/50";
+  if (f.status === "confirmed") return "bg-destructive";
+  if (f.status === "flaky" || f.status === "candidate") return "bg-warning";
+  if (f.status === "not-reproduced") return "bg-muted-foreground/40";
+  return "bg-foreground/25";
+}
+
 function StatusGlyph({ f }: { f: FindingView }) {
   if (f.verdict?.decision === "bug") return <CheckCircle2 className="size-4 text-destructive" />;
-  if (f.verdict?.decision === "not-a-bug") return <CheckCircle2 className="size-4 text-emerald-600" />;
+  if (f.verdict?.decision === "not-a-bug") return <CheckCircle2 className="size-4 text-success" />;
   if (f.verdict) return <Clock className="size-4 text-muted-foreground" />;
   if (f.status === "confirmed") return <ShieldAlert className="size-4 text-destructive" />;
-  if (f.status === "flaky") return <TriangleAlert className="size-4 text-amber-500" />;
-  if (f.status === "candidate") return <CircleDashed className="size-4 text-amber-500" />;
+  if (f.status === "flaky") return <TriangleAlert className="size-4 text-warning" />;
+  if (f.status === "candidate") return <CircleDashed className="size-4 text-warning" />;
   return <CircleDashed className="size-4 text-muted-foreground" />;
+}
+
+function verdictStamp(f: FindingView): { text: string; tone: string } | null {
+  if (!f.verdict) return null;
+  switch (f.verdict.decision) {
+    case "bug":
+      return { text: "bug", tone: "border-destructive text-destructive" };
+    case "not-a-bug":
+      return { text: "cleared", tone: "border-success text-success" };
+    case "duplicate":
+      return { text: "dup", tone: "border-muted-foreground text-muted-foreground" };
+    default:
+      return { text: "info?", tone: "border-muted-foreground text-muted-foreground" };
+  }
 }
 
 export function FindingsRail({ findings, selectedId, onSelect }: Props) {
@@ -75,18 +101,21 @@ export function FindingsRail({ findings, selectedId, onSelect }: Props) {
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="flex items-center justify-between gap-2 border-b px-4 py-3">
-        <div className="flex items-center gap-2 text-sm font-semibold">
-          <ListFilter className="size-4 text-muted-foreground" />
-          Findings
+        <div className="flex items-center gap-2">
+          <span className="flex size-6 items-center justify-center rounded-md bg-foreground text-background">
+            <ListFilter className="size-3.5" />
+          </span>
+          <span className="font-display text-xl leading-none font-semibold">Findings</span>
         </div>
-        <Badge variant="secondary" className="tabular-nums">
-          {findings.length}
+        <Badge variant="outline" className="rounded-md border-foreground/15 bg-background/60 font-mono text-[11px] font-normal tabular-nums">
+          {shown.length === findings.length ? findings.length : `${shown.length}/${findings.length}`}
         </Badge>
       </div>
-      <div className="flex items-center gap-2 border-b px-4 py-2">
-        <Filter className="size-3.5 shrink-0 text-muted-foreground" />
+
+      <div className="flex items-center gap-2 border-b border-dashed bg-muted/30 px-4 py-2">
+        <SlidersHorizontal className="size-3.5 shrink-0 text-muted-foreground" />
         <Select value={state} onValueChange={setState}>
-          <SelectTrigger size="sm" className="h-8 flex-1 text-xs" aria-label="Filter by state">
+          <SelectTrigger size="sm" className="h-8 flex-1 rounded-lg border-foreground/15 bg-background/60 text-xs shadow-none" aria-label="Filter by state">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -99,7 +128,7 @@ export function FindingsRail({ findings, selectedId, onSelect }: Props) {
           </SelectContent>
         </Select>
         <Select value={severity} onValueChange={setSeverity}>
-          <SelectTrigger size="sm" className="h-8 flex-1 text-xs" aria-label="Filter by severity">
+          <SelectTrigger size="sm" className="h-8 flex-1 rounded-lg border-foreground/15 bg-background/60 text-xs shadow-none" aria-label="Filter by severity">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -114,37 +143,65 @@ export function FindingsRail({ findings, selectedId, onSelect }: Props) {
 
       <ScrollArea className="min-h-0 flex-1">
         <div className="flex flex-col gap-2 p-3">
-          {shown.length === 0 && (
-            <p className="px-2 py-6 text-center text-sm text-muted-foreground">
-              {findings.length === 0 ? "No findings yet. They appear here as the gremlin triages what it saw." : "Nothing matches those filters."}
-            </p>
-          )}
+          {shown.length === 0 &&
+            (findings.length === 0 ? (
+              <div className="flex flex-col items-center gap-2.5 rounded-xl border border-dashed border-foreground/20 px-4 py-7 text-center">
+                <GremlinMark mood="sleep" className="size-10 -rotate-3" />
+                <p className="max-w-[26ch] text-xs leading-relaxed text-muted-foreground">
+                  No findings yet. They appear here as the gremlin triages what it saw.
+                </p>
+              </div>
+            ) : (
+              <p className="px-2 py-6 text-center text-sm text-muted-foreground">Nothing matches those filters.</p>
+            ))}
+
           {shown.map((f) => {
             const selected = selectedId === f.id;
+            const stamp = verdictStamp(f);
             return (
               <button
                 key={f.id}
                 onClick={() => onSelect(f.id)}
                 aria-selected={selected}
                 className={cn(
-                  "group w-full rounded-lg border bg-card p-3 text-left shadow-xs transition-all hover:border-foreground/20 hover:shadow-sm",
-                  selected && "border-primary ring-2 ring-primary/25",
+                  "group relative w-full overflow-hidden rounded-xl border bg-card py-2.5 pr-3 pl-4 text-left transition-all outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50",
+                  selected
+                    ? "-translate-y-px border-foreground bg-primer/10 shadow-[3px_3px_0_0_var(--hard-shadow)]"
+                    : "border-foreground/12 hover:-translate-y-px hover:border-foreground/35 hover:bg-background/60",
                 )}
               >
+                <span aria-hidden className={cn("absolute inset-y-0 left-0 w-1.5", statusAccent(f))} />
+
                 <div className="flex items-center gap-2">
                   <StatusGlyph f={f} />
-                  <span className="font-mono text-xs font-medium text-muted-foreground">{f.id}</span>
-                  <Badge variant="outline" className={cn("ml-auto h-5 px-1.5 text-[10px] font-medium capitalize", severityClass(f.severity))}>
+                  <span className="font-mono text-[11px] font-medium text-muted-foreground">{f.id}</span>
+                  <Badge
+                    variant="outline"
+                    className={cn("ml-auto h-5 rounded-md px-1.5 font-mono text-[10px] font-medium tracking-wide uppercase", severityClass(f.severity))}
+                  >
                     {f.severity}
                   </Badge>
                 </div>
+
                 <div className="mt-1.5 line-clamp-2 text-[13px] leading-snug font-medium">{f.title}</div>
-                <div className="mt-1.5 flex items-center gap-1.5 text-xs text-muted-foreground">
+
+                <div className="mt-1.5 flex items-center gap-1.5 text-[11.5px] text-muted-foreground">
                   <span>{statusLabel(f)}</span>
-                  <span>·</span>
+                  <span aria-hidden>·</span>
                   <span className="tabular-nums">
                     {f.steps.length} step{f.steps.length === 1 ? "" : "s"}
                   </span>
+                  {stamp && (
+                    <span
+                      key={`${f.verdict?.decision}-${f.verdict?.at}`}
+                      className={cn(
+                        "stamp-in ml-auto inline-block rounded-[4px] border-2 px-1.5 py-px font-display text-[11px] leading-tight font-semibold tracking-wider uppercase",
+                        stamp.tone,
+                      )}
+                    >
+                      {stamp.text}
+                    </span>
+                  )}
                 </div>
               </button>
             );
