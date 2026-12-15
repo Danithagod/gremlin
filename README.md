@@ -78,6 +78,22 @@ reflection), and in one run B04 (listener leak, via soak). What is missed and wh
 False positives: the confirmed set is 5/5 real planted bugs in run 1; the noise is in
 candidates that never verify (`not-reproduced`), which is the pipeline working as intended.
 
+Clean-app check (PRD 17): `gremlin run "http://127.0.0.1:4319/?bugs=off"` → **0 findings,
+0 confirmed** in 40 steps. Zero false positives on the app with its bugs switched off. This
+check found a fixture defect: B14 and B10 leaked through the bugs-off switch, so the clean
+app was not clean. Both are now gated.
+
+Real-app check (PRD 3.3): two runs that are not the buggy demo —
+
+| App | Steps | Result |
+|---|---|---|
+| Gremlin Studio itself (React SPA) | 35 | completed, 9 screens, 11 signals, no crash |
+| buggy-shop with `?bugs=off` (clean app) | 40 | completed, 0 findings |
+
+TodoMVC was the intended third-party app, but its published example artifacts are no longer
+reachable from the CDN (404), so the check ran against the Studio and the clean shop instead.
+That is a narrower real-world check than the PRD asks for and is recorded as such.
+
 ## How it is built
 
 ```

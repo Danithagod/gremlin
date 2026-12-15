@@ -202,3 +202,17 @@ The agent started a run with `gremlin_run`, polled `gremlin_status` to completio
 `gremlin_finding GR-005`, called `gremlin_replay` (3 of 3, still reproduces) and recorded a
 `gremlin_verdict`. GR-005 is B06 — the horizontal-overflow plant — now confirmed after the
 viewport-swing fix, which is one more planted bug found than the last eval run.
+
+## 2026-12-15 (M5) — Real-app check ran against the Studio and the clean shop
+
+TodoMVC's example files are no longer published at the CDN paths, and its gh-pages branch
+no longer carries `examples/vanilla-es6`. Rather than hand-write a fake "real app", the
+check ran against the Studio (a genuine React SPA) and buggy-shop with `?bugs=off`. Both
+completed without crashing. Recorded honestly as a narrower check than PRD 3.3 asks for.
+
+## 2026-12-15 (M5) — The clean app was not clean
+
+The bugs-off run produced one confirmed finding: the footer "Shipping" link still 404'd, and
+the broken product image still loaded, because neither plant was gated by the bugs switch.
+Both are now conditional on `bugsOn()`. Re-run: 0 findings, 0 confirmed — zero false
+positives on the clean app, which is the noise criterion the PRD cares about.

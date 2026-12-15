@@ -7,6 +7,12 @@ const cartCount = document.getElementById("cart-count");
 
 const bugsOn = () => new URLSearchParams(location.search).get("bugs") !== "off";
 
+// With bugs off, the footer "Shipping" link must point at a page that exists (B14 fix).
+if (!bugsOn()) {
+  const shipping = document.querySelector('footer a[href="/shipping"]');
+  if (shipping) shipping.setAttribute("href", "/about");
+}
+
 const state = { products: [], q: "", category: "", maxPrice: "", lastOrder: null };
 
 const CATEGORIES = ["", "shoes", "home", "stationery", "outdoor", "clearance"];
@@ -52,7 +58,7 @@ function productCard(p) {
   const card = document.createElement("article");
   card.className = "card";
   // B10: product 5 points at an image that does not exist.
-  const media = p.image
+  const media = p.image && bugsOn()
     ? `<img class="thumb" src="${p.image}" alt="${p.name}" width="120" height="90" />`
     : `<div class="emoji" aria-hidden="true">${p.emoji}</div>`;
   card.innerHTML = `
