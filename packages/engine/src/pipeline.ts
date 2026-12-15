@@ -10,9 +10,10 @@ import type { Category, Finding, Severity, Signal } from "@gremlin/core";
 import { RunStore } from "@gremlin/core";
 import { triageTask, writeStepsTask, type Brain } from "@gremlin/brain";
 import { clusterSignals, dedupeKeyFor, type SignalCluster } from "./cluster.js";
-import { generateReproScript } from "./repro.js";
+import { generateReproScript, generateSoakRepro } from "./repro.js";
 import type { StateGraph } from "./graph.js";
 import type { StepLog } from "./steps.js";
+import type { Loop } from "./soak.js";
 
 export interface PipelineOptions {
   store: RunStore;
@@ -22,6 +23,8 @@ export interface PipelineOptions {
   startUrl: string;
   /** Every signal the run has raised so far */
   signals: Signal[];
+  /** Loops that soak mode repeated, so degradation findings can generate a script */
+  soakLoops?: Loop[];
   /** Skip verification to save time (used by --no-verify or tests) */
   verify: (specPath: string) => Promise<{ attempts: number; reproduced: number }>;
   emit(event: Record<string, unknown> & { type: string }): void;
@@ -82,6 +85,7 @@ export async function runFindingsPipeline(opts: PipelineOptions): Promise<Findin
       steps: trail,
       stepIds: cluster.stepIds,
       signalIds: cluster.signals.map((s) => s.id),
+      detectors: [...new Set(cluster.signals.map((s) => s.detector))],
       evidence: [],
       repro: null,
       dedupeKey,
@@ -99,7 +103,29 @@ export async function runFindingsPipeline(opts: PipelineOptions): Promise<Findin
     // Reproduction script from the executed trail that led to the signals (PRD 12.4):
     // surface-to-surface graph paths miss state-building actions like "add to cart",
     // so the repro replays exactly what the gremlin did since its last reset.
-    if (offendingStep) {
+    if (offending.detector.startsWith("soak.")) {
+      const loopId = (offending.data as { loop?: string } | null)?.loop;
+      const loop = opts.soakLoops?.find((l) => l.id === loopId);
+      const metric = (offending.data as { metric?: string } | null)?.metric ?? "domNodes";
+      const grew = Number((offending.data as { grewPercent?: number } | null)?.grewPercent ?? 0);
+      if (loop) {
+        const pathEdges = graph.pathTo(loop.surfaceId) ?? [];
+        const spec = generateSoakRepro({
+          findingId,
+          title: finding.title,
+          startUrl: opts.startUrl,
+          pathActions: pathEdges.filter((e) => e.action).map((e) => ({ kind: e.action!.kind, payload: e.action!.payload })),
+          loopActions: (loop.actions as { kind: string; payload: unknown }[]).map((a) => ({ kind: a.kind, payload: a.payload })),
+          repetitions: 30,
+          metric,
+          grewPercent: grew,
+        });
+        const rel = path.join("findings", findingId, "repro.spec.ts");
+        store.writeText(rel, spec);
+        finding.repro = { scriptPath: rel, attempts: 0, reproduced: 0 };
+        finding.evidence.push({ kind: "script", path: rel });
+      }
+    } else if (offendingStep) {
       const chain = steps.trailTo(offendingStep.stepId);
       const spec = generateReproScript({
         findingId,
@@ -191,6 +217,7 @@ function fallbackFinding(cluster: SignalCluster, graph: StateGraph, steps: StepL
     steps: trailFor(cluster, graph, steps),
     stepIds: cluster.stepIds,
     signalIds: cluster.signals.map((s) => s.id),
+    detectors: [...new Set(cluster.signals.map((s) => s.detector))],
     evidence: [],
     repro: null,
     dedupeKey: cluster.key,
@@ -212,6 +239,7 @@ function snapshot(f: Finding) {
     stepIds: f.stepIds,
     signalIds: f.signalIds,
     dedupeKey: f.dedupeKey,
+    detectors: f.detectors,
     evidence: f.evidence,
     repro: f.repro,
     verdict: f.verdict ? { decision: f.verdict.decision, note: f.verdict.note, at: f.verdict.at } : undefined,

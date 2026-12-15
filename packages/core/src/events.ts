@@ -101,6 +101,7 @@ export interface FindingSnapshot {
   stepIds: string[];
   signalIds: string[];
   dedupeKey: string;
+  detectors: string[];
   evidence: EvidenceRef[];
   repro: ReproInfo | null;
   verdict?: { decision: string; note?: string; at: string };

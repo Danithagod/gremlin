@@ -140,3 +140,45 @@ Google's older static URLs 404 now; the current ones were taken from the CSS API
 
 
 
+
+## 2026-12-15 (M4) — Soak, chaos, eval landed; mission, map and MCP did not
+
+Built: soak mode (loop discovery, line fit, drift thresholds), chaos with seven tactics
+(viewport swings, double submit, hostile input, invalid form, history abuse, rapid fire,
+offline blip), six more detectors (control.dead, perf.slow-interaction, perf.long-task,
+layout.overflow-x, layout.broken-image, form.accepts-invalid, form.unescaped-reflection,
+form.duplicate-submit, a11y.violation via axe), and `gremlin eval`.
+
+Cut, per PRD 19.7: map screen, mission mode, MCP server.
+
+## 2026-12-15 (M4) — Recall is below target and the reason is structural
+
+Measured 5/14 then 4/14 confirmed. The confirmed set is reliable (B01, B10, B12, B13, B14,
+plus B04 via soak in two earlier runs). The misses cluster behind **stateful flows**: the
+checkout bugs (B02, B03, B07, B08, B09) need add-to-cart → cart → checkout in one sequence,
+and a blind crawl rarely lands that sequence. PRD 9.9's mission mode exists precisely for
+this and was cut for time. Options, in order of expected value: build mission mode; seed
+explore with the shortest trail that reaches a form; raise soak repetitions for release
+runs; turn the model on so triage stops discarding real signals.
+
+## 2026-12-15 (M4) — A late 5xx was attributed to the next step
+
+Settle returned as soon as it saw one quiet poll, so a fetch that started a few
+milliseconds after an action was attributed to the *next* step, and the repro then asserted
+on the wrong action. Settle now requires 300 ms of continuous quiet requests (PRD 9.5) plus
+200 ms without DOM mutations, with a 60 ms grace after the action. Costs ~300 ms per step;
+worth it for correct attribution.
+
+## 2026-12-15 (M4) — layoutCount is not a degradation metric
+
+The first soak run "detected" 1900% growth in `LayoutCount`, which is a cumulative browser
+counter since page load and always grows. Only heap, DOM nodes, listeners and interaction
+latency are tested for drift.
+
+## 2026-12-15 (M4) — B06 and B11 plants were wrong, not the detector
+
+The long product name wrapped instead of overflowing (grid `min-width: auto` let the column
+grow), so `layout.overflow-x` correctly stayed quiet. The plant now sets `white-space:
+nowrap` on that name and a 360 px viewport measurably overflows (scrollWidth 714 vs 360).
+Viewport-swing actions now carry their viewport so the repro replays at the same size.
+axe-core was listed as a dependency but never installed; `pnpm install` fixed it.

@@ -230,6 +230,73 @@ program
   });
 
 program
+  .command("eval")
+  .description("Run against buggy-shop and score against the planted bugs")
+  .option("--steps <n>", "step budget", "140")
+  .option("--time <duration>", "time budget", "6m")
+  .option("--llm-calls <n>", "model call budget", "150")
+  .option("--headed", "show the browser window", false)
+  .action(async (opts: Record<string, unknown>) => {
+    const { loadBugs, scoreFindings, formatEval, startShop } = await import("@gremlin/engine");
+    const shop = await startShop(4399);
+    console.log(`buggy-shop started at ${shop.url}`);
+    try {
+      const config: RunConfig = {
+        url: shop.url,
+        modes: ["explore", "chaos", "soak"],
+        budgets: defaultBudgets({
+          steps: Number(opts.steps ?? 140),
+          timeMs: parseDuration(String(opts.time ?? "6m")),
+          modelCalls: Number(opts.llmCalls ?? 150),
+        }),
+        allowDestructive: true, // the demo app allows "Place order" (PRD 17)
+        allowedOrigins: [new URL(shop.url).origin],
+        headed: Boolean(opts.headed),
+        vision: process.env.GREMLIN_VISION === "on",
+      };
+      const cwd = process.cwd();
+      const baseDir = defaultBaseDir(cwd);
+      const store = RunStore.newRun(baseDir);
+      fs.mkdirSync(path.join(baseDir, "cache"), { recursive: true });
+      const brain = createBrain({ totalCalls: config.budgets.modelCalls, cacheDir: path.join(baseDir, "cache") });
+      const engine = new Engine({
+        config,
+        store,
+        brain,
+        verify: (spec) => verifyRepro(spec, 3),
+        target: (emit) =>
+          createWebTarget({
+            storeDir: store.root,
+            writeSurface: (id: string, text: string) => store.writeText(path.join("surfaces", `${id}.txt`), text),
+            emit,
+          }),
+        onEvent: (event) => {
+          if (event.type === "log") console.log(redact(String(event.message)));
+        },
+      });
+      const result = await engine.run();
+      const bugs = loadBugs();
+      const { rows, unexpected } = scoreFindings(bugs, result.findings);
+      const found = rows.filter((r) => r.found).length;
+      console.log(
+        formatEval({
+          recall: found / bugs.length,
+          found,
+          total: bugs.length,
+          rows,
+          unexpected,
+          durationMs: result.durationMs,
+          modelCalls: brain.ledger().length,
+          steps: result.explore?.steps ?? 0,
+        }),
+      );
+      console.log(`\nRun folder: ${store.root}`);
+    } finally {
+      shop.stop();
+    }
+  });
+
+program
   .command("doctor")
   .description("Check Node, the browser install and the Brain connection")
   .action(async () => {

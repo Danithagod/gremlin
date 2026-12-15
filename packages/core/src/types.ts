@@ -100,6 +100,8 @@ export interface Finding {
   steps: string[];
   stepIds: string[];
   signalIds: string[];
+  /** Detector names behind this finding, e.g. ["net.5xx"] */
+  detectors: string[];
   evidence: EvidenceRef[];
   repro: ReproInfo | null;
   dedupeKey: string;
@@ -167,6 +169,8 @@ export interface WebActionPayload {
   elementRole?: string;
   /** Set on external links: recorded and never followed */
   href?: string;
+  /** Set on viewport-swing reloads, so the action replays at the same size */
+  viewport?: { width: number; height: number };
 }
 
 // ---------------------------------------------------------------------------

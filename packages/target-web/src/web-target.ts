@@ -6,6 +6,7 @@
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { createRequire } from "node:module";
 import {
   capSnapshot,
   fingerprint,
@@ -49,6 +50,12 @@ export class WebTarget implements Target {
   private byFingerprint = new Map<string, string>();
   private factsBySurface = new Map<string, DomFacts>();
   private currentSurfaceId = "";
+  private lastUrl = "";
+  private lastDomNodes = -1;
+  private lastTextLength = -1;
+  private axeInjected = false;
+  private a11yChecked = new Set<string>();
+  private cdp: import("playwright").CDPSession | null = null;
 
   constructor(opts: WebTargetOptions) {
     this.opts = opts;
@@ -99,6 +106,9 @@ export class WebTarget implements Target {
   private async settle(): Promise<{ settleMs: number; capped: boolean; state: SettleState }> {
     const page = this.page!;
     const t0 = Date.now();
+    // Give handlers a moment to start the request the action caused, so a fetch that
+    // begins a few milliseconds later is not mistaken for a quiet page.
+    await page.waitForTimeout(60);
     let state: SettleState = {
       inflight: 0,
       sinceMutationMs: 999,
@@ -108,6 +118,7 @@ export class WebTarget implements Target {
       domNodes: 0,
       textLength: 0,
     };
+    let quietSince = 0;
     for (;;) {
       const elapsed = Date.now() - t0;
       if (elapsed >= SETTLE_RULES.capMs) {
@@ -124,7 +135,14 @@ export class WebTarget implements Target {
         await page.waitForTimeout(SETTLE_RULES.pollMs);
         continue;
       }
-      if (state.inflight === 0 && state.sinceMutationMs >= SETTLE_RULES.quietDomMs) {
+      const now = Date.now();
+      if (state.inflight > 0) {
+        quietSince = 0;
+      } else if (quietSince === 0) {
+        quietSince = now;
+      }
+      const quietRequests = quietSince > 0 && now - quietSince >= SETTLE_RULES.quietRequestsMs;
+      if (quietRequests && state.sinceMutationMs >= SETTLE_RULES.quietDomMs) {
         return { settleMs: Date.now() - t0, capped: false, state };
       }
       await page.waitForTimeout(SETTLE_RULES.pollMs);
@@ -233,11 +251,99 @@ export class WebTarget implements Target {
       });
     }
 
+    // Detectors that need the settled state and the DOM facts.
+    const afterFacts = await collectDomFacts(page);
+    const interactionMs = state.interactions.length ? Math.max(...state.interactions.map((i) => i.duration)) : null;
+
+    if (interactionMs != null && interactionMs > 200) {
+      const high = interactionMs > 500;
+      this.detectors.push(
+        "perf.slow-interaction",
+        "performance",
+        high ? 0.7 : 0.4,
+        `The page took ${interactionMs} ms to respond to the input${high ? " (very slow)" : ""}`,
+        { interactionMs },
+      );
+    }
+    if (state.longTaskTotalMs > 300) {
+      this.detectors.push("perf.long-task", "performance", 0.4, `Main thread busy for ${state.longTaskTotalMs} ms in one step`, {
+        longTaskTotalMs: state.longTaskTotalMs,
+      });
+    }
+    if (afterFacts.overflowX) {
+      this.detectors.push("layout.overflow-x", "layout", 0.5, "The page scrolls sideways; content is wider than the window", {
+        viewport: `${page.viewportSize()?.width}x${page.viewportSize()?.height}`,
+      });
+    }
+    if (afterFacts.brokenImages > 0) {
+      this.detectors.push("layout.broken-image", "layout", 0.3, `${afterFacts.brokenImages} image(s) failed to load`, {
+        brokenImages: afterFacts.brokenImages,
+      });
+    }
+    if (state.invalidSubmit) {
+      this.detectors.push("form.accepts-invalid", "form", 0.5, "The form was submitted while a field was invalid", {
+        action: action.label,
+      });
+    }
+    try {
+      const reflected = await page.evaluate(() => document.querySelectorAll("[data-gremlin-marker]").length);
+      if (reflected > 0) {
+        this.detectors.push("form.unescaped-reflection", "form", 0.8, "Text typed into the app was rendered as HTML instead of text", {
+          elements: reflected,
+        });
+      }
+    } catch {
+      /* page may be navigating */
+    }
+    this.detectors.checkDuplicateWrites();
+
+    // Dead control: an enabled clickable produced no change at all. Links are excluded:
+    // clicking a link to the page you are already on is navigation, not a dead control.
+    const clickRole = (action.payload as { elementRole?: string }).elementRole;
+    if (action.kind === "click" && !actError && (clickRole === "button" || clickRole === "switch" || clickRole === "checkbox" || clickRole === "tab" || clickRole === "menuitem")) {
+      const urlNow = page.url();
+      const beforeText = this.lastTextLength ?? -1;
+      const beforeDom = this.lastDomNodes ?? -1;
+      const noChange =
+        urlNow === this.lastUrl &&
+        state.domNodes === beforeDom &&
+        state.textLength === beforeText &&
+        state.inflight === 0 &&
+        this.detectors.pendingCount === 0;
+      if (noChange && settleMs < 1200) {
+        this.detectors.push("control.dead", "dead-control", 0.3, `Clicking "${action.label.replace(/^Click "|"$/g, "")}" did nothing`, {
+          action: action.label,
+        });
+      }
+    }
+    this.lastUrl = page.url();
+    this.lastDomNodes = state.domNodes;
+    this.lastTextLength = state.textLength;
+
+    // Loading indicators that persist after settling (B13-style).
+    try {
+      const stuck = await page.evaluate(() => {
+        const candidates = Array.from(document.querySelectorAll('[role="status"], [aria-busy="true"], .spinner, .loading'));
+        return candidates.filter((el) => {
+          const r = el.getBoundingClientRect();
+          const st = getComputedStyle(el);
+          return r.width > 0 && r.height > 0 && st.visibility !== "hidden" && st.display !== "none";
+        }).length;
+      });
+      if (stuck > 0 && !capped) {
+        this.detectors.push("nav.stuck-loading", "navigation", 0.6, "A loading indicator is still on screen after the page settled", {
+          indicators: stuck,
+        });
+      }
+    } catch {
+      /* ignore */
+    }
+
     const signals: Signal[] = this.detectors.drain(Date.now() - this.startAt);
     for (const s of signals) this.opts.emit({ type: "signal.raised", signal: s });
 
     const after = await this.observe();
-    const interactionMs = state.interactions.length ? Math.max(...state.interactions.map((i) => i.duration)) : null;
+    await this.runA11yChecks();
 
     return {
       stepId,
@@ -286,7 +392,11 @@ export class WebTarget implements Target {
         return;
       }
       case "navigate": {
-        if (payload.key === "reload") await page.reload({ waitUntil: "load", timeout: 15_000 });
+        if (payload.key === "reload") {
+          const vp = (payload as { viewport?: { width: number; height: number } }).viewport;
+          if (vp) await page.setViewportSize(vp);
+          await page.reload({ waitUntil: "load", timeout: 15_000 });
+        }
         return;
       }
     }
@@ -319,6 +429,114 @@ export class WebTarget implements Target {
 
   factsFor(surfaceId: string): DomFacts | undefined {
     return this.factsBySurface.get(surfaceId);
+  }
+
+  // -------------------------------------------------------------------------
+  // Capabilities used by soak and chaos modes. Optional on the Target interface.
+  // -------------------------------------------------------------------------
+
+  currentUrl(): string {
+    return this.page?.url() ?? "";
+  }
+
+  async setViewport(width: number, height: number): Promise<void> {
+    await this.page!.setViewportSize({ width, height });
+    await this.settle();
+  }
+
+  async goBack(): Promise<boolean> {
+    const res = await this.page!.goBack({ waitUntil: "load", timeout: 15_000 }).catch(() => null);
+    await this.settle();
+    return Boolean(res);
+  }
+
+  async setOffline(offline: boolean): Promise<void> {
+    const page = this.page!;
+    if (!this.cdp) this.cdp = await this.context!.newCDPSession(page);
+    await this.cdp.send("Network.enable");
+    await this.cdp.send("Network.emulateNetworkConditions", {
+      offline,
+      latency: 0,
+      downloadThroughput: -1,
+      uploadThroughput: -1,
+    });
+  }
+
+  async setCPUThrottle(rate: number): Promise<void> {
+    const page = this.page!;
+    if (!this.cdp) this.cdp = await this.context!.newCDPSession(page);
+    await this.cdp.send("Emulation.setCPUThrottlingRate", { rate });
+  }
+
+  /** Heap, DOM nodes, listeners and layout count, after a forced GC (PRD 9.8). */
+  async sampleMetrics(): Promise<Record<string, number>> {
+    const page = this.page!;
+    if (!this.cdp) this.cdp = await this.context!.newCDPSession(page);
+    try {
+      await this.cdp.send("Performance.enable");
+      await this.cdp.send("HeapProfiler.enable");
+      await this.cdp.send("HeapProfiler.collectGarbage");
+    } catch {
+      /* metrics may be unavailable mid-navigation */
+    }
+    const { metrics } = await this.cdp.send("Performance.getMetrics");
+    const pick = (name: string) => metrics.find((m) => m.name === name)?.value ?? 0;
+    return {
+      heapMB: Number((pick("JSHeapUsedSize") / 1048576).toFixed(2)),
+      domNodes: pick("Nodes"),
+      listeners: pick("JSEventListeners"),
+      layoutCount: pick("LayoutCount"),
+    };
+  }
+
+  /** axe-core, serious and critical rules only, once per surface (PRD 10). */
+  private async runA11yChecks(): Promise<void> {
+    const page = this.page!;
+    const surface = this.currentSurfaceId;
+    if (this.a11yChecked.has(surface)) return;
+    this.a11yChecked.add(surface);
+    try {
+      if (!this.axeInjected) {
+        const source = readAxeSource();
+        if (!source) return;
+        await page.addScriptTag({ content: source });
+        this.axeInjected = true;
+      }
+      const violations = (await page.evaluate(async () => {
+        const axe = (window as unknown as { axe?: { run: (ctx: Document, opts: unknown) => Promise<{ violations: unknown[] }> } }).axe;
+        if (!axe) return [];
+        const result = await axe.run(document, { runOnly: { type: "tag", values: ["wcag2a", "wcag2aa"] } });
+        return result.violations.map((v) => {
+          const violation = v as { id: string; impact: string | null; help: string; nodes: { html: string }[] };
+          return { id: violation.id, impact: violation.impact, help: violation.help, sample: violation.nodes[0]?.html?.slice(0, 160) ?? "" };
+        });
+      })) as { id: string; impact: string | null; help: string; sample: string }[];
+      for (const v of violations) {
+        if (v.impact !== "serious" && v.impact !== "critical") continue;
+        this.detectors.push(
+          "a11y.violation",
+          "accessibility",
+          v.impact === "critical" ? 0.5 : 0.3,
+          `Accessibility (${v.impact}): ${v.help} — ${v.sample}`,
+          v,
+        );
+      }
+      const signals = this.detectors.drain(Date.now() - this.startAt);
+      for (const s of signals) this.opts.emit({ type: "signal.raised", signal: s });
+    } catch {
+      /* axe failed on this page; carry on */
+    }
+  }
+}
+
+/** axe-core ships a browser build we can inject as a script. */
+function readAxeSource(): string | null {
+  try {
+    const require = createRequire(import.meta.url);
+    const axePath = require.resolve("axe-core/axe.min.js");
+    return fs.readFileSync(axePath, "utf8");
+  } catch {
+    return null;
   }
 }
 

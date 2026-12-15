@@ -63,6 +63,7 @@ export interface PriorityInput {
   brainBoost?: number;
   risk: Action["risk"];
   kind: Action["kind"];
+  label?: string;
 }
 
 /**
@@ -78,5 +79,8 @@ export function priorityFor(input: PriorityInput): number {
   if (input.risk === "external") score -= 40;
   if (input.kind === "navigate") score -= 30;
   if (input.depth >= input.maxDepth) score -= 200;
+  // Controls that move a flow forward reach states a blind crawl rarely finds
+  // (checkout, a confirmation page). Without the model this is the only hint we have.
+  if (input.label && /checkout|place order|submit|add to cart|apply|send message/i.test(input.label)) score += 18;
   return score;
 }

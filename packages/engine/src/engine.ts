@@ -9,6 +9,8 @@ import { RunStore, redactDeep } from "@gremlin/core";
 import type { Brain, GremlinBrain } from "@gremlin/brain";
 import { StateGraph } from "./graph.js";
 import { runExplore, type ExploreResult } from "./explore.js";
+import { runChaos } from "./chaos.js";
+import { runSoak } from "./soak.js";
 import { StepLog } from "./steps.js";
 import { runFindingsPipeline } from "./pipeline.js";
 
@@ -116,10 +118,57 @@ export class Engine {
         this.log(`Explore finished: ${explore.steps} steps, ${explore.surfaces} surfaces, ${explore.signals} signals`);
       }
 
-      // Chaos, soak and mission land in M4 (PRD 19.5).
-      const laterModes = config.modes.filter((m) => m !== "explore");
+      // Chaos: hostile variations on the screens found (PRD 9.7).
+      if (config.modes.includes("chaos") && !this.stopRequested) {
+        this.emit({ type: "phase.changed", phase: "chaos" });
+        const chaos = await runChaos({
+          graph: this.graph,
+          steps: this.steps,
+          target: this.target as never,
+          startSurfaceId: "s1",
+          budgets: { maxTactics: 10 },
+          emit: (e) => this.emit(e),
+          log: (m) => this.log(m),
+          elapsed: () => Date.now() - this.startedAt,
+          recordStep: (obs, action, surfaceId) =>
+            this.steps.add({
+              stepId: obs.stepId,
+              surfaceId,
+              afterSurfaceId: obs.after,
+              action,
+              durationMs: obs.durationMs,
+              settleMs: obs.settleMs,
+              interactionMs: obs.interactionMs ?? null,
+              signals: obs.signals,
+            }),
+        });
+        this.signals.push(...chaos.signals);
+        this.log(`Chaos finished: ${chaos.tacticsRun.join(", ") || "no tactics ran"}, ${chaos.signals.length} signal(s)`);
+      }
+
+      // Soak: repeat loops and look for drift (PRD 9.8).
+      let soakLoops: import("./soak.js").Loop[] = [];
+      if (config.modes.includes("soak") && !this.stopRequested) {
+        this.emit({ type: "phase.changed", phase: "soak" });
+        const soak = await runSoak({
+          graph: this.graph,
+          steps: this.steps,
+          target: this.target,
+          startSurfaceId: "s1",
+          repetitions: Number(process.env.GREMLIN_SOAK_REPS ?? 15),
+          maxLoops: Number(process.env.GREMLIN_SOAK_LOOPS ?? 3),
+          emit: (e) => this.emit(e),
+          log: (m) => this.log(m),
+          elapsed: () => Date.now() - this.startedAt,
+        });
+        soakLoops = soak.loopList;
+        this.signals.push(...soak.signals);
+        this.log(`Soak finished: ${soak.loops} loop(s), ${soak.signals.length} signal(s)`);
+      }
+
+      const laterModes = config.modes.filter((m) => m === "mission");
       if (laterModes.length) {
-        this.log(`${laterModes.join(", ")} mode(s) are not built yet; running explore only`, "warn");
+        this.log("Mission mode is not built yet; explore, chaos and soak ran", "warn");
       }
 
       // Findings pipeline: triage, dedupe, reproduce, verify (PRD 12).
@@ -132,6 +181,7 @@ export class Engine {
           steps: this.steps,
           startUrl: config.url,
           signals: this.signals,
+          soakLoops,
           verify: (spec) => this.verify(spec),
           emit: (e) => this.emit(e),
           log: (m) => this.log(m),

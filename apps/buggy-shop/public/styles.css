@@ -46,6 +46,8 @@ main { padding: 24px; max-width: 980px; }
 .card .emoji { font-size: 40px; }
 .thumb { width: 120px; height: 90px; object-fit: cover; border-radius: 2px; }
 .card h3 { margin: 0; font-size: 16px; }
+/* B06: this product name never wraps, so it overflows narrow viewports. */
+.card h3.long-name { white-space: nowrap; }
 .price { font-weight: 700; }
 button {
   font: inherit;

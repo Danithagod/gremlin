@@ -57,7 +57,7 @@ function productCard(p) {
     : `<div class="emoji" aria-hidden="true">${p.emoji}</div>`;
   card.innerHTML = `
     ${media}
-    <h3>${p.name}</h3>
+    <h3${p.name.length > 60 ? ' class="long-name"' : ""}>${p.name}</h3>
     <p class="muted">${p.blurb}</p>
     <div class="row"><span class="price">$${p.price}</span>
     <button class="details" data-id="${p.id}">View details</button></div>`;

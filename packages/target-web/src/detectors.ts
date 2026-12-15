@@ -35,9 +35,10 @@ export class DetectorHost {
   private pending: RawEvent[] = [];
   private stepId = "";
   private seenMessages = new Set<string>();
+  /** Non-GET requests seen during the current step, by method+url, for duplicate-submit checks */
+  private writesByStep = new Map<string, number>();
   ignores: IgnoreRules = DEFAULT_IGNORES;
   private originSet = new Set<string>();
-  private onStart: () => void = () => {};
 
   setOrigins(origins: string[]): void {
     this.originSet = new Set(origins);
@@ -45,6 +46,13 @@ export class DetectorHost {
 
   /** Subscribe to a page's lifetime events. Call once per page. */
   attach(page: Page, onLog: (message: string) => void): void {
+    page.on("request", (req) => {
+      const method = req.method();
+      if (method === "GET" || method === "HEAD" || method === "OPTIONS") return;
+      if (!this.sameOrigin(req.url())) return;
+      const key = `${method} ${req.url()}`;
+      this.writesByStep.set(key, (this.writesByStep.get(key) ?? 0) + 1);
+    });
     page.on("pageerror", (err) => {
       this.push("js.exception", "error", 0.8, `Uncaught exception: ${err.message}`, { stack: err.stack?.slice(0, 2000) });
     });
@@ -102,6 +110,21 @@ export class DetectorHost {
 
   beginStep(stepId: string): void {
     this.stepId = stepId;
+    this.writesByStep.clear();
+  }
+
+  /** Called after settle: a non-idempotent request sent twice in one step is a duplicate submit. */
+  checkDuplicateWrites(): void {
+    for (const [key, count] of this.writesByStep) {
+      if (count >= 2) {
+        this.push("form.duplicate-submit", "form", 0.7, `Submitting once sent the same request ${count} times: ${key}`, { request: key, count });
+      }
+    }
+  }
+
+  /** Forget buffered events without emitting them (used before a step resets buffers). */
+  discardPending(): void {
+    this.pending = [];
   }
 
   drain(atMs: number): Signal[] {

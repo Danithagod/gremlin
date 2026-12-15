@@ -65,7 +65,23 @@ export const SETTLE_INIT_SCRIPT = `
     g.layoutShift = 0;
     g.interactions.length = 0;
     g.lastMutation = Date.now();
+    g.invalidSubmit = false;
+    g.submitCount = 0;
   };
+
+  // A submit event firing while the form is invalid means the app skipped validation.
+  g.invalidSubmit = false;
+  document.addEventListener(
+    "submit",
+    (e) => {
+      const form = e.target;
+      if (form && typeof form.checkValidity === "function" && !form.checkValidity()) {
+        g.invalidSubmit = true;
+      }
+      g.submitCount = (g.submitCount || 0) + 1;
+    },
+    true,
+  );
 
   window.__gremlinSettleState = () => ({
     inflight: g.inflight,
@@ -87,6 +103,8 @@ export interface SettleState {
   interactions: { name: string; duration: number }[];
   domNodes: number;
   textLength: number;
+  invalidSubmit?: boolean;
+  submitCount?: number;
 }
 
 export const SETTLE_RULES = { quietRequestsMs: 300, quietDomMs: 200, capMs: 5000, pollMs: 100 };

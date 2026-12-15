@@ -73,6 +73,7 @@ export async function runExplore(ctx: ExploreContext): Promise<ExploreResult> {
           maxDepth: budgets.maxDepth,
           risk: action.risk,
           kind: action.kind,
+          label: action.label,
         }),
       });
     }
