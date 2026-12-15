@@ -273,7 +273,12 @@ export class WebTarget implements Target {
       case "select": {
         if (payload.option == null) return;
         const loc = resolveLocator(page, payload.locator);
-        await loc.selectOption(payload.option, { timeout: 5000 });
+        try {
+          await loc.selectOption(payload.option, { timeout: 5000 });
+        } catch {
+          // Stored options may be labels when the value attribute is empty.
+          await loc.selectOption({ label: payload.option }, { timeout: 5000 });
+        }
         return;
       }
       case "press": {

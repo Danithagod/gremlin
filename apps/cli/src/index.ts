@@ -15,7 +15,7 @@ import {
 } from "@gremlin/core";
 import { createBrain } from "@gremlin/brain";
 import { Engine, defaultBudgets } from "@gremlin/engine";
-import { createWebTarget } from "@gremlin/target-web";
+import { createWebTarget, verifyRepro } from "@gremlin/target-web";
 
 const VALID_MODES: ModeName[] = ["explore", "chaos", "soak", "mission"];
 
@@ -127,6 +127,7 @@ program
       config,
       store,
       brain,
+      verify: (spec) => verifyRepro(spec, 3),
       target: (emit) =>
         createWebTarget({
           storeDir: store.root,
@@ -152,6 +153,35 @@ program
       console.error(redact(`The run failed: ${message}`));
       process.exitCode = 1;
     }
+  });
+
+program
+  .command("replay")
+  .description("Re-run a finding's reproduction script")
+  .argument("<findingId>", "the finding, e.g. GR-003")
+  .option("--run <runId>", "which run folder to use (default: most recent)")
+  .action(async (findingId: string, opts: Record<string, unknown>) => {
+    const baseDir = defaultBaseDir(process.cwd());
+    const runsDir = path.join(baseDir, "runs");
+    if (!fs.existsSync(runsDir)) {
+      console.error("No runs found. Run `gremlin run <url>` first.");
+      process.exitCode = 1;
+      return;
+    }
+    const runId = (opts.run as string) ?? fs.readdirSync(runsDir).sort().at(-1)!;
+    const spec = path.join(runsDir, runId, "findings", findingId, "repro.spec.ts");
+    if (!fs.existsSync(spec)) {
+      console.error(`No reproduction script for ${findingId} in run ${runId}.`);
+      process.exitCode = 1;
+      return;
+    }
+    console.log(`Replaying ${findingId} three times in fresh browser contexts…`);
+    const result = await verifyRepro(spec, 3);
+    console.log(`Reproduced ${result.reproduced} of ${result.attempts} attempts.`);
+    if (result.reproduced < result.attempts) {
+      console.log(result.output.slice(-1500));
+    }
+    process.exitCode = result.reproduced > 0 ? 0 : 1;
   });
 
 program

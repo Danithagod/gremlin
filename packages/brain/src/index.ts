@@ -1,8 +1,11 @@
 import { GremlinBrain } from "./gremlin-brain.js";
 import type { ModelAdapter } from "./gremlin-brain.js";
+import { createDirectAdapter } from "./adapters/direct.js";
+import { createOpencodeAdapter } from "./adapters/opencode.js";
 
 export * from "./brain.js";
 export * from "./gremlin-brain.js";
+export * from "./tasks.js";
 
 export type BrainKind = "direct" | "opencode" | "off";
 
@@ -16,23 +19,27 @@ export function resolveBrainKind(env = process.env): BrainKind {
   return env.GREMLIN_LLM_API_KEY ? "direct" : "off";
 }
 
-/**
- * Build the Brain. M1 has no adapters yet, so a request for direct/opencode yields a
- * Brain in `off` state with a clear reason, and the run still completes.
- */
-export function createBrain(opts: {
+export interface CreateBrainOptions {
   totalCalls: number;
   cacheDir?: string;
   adapter?: ModelAdapter | null;
   onCall?: ConstructorParameters<typeof GremlinBrain>[0]["onCall"];
   log?: ConstructorParameters<typeof GremlinBrain>[0]["log"];
   env?: NodeJS.ProcessEnv;
-}): GremlinBrain {
-  const kind = resolveBrainKind(opts.env ?? process.env);
+}
+
+export function createBrain(opts: CreateBrainOptions): GremlinBrain {
+  const env = opts.env ?? process.env;
+  const kind = resolveBrainKind(env);
   const log = opts.log ?? (() => {});
-  if (kind !== "off" && !opts.adapter) {
-    log("warn", `GREMLIN_BRAIN=${kind} but no adapter is wired yet (M2). Running code-only.`);
-    return new GremlinBrain({ ...opts, adapter: null });
+
+  let adapter = opts.adapter ?? null;
+  if (!adapter && kind === "direct") adapter = createDirectAdapter(env);
+  if (!adapter && kind === "opencode") adapter = createOpencodeAdapter(env);
+
+  if (kind !== "off" && !adapter) {
+    log("warn", `GREMLIN_BRAIN=${kind} but no adapter could be created. Running code-only.`);
   }
-  return new GremlinBrain({ ...opts, adapter: opts.adapter ?? null });
+  if (adapter) log("info", `Brain adapter: ${adapter.name}`);
+  return new GremlinBrain({ ...opts, adapter });
 }

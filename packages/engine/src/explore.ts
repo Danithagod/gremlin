@@ -1,7 +1,7 @@
 /** Explore mode (PRD 9.6): walk the frontier, act, record, map. */
 
 import { randomUUID } from "node:crypto";
-import type { Action, Budgets, Signal, Surface, Target } from "@gremlin/core";
+import type { Action, Budgets, Observation, Signal, Surface, Target } from "@gremlin/core";
 import type { StateGraph } from "./graph.js";
 import { Frontier, priorityFor } from "./frontier.js";
 
@@ -13,15 +13,29 @@ export interface ExploreContext {
   shouldStop: () => boolean;
   emit(event: Record<string, unknown> & { type: string }): void;
   log(message: string): void;
+  /** Start a fresh execution trail (the target was reset) */
+  beginTrail(): void;
+  /** Record a step performed outside the normal loop (replay steps) */
+  recordStep(step: {
+    stepId: string;
+    surfaceId: string;
+    afterSurfaceId: string;
+    action: Action;
+    durationMs: number;
+    settleMs: number;
+    interactionMs: number | null;
+    signals: Observation["signals"];
+  }): void;
   onStep(step: {
     stepId: string;
     surfaceId: string;
     afterSurfaceId: string;
+    action: Action;
     actionLabel: string;
     durationMs: number;
     settleMs: number;
     interactionMs: number | null;
-    signals: Signal[];
+    signals: Observation["signals"];
     screenshotBefore: string;
     screenshotAfter: string;
   }): void;
@@ -72,6 +86,7 @@ export async function runExplore(ctx: ExploreContext): Promise<ExploreResult> {
   await enqueueFor(currentSurface, 0);
 
   let stopReason: ExploreResult["stopReason"] = "frontier-empty";
+  ctx.beginTrail();
 
   while (!frontier.isEmpty()) {
     if (ctx.shouldStop()) {
@@ -169,6 +184,7 @@ export async function runExplore(ctx: ExploreContext): Promise<ExploreResult> {
       stepId,
       surfaceId: item.surfaceId,
       afterSurfaceId: observation.after,
+      action: item.action,
       actionLabel: item.action.label,
       durationMs: observation.durationMs,
       settleMs: observation.settleMs,
@@ -176,6 +192,16 @@ export async function runExplore(ctx: ExploreContext): Promise<ExploreResult> {
       signals: observation.signals,
       screenshotBefore: before,
       screenshotAfter: after,
+    });
+    ctx.recordStep({
+      stepId,
+      surfaceId: item.surfaceId,
+      afterSurfaceId: observation.after,
+      action: item.action,
+      durationMs: observation.durationMs,
+      settleMs: observation.settleMs,
+      interactionMs: observation.interactionMs ?? null,
+      signals: observation.signals,
     });
     ctx.emit({
       type: "budget.updated",
@@ -192,6 +218,7 @@ export async function runExplore(ctx: ExploreContext): Promise<ExploreResult> {
 async function replayPath(ctx: ExploreContext, path: import("./graph.js").GraphEdge[], from: Surface): Promise<Surface> {
   const { target } = ctx;
   ctx.log(`Resetting and replaying ${path.length} step(s) to reach a known surface`);
+  ctx.beginTrail();
   await target.reset();
   let current = await target.observe();
   for (const edge of path) {
@@ -200,6 +227,16 @@ async function replayPath(ctx: ExploreContext, path: import("./graph.js").GraphE
       break;
     }
     const obs = await target.perform(edge.action, `rp_${randomUUID().slice(0, 6)}`);
+    ctx.recordStep({
+      stepId: obs.stepId,
+      surfaceId: edge.from,
+      afterSurfaceId: obs.after,
+      action: edge.action,
+      durationMs: obs.durationMs,
+      settleMs: obs.settleMs,
+      interactionMs: obs.interactionMs ?? null,
+      signals: obs.signals,
+    });
     current = await target.observe();
     if (obs.after !== edge.to) {
       edge.stale = true;

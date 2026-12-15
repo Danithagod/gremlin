@@ -7,9 +7,9 @@ const cartCount = document.getElementById("cart-count");
 
 const bugsOn = () => new URLSearchParams(location.search).get("bugs") !== "off";
 
-const state = { products: [], q: "", category: "", maxPrice: "" };
+const state = { products: [], q: "", category: "", maxPrice: "", lastOrder: null };
 
-const CATEGORIES = ["", "shoes", "home", "stationery", "outdoor"];
+const CATEGORIES = ["", "shoes", "home", "stationery", "outdoor", "clearance"];
 
 async function api(path, opts) {
   const res = await fetch(path, {
@@ -51,8 +51,12 @@ async function loadProducts() {
 function productCard(p) {
   const card = document.createElement("article");
   card.className = "card";
+  // B10: product 5 points at an image that does not exist.
+  const media = p.image
+    ? `<img class="thumb" src="${p.image}" alt="${p.name}" width="120" height="90" />`
+    : `<div class="emoji" aria-hidden="true">${p.emoji}</div>`;
   card.innerHTML = `
-    <div class="emoji" aria-hidden="true">${p.emoji}</div>
+    ${media}
     <h3>${p.name}</h3>
     <p class="muted">${p.blurb}</p>
     <div class="row"><span class="price">$${p.price}</span>
@@ -243,11 +247,9 @@ function renderCheckout() {
       <p id="checkout-error" class="error-text" hidden></p>
     </form>`;
   const form = view.querySelector("#checkout-form");
-  let submitting = false;
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
-    if (submitting) return; // the fix for B08 would live here; it does not stop real double posts
-    submitting = true;
+    // B08: nothing stops a second click while the first order is still in flight.
     const data = Object.fromEntries(new FormData(form));
     try {
       const { order } = await api("/api/orders", { method: "POST", body: data });
@@ -257,19 +259,17 @@ function renderCheckout() {
       const box = view.querySelector("#checkout-error");
       box.hidden = false;
       box.textContent = err.message;
-    } finally {
-      submitting = false;
     }
   });
 }
 
 function renderConfirmation(order) {
+  state.lastOrder = order;
   view.innerHTML = `
     <h1>Thank you!</h1>
     <p>Order <strong>${order.id}</strong> is confirmed. A receipt goes to ${order.email}.</p>
     <p>Total: <strong>$${order.total}</strong></p>
     <p><a href="/" data-link>Keep shopping</a></p>`;
-  // B09 (in M2): the history entry still points at /checkout with an emptied cart.
 }
 
 // ---------- contact ----------
@@ -308,6 +308,14 @@ const routes = {
   "/cart": renderCart,
   "/checkout": renderCheckout,
   "/confirmation": () => {
+    if (bugsOn()) {
+      // B09: arriving here without the order in memory (a back navigation, or a reload)
+      // renders a broken page and throws while rendering it.
+      const order = state.lastOrder;
+      const total = order.lines.reduce((n, l) => n + l.price * l.qty, 0);
+      view.innerHTML = `<h1>Order ${order.id}</h1><p>Total: $${total}</p>`;
+      return;
+    }
     view.innerHTML = `<h1>Confirmation</h1><p class="muted">No recent order.</p>`;
   },
   "/contact": renderContact,

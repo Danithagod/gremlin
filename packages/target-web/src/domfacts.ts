@@ -97,19 +97,23 @@ const COLLECTOR = `
     return ids.map((id) => document.getElementById(id)?.textContent || "").join(" ").trim();
   };
   const accName = (el) => {
+    const clean = (s) => String(s || "").replace(/\\s+/g, " ").trim().slice(0, 120);
     const explicit = el.getAttribute("aria-label");
-    if (explicit && explicit.trim()) return explicit.trim().slice(0, 120);
+    if (explicit && explicit.trim()) return clean(explicit);
     const lb = labelledBy(el);
-    if (lb) return lb.slice(0, 120);
-    if (el.tagName === "IMG") return (el.getAttribute("alt") || "").trim().slice(0, 120);
-    if (el.tagName === "INPUT" && ["button","submit","reset"].includes(el.type)) return (el.value || "").trim().slice(0, 120);
+    if (lb) return clean(lb);
+    if (el.tagName === "IMG") return clean(el.getAttribute("alt"));
+    if (el.tagName === "INPUT" && ["button","submit","reset"].includes(el.type)) return clean(el.value);
     const label = el.labels && el.labels[0];
-    if (label) return label.textContent.trim().slice(0, 120);
-    if (el.tagName === "SUMMARY" || el.tagName === "BUTTON" || el.tagName === "A") {
-      const t = (el.getAttribute("title") || el.textContent || "").trim().replace(/\\s+/g, " ").slice(0, 120);
-      return t;
+    if (label) {
+      // For selects, the label's textContent would include every option; use the text node before the control.
+      const first = label.childNodes[0];
+      return clean(first && first.nodeType === 3 ? first.textContent : label.textContent);
     }
-    if (el.tagName === "OUTPUT") return (el.textContent || "").trim().slice(0, 120);
+    if (el.tagName === "SUMMARY" || el.tagName === "BUTTON" || el.tagName === "A") {
+      return clean(el.getAttribute("title") || el.textContent);
+    }
+    if (el.tagName === "OUTPUT") return clean(el.textContent);
     return "";
   };
   const roleOf = (el) => {

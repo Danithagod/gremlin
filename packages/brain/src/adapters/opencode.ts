@@ -1,0 +1,62 @@
+/**
+ * The `opencode` adapter (PRD 7.2, spike S2): spawns the OpenCode CLI in an empty scratch
+ * directory with tools disabled, parses the JSONL event stream, concatenates text parts.
+ * Slower and far more expensive per call than `direct` (its system prompt alone is ~11k
+ * tokens), so it is the fallback only. The served model is not observable here.
+ */
+
+import { spawn } from "node:child_process";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import type { ModelAdapter } from "../gremlin-brain.js";
+
+export function createOpencodeAdapter(env: NodeJS.ProcessEnv = process.env): ModelAdapter | null {
+  const model = env.GREMLIN_LLM_OPENCODE_MODEL || "nexus-fireworks/auto";
+
+  return {
+    name: "opencode",
+    async complete(req) {
+      const scratch = mkdtempSync(path.join(tmpdir(), "gremlin-brain-"));
+      const prompt = `${req.system}\n\n---\n\n${req.user}\n\nOutput only the JSON.`;
+      const t0 = Date.now();
+      return new Promise((resolve, reject) => {
+        const child = spawn("opencode", ["run", "-m", model, "--format", "json", prompt], {
+          cwd: scratch,
+          env: { ...env, GREMLIN_DISABLE_TOOLS: "1" },
+          windowsHide: true,
+        });
+        let out = "";
+        let err = "";
+        const timer = setTimeout(() => child.kill(), req.timeoutMs);
+        child.stdout.on("data", (c) => (out += c));
+        child.stderr.on("data", (c) => (err += c));
+        child.on("error", (e) => {
+          clearTimeout(timer);
+          reject(e);
+        });
+        child.on("close", () => {
+          clearTimeout(timer);
+          let text = "";
+          for (const line of out.split("\n")) {
+            if (!line.trim()) continue;
+            try {
+              const evt = JSON.parse(line);
+              if (evt.type === "text" && evt.part?.text) text += evt.part.text;
+            } catch {
+              /* non-JSON line */
+            }
+          }
+          if (!text && err) return reject(new Error(err.slice(0, 300)));
+          resolve({
+            text,
+            servedModel: null, // not observable through the CLI
+            promptTokens: null,
+            completionTokens: null,
+            generationMs: Date.now() - t0,
+          });
+        });
+      });
+    },
+  };
+}

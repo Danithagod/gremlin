@@ -6,9 +6,11 @@
 import { randomUUID } from "node:crypto";
 import type { Budgets, Finding, RunConfig, Signal, Target } from "@gremlin/core";
 import { RunStore, redactDeep } from "@gremlin/core";
-import type { Brain } from "@gremlin/brain";
+import type { Brain, GremlinBrain } from "@gremlin/brain";
 import { StateGraph } from "./graph.js";
 import { runExplore, type ExploreResult } from "./explore.js";
+import { StepLog } from "./steps.js";
+import { runFindingsPipeline } from "./pipeline.js";
 
 export interface EngineOptions {
   config: RunConfig;
@@ -18,6 +20,8 @@ export interface EngineOptions {
   target: Target | ((emit: (event: Record<string, unknown> & { type: string }) => void) => Target);
   /** Called for every event, so the CLI can print and the server can stream */
   onEvent?: (event: Record<string, unknown>) => void;
+  /** Runs a generated repro script; injected so the engine never touches Playwright */
+  verify?: (specPath: string) => Promise<{ attempts: number; reproduced: number }>;
 }
 
 export interface RunResult {
@@ -39,16 +43,17 @@ export class Engine {
   private stopRequested = false;
   private graph = new StateGraph();
   private signals: Signal[] = [];
+  private steps = new StepLog();
+  private verify: (specPath: string) => Promise<{ attempts: number; reproduced: number }>;
 
   constructor(opts: EngineOptions) {
     this.config = opts.config;
     this.store = opts.store;
     this.brain = opts.brain;
     this.onEvent = opts.onEvent;
+    this.verify = opts.verify ?? (async () => ({ attempts: 0, reproduced: 0 }));
     this.target =
-      typeof opts.target === "function"
-        ? opts.target((event) => this.emit(event))
-        : opts.target;
+      typeof opts.target === "function" ? opts.target((event) => this.emit(event)) : opts.target;
   }
 
   requestStop(): void {
@@ -69,6 +74,7 @@ export class Engine {
     this.emit({ type: "run.started", config });
 
     let explore: ExploreResult | null = null;
+    let findings: Finding[] = [];
     let stopReason = "completed";
 
     try {
@@ -103,15 +109,36 @@ export class Engine {
               );
             }
           },
+          beginTrail: () => this.steps.beginTrail(),
+          recordStep: (step) => this.steps.add(step),
         });
         stopReason = explore.stopReason;
         this.log(`Explore finished: ${explore.steps} steps, ${explore.surfaces} surfaces, ${explore.signals} signals`);
       }
 
-      // Chaos, soak and mission land in M2/M4 (PRD 19.3, 19.5).
+      // Chaos, soak and mission land in M4 (PRD 19.5).
       const laterModes = config.modes.filter((m) => m !== "explore");
       if (laterModes.length) {
         this.log(`${laterModes.join(", ")} mode(s) are not built yet; running explore only`, "warn");
+      }
+
+      // Findings pipeline: triage, dedupe, reproduce, verify (PRD 12).
+      if (this.signals.length) {
+        this.emit({ type: "phase.changed", phase: "triage" });
+        findings = await runFindingsPipeline({
+          store: this.store,
+          brain: this.brain,
+          graph: this.graph,
+          steps: this.steps,
+          startUrl: config.url,
+          signals: this.signals,
+          verify: (spec) => this.verify(spec),
+          emit: (e) => this.emit(e),
+          log: (m) => this.log(m),
+        });
+        this.log(`Findings: ${findings.length} (${findings.filter((f) => f.status === "confirmed").length} confirmed by reproduction)`);
+      } else {
+        this.log("No signals raised, so there is nothing to triage.");
       }
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
@@ -127,7 +154,6 @@ export class Engine {
     }
 
     const durationMs = Date.now() - this.startedAt;
-    const findings: Finding[] = [];
     const totals = {
       steps: explore?.steps ?? 0,
       surfaces: this.graph.nodesList().length,

@@ -44,6 +44,7 @@ main { padding: 24px; max-width: 980px; }
   gap: 8px;
 }
 .card .emoji { font-size: 40px; }
+.thumb { width: 120px; height: 90px; object-fit: cover; border-radius: 2px; }
 .card h3 { margin: 0; font-size: 16px; }
 .price { font-weight: 700; }
 button {
