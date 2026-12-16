@@ -103,7 +103,7 @@ export function enumerateActions(facts: DomFacts, opts: EnumerateOptions): Actio
   facts.elements.forEach((el, i) => {
     if (el.disabled || el.inputType === "password" || el.inputType === "file") return;
     // Toasts and status messages vanish on their own; their controls are not the screen's.
-    if (el.inLive) return;
+    if (el.inLive || el.hidden) return;
     // A user cannot reach controls behind an open modal; neither should the gremlin.
     if (opts.hasDialog && !el.inDialog) return;
     const recipe = recipeFor(facts, i, el);

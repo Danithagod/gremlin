@@ -240,7 +240,7 @@ export class WebTarget implements Target {
     // (/product/:slug) are one surface (PRD 9.2).
     for (const e of facts.elements) if (e.href) this.templates.observe(e.href, facts.url);
     const entries = facts.elements
-      .filter((e) => !e.inLive)
+      .filter((e) => !e.inLive && !e.hidden)
       .filter((e) => e.role === "heading" || e.role === "listitem" || !["generic", "option"].includes(e.role))
       .map((e) => ({ role: e.role, name: e.name }));
     const flags = [facts.hasDialog ? "dialog" : "", facts.hasMenu ? "menu" : ""].filter(Boolean);

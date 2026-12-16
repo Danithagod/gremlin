@@ -32,6 +32,8 @@ export interface DomElementFact {
   inNav?: boolean;
   /** True inside a live region (toasts, status messages): transient, not part of the screen */
   inLive?: boolean;
+  /** Inside aria-hidden="true" or inert: outside the accessibility tree (e.g. behind a modal) */
+  hidden?: boolean;
   x: number;
   y: number;
   w: number;
@@ -186,6 +188,7 @@ const COLLECTOR = `
       submit: !!(el.form && ((el.tagName === "BUTTON" && (el.getAttribute("type") || "submit").toLowerCase() === "submit") || (el.tagName === "INPUT" && el.type === "submit"))) || undefined,
       inNav: !!el.closest("nav, header, footer, [role='navigation'], [role='banner'], [role='contentinfo']") || undefined,
       inLive: !!el.closest("[aria-live]:not([aria-live='off']), [role='status'], [role='alert'], [role='log']") || undefined,
+      hidden: !!el.closest("[aria-hidden='true'], [inert]") || undefined,
       x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height),
     };
     if (isInteractive || role === "heading" || role === "listitem") elements.push(fact);
