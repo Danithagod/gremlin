@@ -130,6 +130,18 @@ const COLLECTOR = `
     if (el.tagName === "OUTPUT") return clean(el.textContent);
     return "";
   };
+  // Toasts and status messages: a status/alert/log region, or a live region that floats as a
+  // fixed overlay. A page whose whole main view is aria-live (a common SPA pattern) is not one.
+  const transientLive = (el) => {
+    const live = el.closest("[aria-live]:not([aria-live='off']), [role='status'], [role='alert'], [role='log']");
+    if (!live) return false;
+    if (live.matches("[role='status'], [role='alert'], [role='log']")) return true;
+    for (let n = el; n; n = n.parentElement) {
+      if (getComputedStyle(n).position === "fixed") return true;
+      if (n === live) break;
+    }
+    return false;
+  };
   const roleOf = (el) => {
     const explicit = el.getAttribute("role");
     if (explicit) return explicit;
@@ -192,7 +204,7 @@ const COLLECTOR = `
       inDialog: !!el.closest("dialog, [role='dialog'], [aria-modal='true']"),
       submit: !!(el.form && ((el.tagName === "BUTTON" && (el.getAttribute("type") || "submit").toLowerCase() === "submit") || (el.tagName === "INPUT" && el.type === "submit"))) || undefined,
       inNav: !!el.closest("nav, header, footer, [role='navigation'], [role='banner'], [role='contentinfo']") || undefined,
-      inLive: !!el.closest("[aria-live]:not([aria-live='off']), [role='status'], [role='alert'], [role='log']") || undefined,
+      inLive: transientLive(el) || undefined,
       hidden: !!el.closest("[aria-hidden='true'], [inert]") || undefined,
       x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height),
     };
