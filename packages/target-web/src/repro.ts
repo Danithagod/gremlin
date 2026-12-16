@@ -66,6 +66,7 @@ async function performStep(page: import('@playwright/test').Page, index: number,
   }
   else if (action.kind === 'select') await locatorFor(page, payload.locator).selectOption(String(payload.option!), { timeout: 10000 });
   else if (action.kind === 'press') await page.keyboard.press(String(payload.key ?? 'Escape'));
+  else if (action.kind === 'navigate' && payload.key === 'goto') await page.goto(new URL(String(payload.url), START_URL).href, { waitUntil: 'load' });
   else if (action.kind === 'navigate' && payload.key === 'reload') {
     const vp = payload.viewport as { width: number; height: number } | undefined;
     if (vp) await page.setViewportSize(vp);

@@ -546,6 +546,13 @@ export class WebTarget implements Target {
         return;
       }
       case "navigate": {
+        if (payload.key === "goto" && payload.url) {
+          // Replay shortcut: open a known screen by its URL. Same origin as the start only.
+          const dest = new URL(payload.url, this.startUrl);
+          if (dest.origin !== new URL(this.startUrl).origin) return;
+          await page.goto(dest.href, { waitUntil: "load", timeout: 15_000 });
+          return;
+        }
         if (payload.key === "reload") {
           const vp = (payload as { viewport?: { width: number; height: number } }).viewport;
           if (vp) await page.setViewportSize(vp);

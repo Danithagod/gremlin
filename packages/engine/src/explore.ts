@@ -308,10 +308,38 @@ export async function runExplore(ctx: ExploreContext): Promise<ExploreResult> {
 
 async function replayPath(ctx: ExploreContext, path: import("./graph.js").GraphEdge[], from: Surface): Promise<Surface> {
   const { target } = ctx;
-  ctx.log(`Resetting and replaying ${path.length} step(s) to reach a known surface`);
   ctx.beginTrail();
   await target.reset();
   let current = await target.observe();
+  // Most screens of a web app have their own URL: try opening it directly (one step), and
+  // keep the result only if it is the same screen (same fingerprint). A screen that needs
+  // state the URL does not carry (a filled cart, an open dialog) fails the check and is
+  // replayed click by click as before.
+  const wanted = path[path.length - 1]?.to;
+  const url = wanted ? ctx.graph.node(wanted)?.url : undefined;
+  if (path.length >= 2 && url && wanted !== current.id) {
+    let u: URL | null = null;
+    try { u = new URL(url); } catch { u = null; }
+    if (u) {
+      const action: Action = {
+        id: `goto|${u.pathname}${u.search}`, kind: "navigate", label: `Open ${u.pathname}${u.search}`, risk: "safe",
+        payload: { locator: { strategy: "css", css: "body" }, key: "goto", url: `${u.pathname}${u.search}` },
+      };
+      const obs = await recordAction(ctx, action, current.id);
+      if (obs.after === wanted) {
+        ctx.recordStep({
+          stepId: obs.stepId, surfaceId: current.id, afterSurfaceId: obs.after, action, durationMs: obs.durationMs,
+          settleMs: obs.settleMs, interactionMs: obs.interactionMs ?? null, signals: obs.signals, writes: obs.writes,
+        });
+        ctx.log(`Opened ${u.pathname}${u.search} directly instead of replaying ${path.length} step(s)`);
+        return target.observe();
+      }
+      ctx.beginTrail();
+      await target.reset();
+      current = await target.observe();
+    }
+  }
+  ctx.log(`Resetting and replaying ${path.length} step(s) to reach a known surface`);
   for (const edge of path) {
     if (ctx.shouldStop() || Date.now() >= (ctx.deadlineAt ?? ctx.startedAt + ctx.budgets.timeMs)) break;
     if (!edge.action) {

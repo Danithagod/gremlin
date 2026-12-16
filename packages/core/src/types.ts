@@ -182,6 +182,10 @@ export interface WebActionPayload {
   elementRole?: string;
   /** Set on external links: recorded and never followed */
   href?: string;
+  /** For navigate with key "goto": a same-origin path (and query) to open directly */
+  url?: string;
+  /** Path a link points to (for URL templates and coverage); the link is still clicked */
+  linkPath?: string;
   /** Set on viewport-swing reloads, so the action replays at the same size */
   viewport?: { width: number; height: number };
   /** Set on chaos double-submit actions: two clicks dispatched back to back */

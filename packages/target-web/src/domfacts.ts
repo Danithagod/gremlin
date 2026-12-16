@@ -115,10 +115,13 @@ const COLLECTOR = `
     if (label) {
       // For selects, the label's textContent would include every option; use the text node before the control.
       const first = label.childNodes[0];
-      return clean(first && first.nodeType === 3 ? first.textContent : label.textContent);
+      return clean(first && first.nodeType === 3 ? first.textContent : (label.innerText || label.textContent));
     }
     if (el.tagName === "SUMMARY" || el.tagName === "BUTTON" || el.tagName === "A") {
-      return clean(el.getAttribute("title") || el.textContent);
+      // innerText separates block-level children ("5.5 qt" + "$159.00" -> "5.5 qt $159.00"),
+      // as the accessible-name computation does; textContent would glue them together and the
+      // role locator would then match nothing.
+      return clean(el.getAttribute("title") || el.innerText || el.textContent);
     }
     if (el.tagName === "OUTPUT") return clean(el.textContent);
     return "";
