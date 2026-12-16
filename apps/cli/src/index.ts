@@ -240,12 +240,14 @@ program
   .option("--llm-calls <n>", "model call budget")
   .option("--headed", "show the browser window")
   .option("--bugs <set>", "planted sets to turn on: b (detector set, default), f, on (both) or off")
-  .option("--app <name>", "demo app: buggy-shop (default) or buggy-ledger")
+  .option("--app <name>", "demo app: buggy-shop (default), buggy-ledger or market")
   .action(async (opts: Record<string, unknown>) => {
     const { loadBugs, scoreFindings, formatEval, startShop, loadFunctional, scoreFunctional, formatFunctional } = await import("@gremlin/engine");
     const app = String(opts.app ?? "buggy-shop");
-    if (!["buggy-shop", "buggy-ledger"].includes(app)) throw new Error("--app must be buggy-shop or buggy-ledger");
-    const bugSet = String(opts.bugs ?? "b").toLowerCase();
+    if (!["buggy-shop", "buggy-ledger", "market"].includes(app)) throw new Error("--app must be buggy-shop, buggy-ledger or market");
+    // market has a single sealed set: its bug switch takes on or off only.
+    if (app === "market" && !["on", "off"].includes(String(opts.bugs ?? "on").toLowerCase())) throw new Error("market takes --bugs on or off");
+    const bugSet = String(opts.bugs ?? (app === "market" ? "on" : "b")).toLowerCase();
     if (!["b", "f", "on", "off"].includes(bugSet)) throw new Error("--bugs must be b, f, on or off");
     const modes = String(opts.mode ?? "explore,mission,chaos,soak")
       .split(",")

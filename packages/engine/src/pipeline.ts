@@ -73,6 +73,7 @@ export async function runFindingsPipeline(opts: PipelineOptions): Promise<Findin
 
   const findings: Finding[] = [];
   const seenDedupe = new Map<string, Finding>();
+  const signatures = new Map<string, string>();
 
   type TriageOut = {
     value: {
@@ -224,8 +225,11 @@ export async function runFindingsPipeline(opts: PipelineOptions): Promise<Findin
 
     // Deduplicate (PRD 12.3): keep the first, merge step ids. Several claims broken by the
     // same step are one event: merge property findings that share their offending step.
-    const duplicate = seenDedupe.get(dedupeKey) ?? (offending.detector.startsWith("spec.")
-      ? findings.find((f) => f.detectors.some((d) => d.startsWith("spec.")) && f.stepIds[0] === offending.stepId)
+    // Property findings with the same screen, kind and triggering control (any value typed,
+    // any row) are one bug seen from several claims or steps.
+    const signature = offending.detector.startsWith("spec.") ? propertySignature(offending) : null;
+    const duplicate = seenDedupe.get(dedupeKey) ?? (signature
+      ? findings.find((f) => (f.stepIds[0] === offending.stepId && f.detectors.some((d) => d.startsWith("spec."))) || signatures.get(f.id) === signature)
       : undefined);
     if (duplicate) {
       duplicate.stepIds.push(...finding.stepIds);
@@ -298,6 +302,7 @@ export async function runFindingsPipeline(opts: PipelineOptions): Promise<Findin
 
     findings.push(finding);
     seenDedupe.set(dedupeKey, finding);
+    if (signature) signatures.set(finding.id, signature);
     opts.emit({ type: "finding.created", finding: snapshot(finding) });
   }
 
@@ -365,6 +370,17 @@ export async function runFindingsPipeline(opts: PipelineOptions): Promise<Findin
       b.confidence - a.confidence,
   );
   return findings;
+}
+
+/** Screen + property kind + triggering control, with typed values and row names removed. */
+export function propertySignature(signal: Signal): string {
+  const d = (signal.data ?? {}) as { kind?: string; url?: string; actionLabel?: string; property?: { scopePath?: string } };
+  const control = String(d.actionLabel ?? "")
+    .replace(/ with .*$| = .*$/, "")
+    .replace(/"[^"]*\bof\b[^"]*"/i, '"(row)"')
+    .replace(/\d+/g, "#")
+    .toLowerCase();
+  return `${d.property?.scopePath ?? d.url ?? ""}|${d.kind ?? ""}|${control}`;
 }
 
 function statusRank(status: Finding["status"]): number {

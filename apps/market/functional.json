@@ -1,0 +1,117 @@
+{
+  "set": "M",
+  "app": "market",
+  "frozen": "2026-12-16",
+  "note": "Sealed held-out functional bugs. Planted by a separate agent; not to be read before the first measured eval.",
+  "bugs": [
+    {
+      "id": "M01",
+      "description": "With a price sort selected, the server slices the page in featured order and sorts only within each page, so after 'Load more' the combined grid is not in price order (cheaper items appear after more expensive ones).",
+      "route": "/",
+      "reach": "Catalog: Sort by 'Price: low to high', then click 'Load more' (twice to load all 30); prices in the grid go down again where page 2 starts.",
+      "match": {
+        "route": "/",
+        "claim": "sort|sorted|ascending|descending|low.to.high|high.to.low|increasing|decreasing|in order|price order",
+        "action": "load more|sort|price"
+      }
+    },
+    {
+      "id": "M02",
+      "description": "When both a category and a search term are active, the result count ('N products matching …' and 'Showing x of N') counts search matches across all categories instead of the filtered set, so it disagrees with the number of cards shown.",
+      "route": "/",
+      "reach": "Catalog: click category 'Tableware', type 'oak' in Search; header says 5 products but 1 card is shown.",
+      "match": {
+        "route": "/",
+        "claim": "count|number of|results|matching|showing|shown|products listed|cards",
+        "action": "search|categor|filter|tableware|fill|type"
+      }
+    },
+    {
+      "id": "M03",
+      "description": "On the product page, the stock line is set from the first variant and not updated when another variant is chosen, so an out-of-stock variant shows 'In stock — 14 available' and Add to cart stays enabled (the server then rejects the add).",
+      "route": "/product/:slug",
+      "reach": "Open 'Enameled Cast Iron Dutch Oven' and choose size '7.25 qt' (or '5.5 qt': shows 14 instead of 'Only 3 left').",
+      "match": {
+        "route": "/product/:slug",
+        "claim": "stock|available|availability|out of stock|in stock|left|inventory|sold out",
+        "action": "qt|size|variant|option|choose|select|radio"
+      }
+    },
+    {
+      "id": "M04",
+      "description": "The WELCOME10 percentage discount is frozen at the amount computed when the code was applied; changing quantities afterwards changes the subtotal but not the discount, so it is no longer 10% of the subtotal.",
+      "route": "/cart",
+      "reach": "Add one item, apply WELCOME10 in the cart, then increase the quantity to 2 (e.g. mug: subtotal $44.00, discount stays −$2.20).",
+      "match": {
+        "route": "/cart",
+        "claim": "discount|promo|coupon|welcome10|10 ?%|percent",
+        "action": "increase|quantity|plus|\\+|stepper|decrease|minus"
+      }
+    },
+    {
+      "id": "M05",
+      "description": "Removing a cart line deletes the first line of the same product rather than the chosen line, so with two variants of one product in the cart, removing the second-added variant removes the other one instead (visible after the server response reconciles the optimistic removal).",
+      "route": "/cart",
+      "reach": "Add 'Speckled Stoneware Mug' in Speckle White and in Midnight, open the cart, click 'Remove Speckled Stoneware Mug (Midnight)'; Midnight remains and Speckle White is gone.",
+      "match": {
+        "route": "/cart",
+        "claim": "remov|delet|variant|wrong item|other item|disappear|line",
+        "action": "remove|delete"
+      }
+    },
+    {
+      "id": "M06",
+      "description": "Changing the shipping method updates the shipping line but the order total keeps using the shipping price from the last cart change (Standard by default), so Total ≠ Subtotal − Discount + Shipping + Tax on checkout (and on the resulting order).",
+      "route": "/checkout",
+      "reach": "Add any item, go to Checkout, choose 'Express' (or 'Next day'); shipping shows $14.95 but the total still includes Standard shipping.",
+      "match": {
+        "route": "/checkout",
+        "claim": "total|sum|adds? up|grand total|shipping",
+        "action": "express|next.day|standard|shipping|method|radio"
+      }
+    },
+    {
+      "id": "M07",
+      "description": "The order history table on the account page lists each order's merchandise subtotal in the Total column instead of the order total (missing shipping, tax and discount), so it disagrees with the confirmation page.",
+      "route": "/account",
+      "reach": "Place any order, then open Orders (/account); the Total for that order differs from the total on its confirmation page.",
+      "match": {
+        "route": "/account",
+        "claim": "total|amount|sum|matches|confirmation|charged"
+      }
+    },
+    {
+      "id": "M08",
+      "description": "Placing an order decrements each purchased variant's stock by 1 regardless of the ordered quantity, so after buying 3 the product page shows one fewer instead of three fewer.",
+      "route": "/product/:slug",
+      "reach": "Open 'Olivewood Spoon Set' (14 available), add quantity 3, check out; the product page then shows 13 available instead of 11.",
+      "match": {
+        "route": "/product/:slug",
+        "claim": "stock|available|inventory|left|decrement|decrease|reduc",
+        "action": "place order|order|checkout|buy|purchase"
+      }
+    },
+    {
+      "id": "M09",
+      "description": "Removing an item from Saved items only updates the client; the server delete is a no-op, so the item comes back (and the Saved count goes back up) after a reload.",
+      "route": "/saved",
+      "reach": "Save a product (heart or 'Save for later'), open Saved, click Remove on it, then reload the page.",
+      "match": {
+        "route": "/saved",
+        "claim": "saved|wishlist|favou?rite|remov|persist|reload|refresh|still|reappear|come back",
+        "action": "remove|unsave|save|reload|refresh"
+      }
+    },
+    {
+      "id": "M10",
+      "description": "Checkout email validation rejects valid addresses that contain a plus sign (e.g. jane.doe+kitchen@example.com) with 'Enter a valid email address.', blocking the order.",
+      "route": "/checkout",
+      "reach": "Checkout with an item in the cart, enter an email containing '+', fill the rest validly and click Place order.",
+      "match": {
+        "route": "/checkout",
+        "claim": "email|valid|validation|reject|accept|plus|\\+|format",
+        "action": "place order|submit|email|fill|type"
+      }
+    }
+  ]
+}
