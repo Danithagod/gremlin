@@ -58,6 +58,7 @@ function bugsEnabled(url) {
   return url.searchParams.get("bugs") !== "off";
 }
 
+const shellRoutesForClean = new Set(["/", "/cart", "/checkout", "/confirmation", "/about", "/contact"]);
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, `http://${req.headers.host}`);
   const bugs = bugsEnabled(url);
@@ -125,17 +126,22 @@ const server = http.createServer(async (req, res) => {
   if (p === "/api/orders" && req.method === "POST") {
     const body = await readBody(req);
     if (!cart.length) return sendJson(res, 400, { error: "The cart is empty" });
+    // B08 models two overlapping checkouts which both saw a nonempty cart.
+    // In clean mode reserve the cart before the second request can arrive.
+    const items = cart.map((line) => ({ ...line }));
+    if (!bugs) cart = [];
+    if (bugs) await new Promise((resolve) => setTimeout(resolve, 180));
     const order = {
       id: `ORD-${1000 + orders.length + 1}`,
       email: body.email || "",
       name: body.name || "",
       address: body.address || "",
-      lines: cart.map((l) => ({ ...l })),
-      total: cart.reduce((sum, l) => sum + (products.find((x) => x.id === l.productId)?.price ?? 0) * l.qty, 0),
+      lines: items,
+      total: items.reduce((sum, l) => sum + (products.find((x) => x.id === l.productId)?.price ?? 0) * l.qty, 0),
       at: new Date().toISOString(),
     };
     orders.push(order);
-    cart = [];
+    if (bugs) cart = [];
     return sendJson(res, 201, { order });
   }
 
@@ -149,6 +155,11 @@ const server = http.createServer(async (req, res) => {
   let filePath = p === "/" ? path.join(PUBLIC, "index.html") : path.join(PUBLIC, p);
   if (!filePath.startsWith(PUBLIC)) return sendJson(res, 403, { error: "Forbidden" });
 
+  if (BUGS_ENV_OFF && (shellRoutesForClean.has(p) || p === "/index.html")) {
+    res.writeHead(200, { "content-type": MIME[".html"] });
+    res.end(fs.readFileSync(path.join(PUBLIC, "index.html"), "utf8").replace("<head>", '<head><meta name="bugs" content="off">'));
+    return;
+  }
   if (fs.existsSync(filePath) && fs.statSync(filePath).isFile()) {
     const ext = path.extname(filePath);
     res.writeHead(200, { "content-type": MIME[ext] || "application/octet-stream" });
@@ -157,8 +168,7 @@ const server = http.createServer(async (req, res) => {
   }
 
   // Client-side routes all serve the app shell; /shipping deliberately does not (B14).
-  const shellRoutes = ["/", "/cart", "/checkout", "/confirmation", "/about", "/contact"];
-  if (shellRoutes.includes(p)) {
+  if (shellRoutesForClean.has(p)) {
     res.writeHead(200, { "content-type": MIME[".html"] });
     fs.createReadStream(path.join(PUBLIC, "index.html")).pipe(res);
     return;

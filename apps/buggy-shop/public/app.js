@@ -14,6 +14,7 @@ try {
   /* storage unavailable */
 }
 const bugsOn = () => {
+  if (document.querySelector('meta[name="bugs"][content="off"]')) return false;
   if (new URLSearchParams(location.search).get("bugs") === "off") return false;
   try {
     return sessionStorage.getItem("gremlin-bugs-off") !== "1";

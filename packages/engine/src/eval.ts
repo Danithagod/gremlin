@@ -1,8 +1,4 @@
-/**
- * `gremlin eval` (PRD 14.3): run against buggy-shop and score the findings against the
- * planted-bug manifest. Each planted bug names the detector expected to catch it, which
- * makes matching unambiguous.
- */
+/** PRD 14.3. Score the assertion that actually passed, never model-generated prose. */
 
 import { spawn } from "node:child_process";
 import fs from "node:fs";
@@ -35,20 +31,44 @@ export interface EvalReport {
   steps: number;
 }
 
+// These conditions describe buggy-shop only. Keep them out of the tester and its prompts.
+function matchesPlant(id: string, check: NonNullable<NonNullable<Finding["repro"]>["check"]>): boolean {
+  const { action, route, trail, message } = check;
+  const data = (check.data ?? {}) as Record<string, unknown>;
+  const path = new URL(route || "/", "http://localhost").pathname;
+  const endpoint = data.url ? new URL(String(data.url), "http://localhost").pathname : "";
+  const actions = trail.join("\n");
+  switch (id) {
+    case "B01": return path === "/" && /view details/i.test(action) && /tags/.test(message);
+    case "B02": return path === "/cart" && /quantity.*with 0$/i.test(action) && endpoint === "/api/cart" && data.status === 500;
+    case "B03": return path === "/cart" && /^click "apply coupon"$/i.test(action);
+    case "B04": return /view details/i.test(actions) && /close|escape/i.test(actions) && data.drifted === true;
+    case "B05": return /apply price filter/i.test(action) && Number(data.interactionMs) > 500;
+    case "B06": return path === "/" && data.viewport === "360x640";
+    case "B07": return path === "/checkout" && /place order/i.test(action) && /email.*invalid|email.*not-an-email/i.test(actions);
+    case "B08": return path === "/checkout" && /double-click.*place order/i.test(action) && /\/api\/orders/.test(String(data.request)) && Number(data.count) >= 2;
+    case "B09": return path === "/confirmation" && /keep shopping/i.test(action) && data.expected !== data.landed;
+    case "B10": return path === "/" && Number(data.brokenImages) > 0;
+    case "B11": return data.id === "button-name" && /id="fav"/.test(String(data.sample));
+    case "B12": return path === "/" && /search/i.test(action);
+    case "B13": return path === "/" && /category/i.test(actions) && Number(data.indicators) > 0;
+    case "B14": return endpoint === "/shipping" && data.status === 404 && /shipping/i.test(action);
+    default: return false;
+  }
+}
+
 export function scoreFindings(bugs: PlantedBug[], findings: Finding[]): { rows: EvalRow[]; unexpected: EvalReport["unexpected"] } {
+  const matchedIds = new Set<string>();
   const rows: EvalRow[] = bugs.map((bug) => {
-    const expected = bug.detector.split(",").map((d) => d.trim().toLowerCase());
-    // A finding matches when it is confirmed and its title/dedupe/actual mentions the
-    // detector that was supposed to catch this bug.
+    const expected = bug.detector.split(",").map((d) => d.trim());
     const match = findings.find((f) => {
-      if (f.status !== "confirmed") return false;
-      const haystack = `${f.title} ${f.actual} ${f.dedupeKey} ${(f.detectors ?? []).join(" ")}`.toLowerCase();
-      return expected.some((d) => haystack.includes(d));
+      if (matchedIds.has(f.id) || f.status !== "confirmed" || f.repro?.attempts !== 3 || f.repro.reproduced !== 3) return false;
+      const check = f.repro.check;
+      return check && expected.includes(check.detector) && matchesPlant(bug.id, check);
     });
+    if (match) matchedIds.add(match.id);
     return { bug, found: Boolean(match), by: match?.id ?? null, findingStatus: match?.status ?? null };
   });
-
-  const matchedIds = new Set(rows.map((r) => r.by).filter(Boolean) as string[]);
   const unexpected = findings
     .filter((f) => !matchedIds.has(f.id))
     .map((f) => ({ id: f.id, title: f.title, severity: f.severity, status: f.status }));
@@ -60,18 +80,20 @@ export function scoreFindings(bugs: PlantedBug[], findings: Finding[]): { rows: 
 export async function startShop(port = 4399): Promise<{ url: string; stop: () => void }> {
   const server = spawn(process.execPath, [path.join(process.cwd(), "apps", "buggy-shop", "server.mjs")], {
     env: { ...process.env, PORT: String(port), BUGS: "on" },
-    stdio: "ignore",
+    stdio: ["ignore", "pipe", "ignore"],
     windowsHide: true,
   });
-  // Wait for it to answer.
-  for (let i = 0; i < 50; i++) {
-    try {
-      const res = await fetch(`http://127.0.0.1:${port}/api/products`);
-      if (res.ok) break;
-    } catch {
-      /* not up yet */
-    }
-    await new Promise((r) => setTimeout(r, 100));
+  // Only run against the child we actually launched. Never adopt an existing listener.
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error("Demo startup timed out")), 8000);
+      server.once("error", (error) => { clearTimeout(timer); reject(error); });
+      server.once("exit", () => { clearTimeout(timer); reject(new Error("Demo failed to start. Check the configured port.")); });
+      server.stdout.once("data", () => { clearTimeout(timer); resolve(); });
+    });
+  } catch (error) {
+    server.kill();
+    throw error;
   }
   return { url: `http://127.0.0.1:${port}/`, stop: () => server.kill() };
 }
