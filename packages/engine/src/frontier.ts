@@ -14,7 +14,8 @@ export interface FrontierItem {
 /** Same control irrespective of its position in a repeated list: kind + role + name. */
 export function controlKey(action: Action): string {
   const locator = (action.payload as { locator?: { role?: string; name?: string; css?: string } } | null)?.locator;
-  return `${action.kind}|${locator?.role ?? ""}|${(locator?.name ?? action.label).toLowerCase()}`;
+  // Counts in names ("Cart, 3 items", "Saved (4)") change with state; the control is the same.
+  return `${action.kind}|${locator?.role ?? ""}|${(locator?.name ?? action.label).toLowerCase().replace(/\d+/g, "#")}`;
 }
 
 /** Actions taken on one screen before other screens compete on equal terms. */
@@ -40,6 +41,11 @@ export class Frontier {
     this.triedIds.add(action.id);
     const key = this.keyOf(action);
     this.triedKeys.set(key, (this.triedKeys.get(key) ?? 0) + 1);
+  }
+
+  /** Whether a control like this one (same key) has been performed anywhere in the run. */
+  tried(action: Action): boolean {
+    return (this.triedKeys.get(this.keyOf(action)) ?? 0) > 0;
   }
 
   private noveltyPenalty(action: Action): number {

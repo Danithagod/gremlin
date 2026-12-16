@@ -186,6 +186,8 @@ export interface WebActionPayload {
   url?: string;
   /** Path a link points to (for URL templates and coverage); the link is still clicked */
   linkPath?: string;
+  /** Set on collapsed disclosure controls (aria-expanded="false"): they reveal hidden UI */
+  opens?: boolean;
   /** Set on viewport-swing reloads, so the action replays at the same size */
   viewport?: { width: number; height: number };
   /** Set on chaos double-submit actions: two clicks dispatched back to back */

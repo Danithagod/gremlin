@@ -15,6 +15,8 @@ export interface ModelAdapter {
     user: string;
     maxTokens: number;
     timeoutMs: number;
+    /** OpenAI-style reasoning_effort; "none" turns reasoning off where the endpoint allows */
+    reasoningEffort?: "none";
     signal?: AbortSignal;
   }): Promise<{
     text: string;
@@ -152,10 +154,13 @@ export class GremlinBrain implements Brain {
         const user = previous && !truncated
           ? `${task.user}\n\nYour previous answer was rejected: ${previous.error}. Return valid JSON matching the schema.`
           : task.user;
+        // A model that reasoned past the cap once tends to do it again on the same prompt:
+        // the retry asks for the answer without reasoning (docs/spikes.md, reasoning effort).
+        const reasoningEffort = truncated ? "none" as const : undefined;
         truncated = false;
         try {
           const res = await this.adapter.complete({
-            system: redact(task.system), user: redact(user), maxTokens, timeoutMs,
+            system: redact(task.system), user: redact(user), maxTokens, timeoutMs, reasoningEffort,
             signal: this.cancellation.signal,
           });
           call.servedModel = res.servedModel ? redact(res.servedModel) : null;

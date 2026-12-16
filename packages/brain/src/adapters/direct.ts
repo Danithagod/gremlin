@@ -31,6 +31,7 @@ export function createDirectAdapter(env: NodeJS.ProcessEnv = process.env): Model
             ],
             max_tokens: req.maxTokens,
             temperature: 0.2,
+            ...(req.reasoningEffort ? { reasoning_effort: req.reasoningEffort } : {}),
           }),
         });
         if (!res.ok) {

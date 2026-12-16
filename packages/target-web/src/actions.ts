@@ -116,7 +116,9 @@ export function enumerateActions(facts: DomFacts, opts: EnumerateOptions): Actio
         kind: "click",
         label: `Click "${el.name || el.role}"`,
         risk,
-        payload: { locator: recipe, elementRole: el.role, submit: el.submit || undefined, inNav: el.inNav || undefined, linkPath: linkPath(el.href) },
+        payload: { locator: recipe, elementRole: el.role, submit: el.submit || undefined, inNav: el.inNav || undefined, linkPath: linkPath(el.href),
+          // aria-expanded="false": a collapsed control that reveals a menu, dialog or panel
+          opens: el.expanded === false || undefined },
       });
       return;
     }

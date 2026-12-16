@@ -105,16 +105,16 @@ describe("model call budget", () => {
   });
 
   it("retries a truncated answer once with double the cap and the same prompt", async () => {
-    const seen: { maxTokens: number; repaired: boolean }[] = [];
-    const brain = new GremlinBrain({ totalCalls: 100, adapter: adapter(async ({ maxTokens, user }) => {
-      seen.push({ maxTokens, repaired: user.includes("previous answer") });
+    const seen: { maxTokens: number; repaired: boolean; reasoningEffort?: string }[] = [];
+    const brain = new GremlinBrain({ totalCalls: 100, adapter: adapter(async ({ maxTokens, user, reasoningEffort }) => {
+      seen.push({ maxTokens, repaired: user.includes("previous answer"), ...(reasoningEffort ? { reasoningEffort } : {}) });
       return seen.length === 1
         ? { ...response('{"label":"Prod'), finishReason: "length", reasoningChars: 4000 }
         : { ...response(), finishReason: "stop" };
     }) });
     const answer = await brain.run({ ...task, maxTokens: 600 });
     expect(answer.ok).toBe(true);
-    expect(seen).toEqual([{ maxTokens: 600, repaired: false }, { maxTokens: 1200, repaired: false }]);
+    expect(seen).toEqual([{ maxTokens: 600, repaired: false }, { maxTokens: 1200, repaired: false, reasoningEffort: "none" }]);
     expect(brain.ledger()[0]!.error).toMatch(/truncated at 600 tokens/);
   });
 });
