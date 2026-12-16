@@ -75,7 +75,9 @@ export interface DomFacts {
 /** Runs in the page. Must be self-contained (no closures from Node). */
 const COLLECTOR = `
 (() => {
-  const INTERACTIVE = new Set(["button","link","textbox","searchbox","spinbutton","checkbox","radio","combobox","slider","switch","tab","menuitem","option","summary"]);
+  const INTERACTIVE = new Set(["button","link","textbox","searchbox","spinbutton","checkbox","radio","combobox","slider","switch","tab","menuitem","menuitemradio","menuitemcheckbox","option","summary"]);
+  // ARIA roles whose accessible name comes from their content when nothing else names them.
+  const NAME_FROM_CONTENT = new Set(["button","link","tab","menuitem","menuitemradio","menuitemcheckbox","option","radio","checkbox","switch","summary"]);
   const visible = (el) => {
     const r = el.getBoundingClientRect();
     if (r.width <= 0 || r.height <= 0) return false;
@@ -155,16 +157,19 @@ const COLLECTOR = `
   };
   const elements = [];
   const interactiveCandidates = document.querySelectorAll(
-    'a[href], button, input, select, textarea, summary, [role="button"], [role="link"], [role="tab"], [role="menuitem"], [role="checkbox"], [role="radio"], [role="switch"], [role="combobox"], [role="slider"], [contenteditable="true"], h1, h2, h3, h4, h5, h6, li'
+    'a[href], button, input, select, textarea, summary, [role="button"], [role="link"], [role="tab"], [role="menuitem"], [role="menuitemradio"], [role="menuitemcheckbox"], [role="option"], [role="checkbox"], [role="radio"], [role="switch"], [role="combobox"], [role="slider"], [contenteditable="true"], h1, h2, h3, h4, h5, h6, li'
   );
   let interactiveCount = 0;
   for (const el of interactiveCandidates) {
     if (!visible(el)) continue;
     const role = roleOf(el);
-    const isInteractive = INTERACTIVE.has(role) && role !== "option";
+    // Native <option>s are chosen through their <select>; ARIA options in a listbox are clicked.
+    const isInteractive = INTERACTIVE.has(role) && el.tagName !== "OPTION";
     if (isInteractive) interactiveCount++;
     // Headings and list items are named by their text (for screen labels and search terms).
-    const name = accName(el) || (role === "heading" || role === "listitem" ? (el.textContent || "").replace(/\s+/g, " ").trim().slice(0, 80) : "");
+    const name = accName(el) ||
+      (NAME_FROM_CONTENT.has(role) && el.getAttribute("role") ? String(el.innerText || el.textContent || "").replace(/\s+/g, " ").trim().slice(0, 80) : "") ||
+      (role === "heading" || role === "listitem" ? (el.textContent || "").replace(/\s+/g, " ").trim().slice(0, 80) : "");
     const r = el.getBoundingClientRect();
     const fact = {
       role,

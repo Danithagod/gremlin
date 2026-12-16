@@ -8,7 +8,7 @@ import type { Action, LocatorRecipe } from "@gremlin/core";
 import type { DomElementFact, DomFacts } from "./domfacts.js";
 import { classifyRisk } from "./risk.js";
 
-const CLICKABLE = new Set(["button", "link", "checkbox", "radio", "switch", "tab", "menuitem", "summary"]);
+const CLICKABLE = new Set(["button", "link", "checkbox", "radio", "switch", "tab", "menuitem", "menuitemradio", "menuitemcheckbox", "option", "summary"]);
 const FILLABLE = new Set(["textbox", "searchbox", "spinbutton"]);
 /**
  * A search term that should match something: a word from the screen's own headings or list
@@ -100,8 +100,16 @@ export function enumerateActions(facts: DomFacts, opts: EnumerateOptions): Actio
     out.push(action);
   };
 
+  // An open listbox can hold dozens of options (states, countries): keep the first, middle
+  // and last, as boundary values, instead of one action per option.
+  const optionIdx = facts.elements.flatMap((el, i) => (el.role === "option" && el.tag !== "option" ? [i] : []));
+  const keptOptions = new Set(optionIdx.length > 3
+    ? [optionIdx[0]!, optionIdx[Math.floor(optionIdx.length / 2)]!, optionIdx[optionIdx.length - 1]!]
+    : optionIdx);
+
   facts.elements.forEach((el, i) => {
     if (el.disabled || el.inputType === "password" || el.inputType === "file") return;
+    if (el.role === "option" && !keptOptions.has(i)) return;
     // Toasts and status messages vanish on their own; their controls are not the screen's.
     if (el.inLive || el.hidden) return;
     // A user cannot reach controls behind an open modal; neither should the gremlin.
@@ -134,6 +142,19 @@ export function enumerateActions(facts: DomFacts, opts: EnumerateOptions): Actio
           locator: recipe, value, elementRole: el.role,
           field: { name: el.name, inputType: el.inputType, role: el.role, required: el.required, min: el.min, max: el.max },
         },
+      });
+      return;
+    }
+
+    if (el.role === "combobox" && el.tag !== "select" && !el.inputType) {
+      // A custom select (an ARIA combobox button): clicking opens its listbox, whose
+      // options are then clickable controls of the next screen.
+      add({
+        id: actionId("click", recipe, el.name),
+        kind: "click",
+        label: `Open "${el.name || el.role}"`,
+        risk: "safe",
+        payload: { locator: recipe, elementRole: el.role, opens: true, inNav: el.inNav || undefined },
       });
       return;
     }
