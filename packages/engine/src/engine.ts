@@ -16,6 +16,7 @@ import { runSoak } from "./soak.js";
 import { StepLog } from "./steps.js";
 import { runFindingsPipeline } from "./pipeline.js";
 import { Oracle } from "./oracle.js";
+import { runExercise } from "./exercise.js";
 
 export interface EngineOptions {
   config: RunConfig;
@@ -137,7 +138,7 @@ export class Engine {
           budgets: config.budgets,
           startedAt: this.startedAt,
           // Leave room in the time budget for mission, chaos, soak, triage and verify.
-          deadlineAt: phaseEnd(config.modes.length === 1 ? 0.68 : 0.33),
+          deadlineAt: phaseEnd(config.modes.length === 1 ? 0.68 : 0.30),
           shouldStop: () => stopped() || (config.modes.length > 1 && this.count >= Math.ceil(config.budgets.steps * 0.53)),
           emit: (e) => this.emit(e),
           log: (m) => this.log(m),
@@ -174,7 +175,7 @@ export class Engine {
           maxStepsPerMission: Number(process.env.GREMLIN_MISSION_STEPS ?? 20),
           // Leave time to verify the discoveries; cold-cache mission steps take a few seconds each.
           shouldStop: () =>
-            stopped() || Date.now() >= phaseEnd(0.50),
+            stopped() || Date.now() >= phaseEnd(0.42),
           emit: (e) => this.emit(e),
           log: (m, level) => this.log(m, level),
           elapsed: () => Date.now() - this.startedAt,
@@ -185,6 +186,37 @@ export class Engine {
         this.log(
           `Mission finished: ${mission.missions} journey(s), ${mission.steps} step(s), ${mission.signals.length} signal(s)`,
         );
+      }
+
+      // Contract exercise (PRD v2 §10A.6): try each active contract at least twice, from
+      // different states. Runs only when the model has written properties.
+      if (oracle.checker.active().some((p) => p.kind !== "invariant") && !stopped()) {
+        this.emit({ type: "phase.changed", phase: "exercise" });
+        const ex = await runExercise({
+          target: checked,
+          graph: this.graph,
+          steps: this.steps,
+          oracle,
+          deadlineAt: phaseEnd(0.58),
+          shouldStop: () => stopped() || this.count >= Math.ceil(config.budgets.steps * 0.72),
+          emit: (e) => this.emit(e),
+          log: (m) => this.log(m),
+          beginTrail: () => this.steps.beginTrail(),
+          recordStep: (obs, action, surfaceId) =>
+            this.steps.add({
+              stepId: obs.stepId,
+              surfaceId,
+              afterSurfaceId: obs.after,
+              action,
+              durationMs: obs.durationMs,
+              settleMs: obs.settleMs,
+              interactionMs: obs.interactionMs ?? null,
+              signals: obs.signals,
+              writes: obs.writes,
+            }),
+        });
+        this.signals.push(...ex.signals);
+        this.log(`Exercise finished: ${ex.contracts} contract(s), ${ex.runs} run(s), ${ex.steps} step(s)`);
       }
 
       // Chaos: hostile variations on the screens found (PRD 9.7).
@@ -200,7 +232,7 @@ export class Engine {
           log: (m) => this.log(m),
           elapsed: () => Date.now() - this.startedAt,
           beginTrail: () => this.steps.beginTrail(),
-          deadlineAt: phaseEnd(0.64),
+          deadlineAt: phaseEnd(0.68),
           shouldStop: () => stopped() || (config.modes.includes("soak") && this.count >= Math.ceil(config.budgets.steps * 0.83)),
           recordStep: (obs, action, surfaceId) =>
             this.steps.add({
@@ -233,7 +265,7 @@ export class Engine {
           emit: (e) => this.emit(e),
           log: (m) => this.log(m),
           elapsed: () => Date.now() - this.startedAt,
-          deadlineAt: phaseEnd(0.72),
+          deadlineAt: phaseEnd(0.74),
           shouldStop: stopped,
         });
         soakLoops = soak.loopList;

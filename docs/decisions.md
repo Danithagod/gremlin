@@ -1019,3 +1019,22 @@ in run 1 before the repro fixes), but never more than one per run. What limits r
 is reach and variance, not the checker: each run reaches a different part of the shop's
 state space (two different items in the cart, a quantity of 2 or more, a typed maximum
 price followed by "Apply") in the time left after the detector phases.
+
+## 2026-12-16 — Agreed with Danish: shadcn shop, desktop target later, contract phase
+
+1. **A third demo app, `apps/market`**: a shadcn storefront (Vite, React, Tailwind v4,
+   Radix portals, sonner toasts, skeleton loading, seeded latency, per-session cart,
+   stock, promo, shipping and tax). It sits alongside buggy-shop, which stays the frozen
+   detector-set regression. Its 10 functional bugs (set M) are planted by a separate
+   agent and sealed: the tester's author does not read `apps/market` source or
+   `apps/market/functional.json` before the first measured eval, and that first run is
+   reported as the held-out number.
+2. **Desktop targets move from non-goal to a post-M6 milestone (M7)**: a Windows target
+   that reads the UI Automation tree into the same node format as ARIA snapshots, so
+   probes, properties, checker and adjudication carry over; tested on a small desktop app
+   we build, inside Windows Sandbox; Electron through Playwright. Screenshot-and-coordinate
+   computer use is only a fallback for apps without an accessibility tree. Checked on this
+   machine: UI Automation is reachable from PowerShell with nothing installed.
+3. **Contract-exercise phase**: after explore, each active contract is exercised at least
+   twice from different states (PRD §10A.6), with about 25% of run time taken from chaos
+   and soak. Detector recall is re-measured afterwards.

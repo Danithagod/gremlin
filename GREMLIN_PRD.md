@@ -94,7 +94,7 @@ The video has four required parts, in order: the problem, the walkthrough (inclu
 
 ### 3.2 Non-goals for the submission
 
-- Desktop apps, mobile apps, Flutter apps, browser extensions.
+- Mobile apps, Flutter apps, browser extensions. (Desktop apps moved to milestone M7, after M6, through the Windows UI Automation tree; see `docs/decisions.md`, 2026-12-16.)
 - Testing MCP servers or chat agents (designed for in section 22, not built).
 - Visual regression against stored baselines.
 - Cloud hosting, accounts, teams, CI integrations.
