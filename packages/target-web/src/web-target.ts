@@ -478,7 +478,7 @@ export class WebTarget implements Target {
     const after = await this.observe();
     await this.runA11yChecks();
 
-    const signals: Signal[] = this.detectors.drain(Date.now() - this.startAt);
+    const signals: Signal[] = this.detectors.drain(Date.now() - this.startAt, this.lastFullUrl);
     this.detectors.saveStep(stepDir);
     try {
       fs.writeFileSync(path.join(stepDir, "state-before.txt"), beforeSnapshot);

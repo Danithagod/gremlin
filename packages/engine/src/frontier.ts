@@ -18,6 +18,15 @@ export function controlKey(action: Action): string {
   return `${action.kind}|${locator?.role ?? ""}|${(locator?.name ?? action.label).toLowerCase().replace(/\d+/g, "#")}`;
 }
 
+/** Position of a control among identical copies (the nth "View details"), if it has one. */
+function rowIndex(action: Action): number | undefined {
+  const index = (action.payload as { locator?: { index?: number } } | null)?.locator?.index;
+  return typeof index === "number" ? index : undefined;
+}
+
+/** Distinct copies of one repeated control explored at full priority before novelty decays. */
+export const SAMPLED_COPIES = 3;
+
 /** Actions taken on one screen before other screens compete on equal terms. */
 export const STAY_ACTIONS = 8;
 
@@ -30,28 +39,46 @@ export class Frontier {
   private poppedOn = new Map<string, number>();
   /** Action ids performed anywhere in the run, and how often each control key was tried */
   private triedIds = new Set<string>();
-  private triedKeys = new Map<string, number>();
+  /** Per control key: the distinct action ids tried, and their row positions */
+  private triedKeys = new Map<string, Set<string>>();
+  private triedRows = new Map<string, number[]>();
 
   /**
    * Record a performed action. Global novelty (a crawler rule, not an app rule): an action
    * already performed on another screen, or a control repeated down a list whose first
-   * two copies were tried, is worth less than something never tried.
+   * SAMPLED_COPIES distinct copies were tried, is worth less than something never tried.
+   * Clicking the same copy again (a replay, another filter state) does not count twice.
    */
   markTried(action: Action): void {
     this.triedIds.add(action.id);
     const key = this.keyOf(action);
-    this.triedKeys.set(key, (this.triedKeys.get(key) ?? 0) + 1);
+    const ids = this.triedKeys.get(key) ?? new Set<string>();
+    if (!ids.has(action.id)) {
+      const row = rowIndex(action);
+      if (row !== undefined) this.triedRows.set(key, [...(this.triedRows.get(key) ?? []), row]);
+    }
+    ids.add(action.id);
+    this.triedKeys.set(key, ids);
   }
 
   /** Whether a control like this one (same key) has been performed anywhere in the run. */
   tried(action: Action): boolean {
-    return (this.triedKeys.get(this.keyOf(action)) ?? 0) > 0;
+    return (this.triedKeys.get(this.keyOf(action))?.size ?? 0) > 0;
   }
 
   private noveltyPenalty(action: Action): number {
-    let p = this.triedIds.has(action.id) ? 40 : 0;
-    const n = this.triedKeys.get(this.keyOf(action)) ?? 0;
-    if (n >= 2) p += 25 * Math.min(n - 1, 4);
+    const key = this.keyOf(action);
+    const n = this.triedKeys.get(key)?.size ?? 0;
+    let p = n >= SAMPLED_COPIES ? 25 * Math.min(n - SAMPLED_COPIES + 1, 4) : 0;
+    if (this.triedIds.has(action.id)) return p + 40;
+    // Spread the sample down a list (first, last, middle, ...) instead of its first rows:
+    // a copy far from every tried row is a little more novel than its neighbours.
+    const row = rowIndex(action);
+    const tried = this.triedRows.get(key);
+    if (row !== undefined && tried?.length) {
+      const gap = Math.min(...tried.map((t) => Math.abs(t - row)));
+      p -= Math.min(10, gap) + gap / 1000; // the fraction breaks ties toward the farthest row
+    }
     return p;
   }
 

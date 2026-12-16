@@ -40,3 +40,13 @@ describe("clusterSignals", () => {
     expect(exception?.stepIds).toEqual(["st_9"]);
   });
 });
+
+describe("screen-level signals", () => {
+  it("keeps an accessibility problem out of the 404 found on the same step", () => {
+    const clusters = clusterSignals([
+      sig("nav.404", "404 at /shipping", "st_4", 0.6),
+      sig("a11y.violation", "Accessibility (serious): <html> element must have a lang attribute", "st_4", 0.3),
+    ]);
+    expect(clusters).toHaveLength(2);
+  });
+});

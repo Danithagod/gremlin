@@ -236,3 +236,12 @@ export interface Target {
   close(): Promise<void>;
   clip?(stepId: string, outFile: string): Promise<boolean>;
 }
+
+/**
+ * Detectors that describe the screen a step landed on, not what the step did. A broken
+ * image or a missing label on a 404 page is its own problem, never a symptom of the 404,
+ * and its route is the screen it was seen on.
+ */
+export function isScreenLevel(detector: string): boolean {
+  return detector.startsWith("a11y.") || detector.startsWith("layout.");
+}

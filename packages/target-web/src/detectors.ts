@@ -1,7 +1,7 @@
 /** Page event detectors and per-step evidence (PRD 10, 13). */
 
 import { createHash, randomUUID } from "node:crypto";
-import { redact, redactDeep, type Category, type Signal } from "@gremlin/core";
+import { isScreenLevel, redact, redactDeep, type Category, type Signal } from "@gremlin/core";
 import type { Page } from "playwright";
 import fs from "node:fs";
 import path from "node:path";
@@ -184,14 +184,17 @@ export class DetectorHost {
     this.pending = [];
   }
 
-  drain(atMs: number): Signal[] {
+  /** `landedUrl`: the screen the step ended on, recorded as the route of screen-level signals. */
+  drain(atMs: number, landedUrl?: string): Signal[] {
     const out = this.pending.map((e) => ({
       id: `sig_${randomUUID().slice(0, 8)}`,
       detector: e.detector,
       category: e.category,
       weight: e.weight,
       message: e.message,
-      data: e.data ?? null,
+      data: landedUrl && isScreenLevel(e.detector) && e.data && typeof e.data === "object" && !("route" in e.data)
+        ? { ...(e.data as Record<string, unknown>), route: redact(landedUrl) }
+        : e.data ?? null,
       stepId: this.stepId,
       at: atMs,
     }));

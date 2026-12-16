@@ -1,7 +1,7 @@
 /** Signal clustering and deduplication (PRD 12.1, 12.3). Pure functions. */
 
 import { createHash } from "node:crypto";
-import type { Signal } from "@gremlin/core";
+import { isScreenLevel, type Signal } from "@gremlin/core";
 
 export interface SignalCluster {
   key: string;
@@ -42,7 +42,7 @@ export function clusterKey(signal: Signal): string {
  * thrown from five screens is one cluster). Two clusters that each occurred on only the
  * same single step are then merged, so one event with two symptoms stays one finding
  * without stealing a symptom that also occurs on other steps (e.g. a broken image that
- * shows up on every screen).
+ * shows up on every screen). Screen-level findings (isScreenLevel) never merge.
  */
 export function clusterSignals(signals: Signal[]): SignalCluster[] {
   const byKey = new Map<string, SignalCluster>();
@@ -69,7 +69,7 @@ export function clusterSignals(signals: Signal[]): SignalCluster[] {
   // several detectors, e.g. perf.slow-interaction + perf.long-task on the same clicks).
   const bySteps = new Map<string, SignalCluster>();
   for (const cluster of [...byKey.values()]) {
-    if (!cluster.stepIds.length || cluster.primaryDetector.startsWith("spec.")) continue;
+    if (!cluster.stepIds.length || cluster.primaryDetector.startsWith("spec.") || isScreenLevel(cluster.primaryDetector)) continue;
     const key = [...cluster.stepIds].sort().join("|");
     const host = bySteps.get(key);
     if (!host) {
