@@ -1,26 +1,35 @@
 // Buggy Shop frontend. Vanilla JS SPA on top of the small API in server.mjs.
-// Bugs marked Bnn are planted; ?bugs=off turns the planted ones off.
+// Bugs marked Bnn (detector set) and Fnn (functional set) are planted.
+// ?bugs=off turns all off; ?bugs=b or ?bugs=f keeps only that set.
 
 const view = document.getElementById("view");
 const dialog = document.getElementById("product-dialog");
 const cartCount = document.getElementById("cart-count");
 
-// ?bugs=off must survive SPA navigation (internal links drop the query string).
+// The bug mode must survive SPA navigation (internal links drop the query string).
+const BUG_MODES = ["on", "off", "b", "f"];
 try {
-  const bugsParam = new URLSearchParams(location.search).get("bugs");
-  if (bugsParam === "off") sessionStorage.setItem("gremlin-bugs-off", "1");
-  if (bugsParam === "on") sessionStorage.removeItem("gremlin-bugs-off");
+  const bugsParam = String(new URLSearchParams(location.search).get("bugs") || "").toLowerCase();
+  if (BUG_MODES.includes(bugsParam)) sessionStorage.setItem("gremlin-bugs-mode", bugsParam);
 } catch {
   /* storage unavailable */
 }
-const bugsOn = () => {
-  if (document.querySelector('meta[name="bugs"][content="off"]')) return false;
-  if (new URLSearchParams(location.search).get("bugs") === "off") return false;
+const bugMode = () => {
+  const meta = document.querySelector('meta[name="bugs"]')?.getAttribute("content");
+  if (meta && BUG_MODES.includes(meta)) return meta;
+  const param = String(new URLSearchParams(location.search).get("bugs") || "").toLowerCase();
+  if (BUG_MODES.includes(param)) return param;
   try {
-    return sessionStorage.getItem("gremlin-bugs-off") !== "1";
+    const stored = sessionStorage.getItem("gremlin-bugs-mode");
+    if (stored && BUG_MODES.includes(stored)) return stored;
   } catch {
-    return true;
+    /* storage unavailable */
   }
+  return "on";
+};
+const bugsOn = (set = "B") => {
+  const mode = bugMode();
+  return mode === "on" || mode === set.toLowerCase();
 };
 
 // With bugs off, the footer "Shipping" link must point at a page that exists (B14 fix).
@@ -35,7 +44,8 @@ const CATEGORIES = ["", "shoes", "home", "stationery", "outdoor", "clearance"];
 
 async function api(path, opts) {
   // The server reads ?bugs=off per request too (e.g. B02's quantity-zero 500).
-  const url = bugsOn() ? path : `${path}${path.includes("?") ? "&" : "?"}bugs=off`;
+  const mode = bugMode();
+  const url = mode === "on" ? path : `${path}${path.includes("?") ? "&" : "?"}bugs=${mode}`;
   const res = await fetch(url, {
     headers: { "content-type": "application/json" },
     ...opts,
@@ -233,6 +243,23 @@ async function renderCart() {
   for (const input of view.querySelectorAll("input.qty")) {
     input.addEventListener("change", async (e) => {
       const id = Number(input.closest("tr").dataset.id);
+      const qty = Number(e.target.value);
+      if (bugsOn("F") && qty > 0) {
+        // F07: the new quantity is shown but never sent to the server.
+        const row = input.closest("tr");
+        const price = Number(row.children[1].textContent.replace(/[^0-9.]/g, ""));
+        row.children[3].textContent = `$${price * qty}`;
+        let total = 0;
+        let count = 0;
+        for (const r of view.querySelectorAll("tbody tr")) {
+          const q = Number(r.querySelector("input.qty").value);
+          total += Number(r.children[1].textContent.replace(/[^0-9.]/g, "")) * q;
+          count += q;
+        }
+        view.querySelector("#cart-total").textContent = `$${total}`;
+        cartCount.textContent = String(count);
+        return;
+      }
       try {
         // B02: qty 0 makes the server throw a 500.
         await api("/api/cart", { method: "PATCH", body: { productId: id, qty: Number(e.target.value) } });
@@ -248,9 +275,14 @@ async function renderCart() {
   }
   for (const btn of view.querySelectorAll("button.remove")) {
     btn.addEventListener("click", async () => {
-      await api("/api/cart/remove", { method: "POST", body: { productId: Number(btn.dataset.id) } });
+      let target = Number(btn.dataset.id);
+      // F08: with two or more rows, Remove removes the row below the one clicked.
+      const below = btn.closest("tr").nextElementSibling;
+      if (bugsOn("F") && below) target = Number(below.dataset.id);
+      await api("/api/cart/remove", { method: "POST", body: { productId: target } });
       await renderCart();
-      await refreshCartCount();
+      // F02: the header count is not refreshed after a remove.
+      if (!bugsOn("F")) await refreshCartCount();
     });
   }
   const coupon = view.querySelector("#apply-coupon");
@@ -306,7 +338,11 @@ function renderConfirmation(order) {
   view.innerHTML = `
     <h1>Thank you!</h1>
     <p>Order <strong>${order.id}</strong> is confirmed. A receipt goes to ${order.email}.</p>
-    <p>Total: <strong>$${order.total}</strong></p>
+    <dl class="summary">
+      <dt>Items</dt><dd>$${order.itemsTotal}</dd>
+      <dt>Shipping</dt><dd>$${order.shipping}</dd>
+      <dt>Total</dt><dd><strong>$${order.total}</strong></dd>
+    </dl>
     <p><a href="/" data-link>Keep shopping</a></p>`;
 }
 

@@ -1,0 +1,36 @@
+{
+  "set": "F",
+  "app": "buggy-ledger",
+  "frozen": "2026-12-16",
+  "note": "Held-out functional bugs (PRD 17.2). Frozen: changes are recorded in docs/decisions.md. No string from this file or this app may appear in packages/ except packages/engine/src/eval.ts. Match rules are as in apps/buggy-shop/functional.json.",
+  "bugs": [
+    {
+      "id": "F09",
+      "description": "Balances do not sum to zero after an expense whose amount does not divide evenly is split (the rounding remainder is dropped)",
+      "route": "/",
+      "reach": "Add an expense of 100.00 split between three people",
+      "match": { "route": "/", "claim": "balance|net|zero|sum" }
+    },
+    {
+      "id": "F10",
+      "description": "Saving an edit to an expense adds a new expense and leaves the old one in place",
+      "route": "/",
+      "reach": "Press Edit on an expense, change the amount, press Save changes",
+      "match": { "route": "/", "claim": "count|number of|rows?|expenses?|duplicate|replace|updat|edit|same|total", "action": "save|edit" }
+    },
+    {
+      "id": "F11",
+      "description": "Filtering by a person also lists expenses that person was not part of (people are matched by first letter)",
+      "route": "/",
+      "reach": "Choose a person in 'Show expenses for'",
+      "match": { "route": "/", "claim": "filter|involv|part of|includ|selected|person|paid by|split" }
+    },
+    {
+      "id": "F12",
+      "description": "Deleting an expense removes it from the list but the total does not change",
+      "route": "/",
+      "reach": "Press Delete on an expense (requires --allow-destructive)",
+      "match": { "route": "/", "claim": "total|sum|amount", "action": "delete" }
+    }
+  ]
+}

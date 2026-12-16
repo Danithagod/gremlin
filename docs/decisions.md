@@ -878,3 +878,31 @@ It is not a proof that the app is correct. It is lightweight formal methods: an 
 specification, checked by runtime verification over every state Gremlin reaches, with
 search for counterexamples and machine-checked reproduction. Bounded by the states
 explored and by the quality of the properties. The README must say so.
+
+## 2026-12-16 (M6 step 1) — Held-out functional set F01–F12 frozen
+
+Committed before any probe or checker code exists (PRD §17.2, §19.8). Manifests:
+`apps/buggy-shop/functional.json` (F01–F08) and `apps/buggy-ledger/functional.json` (F09–F12).
+`spikes/fbugs-check.mjs` drives each bug through the UI with `?bugs=f` (must be wrong) and
+`?bugs=off` (must be right); all 12 pass.
+
+Choices made while building it, which differ slightly from the PRD's wording:
+
+- **Bug sets have their own switch.** `?bugs=` (and `BUGS=`) now takes `on` (default, both
+  sets), `off`, `b` (detector set only) or `f` (functional set only), in both apps. `off` and
+  `on` behave as before, so the existing B-set eval and clean-app check are unchanged.
+- **F03** compares prices as text, so with a maximum of 50 two items above it appear (129 and
+  210); with other maximums some items below it disappear. The PRD said "one item".
+- **F05** is case-sensitive matching on name and description. A lower-case product name
+  returns nothing unless the word also appears in lower case in a description.
+- **F06** needed something to compare: the confirmation page now shows Items, Shipping ($5)
+  and Total in every mode, and orders carry `itemsTotal` and `shipping`. The bug adds
+  shipping twice. This changes the clean app's confirmation page (a flat $5 shipping is now
+  charged); B09 is unaffected.
+- **F07** updates the row, total and header count on the page and never sends the PATCH
+  (for quantities above 0; quantity 0 still goes to the server so B02 is unchanged).
+- **buggy-ledger** ("Trip Ledger") runs on port 4329 with four people (Asha, Arjun, Ben,
+  Chen) and four seeded expenses that divide evenly, so F09 needs a new uneven expense.
+  The total on the page is the total of the expenses shown (it follows the filter), so
+  "total = sum of listed amounts" is true on the clean app. Delete is destructive by the
+  denylist; F12 needs `--allow-destructive`.

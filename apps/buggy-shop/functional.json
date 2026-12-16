@@ -1,0 +1,64 @@
+{
+  "set": "F",
+  "app": "buggy-shop",
+  "frozen": "2026-12-16",
+  "note": "Held-out functional bugs (PRD 17.2). Frozen: changes are recorded in docs/decisions.md. No string from this file may appear in packages/ except packages/engine/src/eval.ts. Match rules are for the eval only: a confirmed finding of category functional matches a bug when its failing step's route equals match.route, its property claim matches match.claim (case-insensitive regex), and, if match.action is set, the triggering action label matches match.action.",
+  "bugs": [
+    {
+      "id": "F01",
+      "description": "The cart total adds each line's unit price once, ignoring quantity, when a quantity is 2 or more",
+      "route": "/cart",
+      "reach": "Add the same product to the cart twice, open the cart",
+      "match": { "route": "/cart", "claim": "total|subtotal|sum", "notKinds": ["persists"] }
+    },
+    {
+      "id": "F02",
+      "description": "The cart count in the header does not go down when an item is removed",
+      "route": "/cart",
+      "reach": "Add a product, open the cart, press Remove",
+      "match": { "route": "/cart", "claim": "count|badge|header|number of items|items in (the )?cart|quantit" }
+    },
+    {
+      "id": "F03",
+      "description": "The price filter compares prices as text, so items above the chosen maximum still appear (and some below it are hidden)",
+      "route": "/",
+      "reach": "Enter a maximum price such as 50 and apply the price filter",
+      "match": { "route": "/", "claim": "price|max|cost" }
+    },
+    {
+      "id": "F04",
+      "description": "Filtering by one category also shows one product from a different category",
+      "route": "/",
+      "reach": "Choose a category in the category filter",
+      "match": { "route": "/", "claim": "categor" }
+    },
+    {
+      "id": "F05",
+      "description": "Search is case-sensitive: searching an existing product's name in lower case can return no results",
+      "route": "/",
+      "reach": "Type a product name in lower case into the search box",
+      "match": { "route": "/", "claim": "search|query|result|match" }
+    },
+    {
+      "id": "F06",
+      "description": "The order confirmation total adds shipping twice, so it differs from items plus shipping and from the cart total plus shipping",
+      "route": "/confirmation",
+      "reach": "Check out a nonempty cart and place the order",
+      "match": { "route": "/confirmation", "claim": "total|shipping|items|sum" }
+    },
+    {
+      "id": "F07",
+      "description": "Changing a quantity updates the page but is not saved: after a reload the old quantity is back",
+      "route": "/cart",
+      "reach": "Change a quantity to 3, then reload the cart",
+      "match": { "route": "/cart", "claim": "quantit|reload|persist|saved|kept|remain|still", "kinds": ["persists"] }
+    },
+    {
+      "id": "F08",
+      "description": "Remove on a cart row removes the row below it instead, when there are two or more rows",
+      "route": "/cart",
+      "reach": "Add two different products, open the cart, press Remove on the first row",
+      "match": { "route": "/cart", "claim": "remov|row|line|product|item|no longer|still", "action": "remove" }
+    }
+  ]
+}

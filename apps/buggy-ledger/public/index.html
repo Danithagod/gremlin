@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Trip Ledger</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <span class="brand">Trip Ledger</span>
+      <span class="muted">Shared expenses for the trip</span>
+    </header>
+
+    <main>
+      <section aria-labelledby="add-title" class="panel">
+        <h2 id="add-title">Add an expense</h2>
+        <form id="expense-form" class="form" novalidate>
+          <label>Description <input name="description" required maxlength="80" /></label>
+          <label>Amount ($) <input name="amount" type="number" min="0.01" step="0.01" required /></label>
+          <label>Paid by <select name="paidBy" id="paid-by"></select></label>
+          <fieldset>
+            <legend>Split between</legend>
+            <div id="split-options" class="checks"></div>
+          </fieldset>
+          <div class="row">
+            <button type="submit" class="primary" id="submit-expense">Add expense</button>
+            <button type="button" id="cancel-edit" hidden>Cancel edit</button>
+          </div>
+          <p id="form-error" class="error-text" role="alert" hidden></p>
+        </form>
+      </section>
+
+      <section aria-labelledby="list-title" class="panel">
+        <h2 id="list-title">Expenses</h2>
+        <label>Show expenses for <select id="filter-person"></select></label>
+        <table>
+          <thead>
+            <tr><th>Description</th><th>Amount</th><th>Paid by</th><th>Split between</th><th><span class="sr-only">Actions</span></th></tr>
+          </thead>
+          <tbody id="expense-rows"></tbody>
+        </table>
+        <p id="empty" class="muted" hidden>No expenses yet.</p>
+        <p class="total">Total: <strong id="total">$0.00</strong> <span class="muted" id="total-count"></span></p>
+      </section>
+
+      <section aria-labelledby="bal-title" class="panel">
+        <h2 id="bal-title">Balances (everyone)</h2>
+        <p class="muted">Positive means the group owes this person; negative means they owe the group.</p>
+        <ul id="balances" class="balances"></ul>
+      </section>
+    </main>
+
+    <script type="module" src="/app.js"></script>
+  </body>
+</html>

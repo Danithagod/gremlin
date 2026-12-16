@@ -1,6 +1,7 @@
 // buggy-shop: a small shop app with deliberately planted bugs (PRD 17).
 // One command: node server.mjs   (state resets on restart)
-// Bugs off: ?bugs=off on any page, or BUGS=off in the environment.
+// Bug sets: B (detector bugs, bugs.json) and F (functional bugs, functional.json).
+// ?bugs=off or BUGS=off turns all off; ?bugs=b / ?bugs=f keeps only that set; default is all on.
 import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
@@ -9,8 +10,11 @@ import { fileURLToPath } from "node:url";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(__dirname, "public");
 const PORT = Number(process.env.PORT || 4319);
-const BUGS_ENV_OFF = String(process.env.BUGS || "").toLowerCase() === "off";
+const BUG_MODES = new Set(["on", "off", "b", "f"]);
+const envMode = String(process.env.BUGS || "").toLowerCase();
+const BUGS_ENV_MODE = BUG_MODES.has(envMode) && envMode !== "on" ? envMode : null;
 
+const SHIPPING = 5;
 const products = JSON.parse(fs.readFileSync(path.join(__dirname, "products.json"), "utf8"));
 
 // In-memory state, reset on restart.
@@ -53,15 +57,21 @@ function readBody(req) {
   });
 }
 
-function bugsEnabled(url) {
-  if (BUGS_ENV_OFF) return false;
-  return url.searchParams.get("bugs") !== "off";
+function bugMode(url) {
+  if (BUGS_ENV_MODE) return BUGS_ENV_MODE;
+  const m = String(url.searchParams.get("bugs") || "on").toLowerCase();
+  return BUG_MODES.has(m) ? m : "on";
+}
+function bugsEnabled(url, set = "B") {
+  const mode = bugMode(url);
+  return mode === "on" || mode === set.toLowerCase();
 }
 
 const shellRoutesForClean = new Set(["/", "/cart", "/checkout", "/confirmation", "/about", "/contact"]);
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, `http://${req.headers.host}`);
-  const bugs = bugsEnabled(url);
+  const bugs = bugsEnabled(url, "B");
+  const fbugs = bugsEnabled(url, "F");
   const p = url.pathname;
 
   // ---- API ----
@@ -69,10 +79,23 @@ const server = http.createServer(async (req, res) => {
     const q = (url.searchParams.get("q") || "").toLowerCase();
     const category = url.searchParams.get("category") || "";
     const maxPrice = Number(url.searchParams.get("maxPrice") || 0);
+    const rawQ = url.searchParams.get("q") || "";
     let list = products;
-    if (q) list = list.filter((x) => x.name.toLowerCase().includes(q) || x.blurb.toLowerCase().includes(q));
-    if (category) list = list.filter((x) => x.category === category);
-    if (maxPrice) list = list.filter((x) => x.price <= maxPrice);
+    // F05: search compares case-sensitively.
+    if (q && fbugs) list = list.filter((x) => x.name.includes(rawQ) || x.blurb.includes(rawQ));
+    else if (q) list = list.filter((x) => x.name.toLowerCase().includes(q) || x.blurb.toLowerCase().includes(q));
+    if (category) {
+      const matches = list.filter((x) => x.category === category);
+      if (fbugs && matches.length) {
+        // F04: the category slice runs one product past the last match.
+        const after = list[list.indexOf(matches[matches.length - 1]) + 1];
+        if (after && after.category !== category) matches.push(after);
+      }
+      list = matches;
+    }
+    // F03: the price filter compares prices as text.
+    if (maxPrice && fbugs) list = list.filter((x) => String(x.price) <= String(maxPrice));
+    else if (maxPrice) list = list.filter((x) => x.price <= maxPrice);
     return sendJson(res, 200, { products: list });
   }
 
@@ -88,7 +111,8 @@ const server = http.createServer(async (req, res) => {
       const product = products.find((x) => x.id === line.productId);
       return { ...line, name: product?.name ?? "Unknown", price: product?.price ?? 0 };
     });
-    const total = lines.reduce((sum, l) => sum + l.price * l.qty, 0);
+    // F01: the cart total adds each line's unit price once, ignoring quantity.
+    const total = lines.reduce((sum, l) => sum + (fbugs ? l.price : l.price * l.qty), 0);
     return sendJson(res, 200, { lines, total });
   }
 
@@ -131,13 +155,17 @@ const server = http.createServer(async (req, res) => {
     const items = cart.map((line) => ({ ...line }));
     if (!bugs) cart = [];
     if (bugs) await new Promise((resolve) => setTimeout(resolve, 180));
+    const itemsTotal = items.reduce((sum, l) => sum + (products.find((x) => x.id === l.productId)?.price ?? 0) * l.qty, 0);
     const order = {
       id: `ORD-${1000 + orders.length + 1}`,
       email: body.email || "",
       name: body.name || "",
       address: body.address || "",
       lines: items,
-      total: items.reduce((sum, l) => sum + (products.find((x) => x.id === l.productId)?.price ?? 0) * l.qty, 0),
+      itemsTotal,
+      shipping: SHIPPING,
+      // F06: shipping is added twice to the order total.
+      total: itemsTotal + SHIPPING * (fbugs ? 2 : 1),
       at: new Date().toISOString(),
     };
     orders.push(order);
@@ -155,9 +183,9 @@ const server = http.createServer(async (req, res) => {
   let filePath = p === "/" ? path.join(PUBLIC, "index.html") : path.join(PUBLIC, p);
   if (!filePath.startsWith(PUBLIC)) return sendJson(res, 403, { error: "Forbidden" });
 
-  if (BUGS_ENV_OFF && (shellRoutesForClean.has(p) || p === "/index.html")) {
+  if (BUGS_ENV_MODE && (shellRoutesForClean.has(p) || p === "/index.html")) {
     res.writeHead(200, { "content-type": MIME[".html"] });
-    res.end(fs.readFileSync(path.join(PUBLIC, "index.html"), "utf8").replace("<head>", '<head><meta name="bugs" content="off">'));
+    res.end(fs.readFileSync(path.join(PUBLIC, "index.html"), "utf8").replace("<head>", `<head><meta name="bugs" content="${BUGS_ENV_MODE}">`));
     return;
   }
   if (fs.existsSync(filePath) && fs.statSync(filePath).isFile()) {
@@ -181,6 +209,6 @@ const server = http.createServer(async (req, res) => {
 });
 
 server.listen(PORT, "127.0.0.1", () => {
-  console.log(`buggy-shop running at http://127.0.0.1:${PORT}/  (bugs ${BUGS_ENV_OFF ? "OFF" : "ON"})`);
-  console.log(`  turn bugs off with ?bugs=off or BUGS=off node server.mjs`);
+  console.log(`buggy-shop running at http://127.0.0.1:${PORT}/  (bugs ${BUGS_ENV_MODE ? BUGS_ENV_MODE.toUpperCase() : "ON"})`);
+  console.log(`  turn bugs off with ?bugs=off or BUGS=off node server.mjs (b or f keeps one set)`);
 });
