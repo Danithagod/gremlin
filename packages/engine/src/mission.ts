@@ -197,6 +197,9 @@ export async function runMission(opts: MissionOptions): Promise<MissionResult> {
       current = afterSurface;
     }
 
+    if (ended === "stop-requested") {
+      opts.log(`Mission ${missionIndex + 1}: stopped after ${history.length} step(s) (phase time or stop request) — ${mission.goal}`, "warn");
+    }
     if (ended === "step-cap") {
       opts.log(`Mission ${missionIndex + 1}: hit the ${opts.maxStepsPerMission}-step cap — ${mission.goal}`, "warn");
     }
