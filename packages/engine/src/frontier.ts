@@ -17,11 +17,16 @@ export function controlKey(action: Action): string {
   return `${action.kind}|${locator?.role ?? ""}|${(locator?.name ?? action.label).toLowerCase()}`;
 }
 
+/** Actions taken on one screen before other screens compete on equal terms. */
+export const STAY_ACTIONS = 8;
+
 export class Frontier {
   /** Optional key that groups equivalent controls (e.g. links into one URL template). */
   constructor(private keyOf: (action: Action) => string = controlKey) {}
   private items: FrontierItem[] = [];
   private queued = new Set<string>();
+  /** Actions popped per surface: the stay-on-this-screen bonus ends after STAY_ACTIONS */
+  private poppedOn = new Map<string, number>();
   /** Action ids performed anywhere in the run, and how often each control key was tried */
   private triedIds = new Set<string>();
   private triedKeys = new Map<string, number>();
@@ -58,9 +63,12 @@ export class Frontier {
    */
   pop(currentSurfaceId?: string, bonus?: (item: FrontierItem) => number): FrontierItem | undefined {
     if (!this.items.length) return undefined;
+    // Finishing the current screen saves a reset-and-replay trip, but on a rich screen it
+    // starves every other page type: the bonus covers only the first STAY_ACTIONS actions.
+    const stay = (id: string) => (this.poppedOn.get(id) ?? 0) < STAY_ACTIONS;
     const score = (item: FrontierItem) =>
       item.priority - this.noveltyPenalty(item.action) + (bonus?.(item) ?? 0) +
-      (currentSurfaceId && item.surfaceId === currentSurfaceId ? 1000 : 0);
+      (currentSurfaceId && item.surfaceId === currentSurfaceId && stay(item.surfaceId) ? 1000 : 0);
     let best = 0;
     let bestScore = score(this.items[0]!);
     for (let i = 1; i < this.items.length; i++) {
@@ -71,6 +79,7 @@ export class Frontier {
       }
     }
     const [item] = this.items.splice(best, 1);
+    this.poppedOn.set(item!.surfaceId, (this.poppedOn.get(item!.surfaceId) ?? 0) + 1);
     this.queued.delete(`${item!.surfaceId}|${item!.action.id}`);
     return item;
   }

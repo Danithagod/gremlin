@@ -149,9 +149,14 @@ export async function runExplore(ctx: ExploreContext): Promise<ExploreResult> {
       break;
     }
 
-    const item = frontier.pop(currentSurface.id, ctx.searchBonus
-      ? (i) => ctx.searchBonus!(graph.node(i.surfaceId)?.url ?? "", i.action)
-      : undefined)!;
+    // Coverage first: a link to a page type no screen has shown yet outranks more of the
+    // same screen (PRD 9.6); the oracle adds its counterexample-search bonus (v2 §10A.6).
+    const visited = new Set(graph.nodesList().map((n) => templates.templateOf(n.url)));
+    const item = frontier.pop(currentSurface.id, (i) => {
+      const link = (i.action.payload as { linkPath?: string } | null)?.linkPath;
+      const fresh = link && !visited.has(templates.templateOf(link)) ? 60 : 0;
+      return fresh + (ctx.searchBonus?.(graph.node(i.surfaceId)?.url ?? "", i.action) ?? 0);
+    })!;
     if (item.depth >= budgets.maxDepth) continue;
 
     // Getting back to the surface we want to act on (PRD 9.6).
