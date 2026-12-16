@@ -796,3 +796,85 @@ wait for two consecutive stable snapshots (150 ms apart, up to 4.5 s) before cap
 `before`, and compare `after` with the same `snapshotState` helper. Added
 `packages/target-web/src/repro.test.ts` covering detector-specific assertions, network
 response polling, and the stable-snapshot logic (51 unit tests total).
+
+## 2026-12-16 — PIVOT (PRD v2.0): the model writes the oracle, code checks it
+
+Agreed with Danish after a review of the PRD against the goal "a fast Nexus model reviews
+the UI and finds broken functionality". The PRD now reads v2.0; the changes are in PRD
+§1, §2.3, §3.1, §3.3, §5, §6.3, §8, §9.9, §10A (new), §11, §12, §14.3, §17, §18.2,
+§19.7, §19.8 (new), §20, §21 and §23.
+
+### What we found
+
+1. **The model cannot originate a finding.** Every finding starts with a code detector.
+   Triage only rejects or rewords (`packages/engine/src/pipeline.ts:107-131`), and clusters
+   below the weight floor are made bugs without the model (`pipeline.ts:130`). The
+   model-off eval (`2026-12-16T11-09-37-753Z-5e8750`) scored 14/14 with zero model calls,
+   the same as the keyed runs. For a project judged on its use of Nexus, the model added
+   no recall.
+2. **There is no functional oracle.** The detectors see symptoms (exceptions, 5xx, 404,
+   dead clicks, overflow, slowness, leaks). A wrong subtotal, a filter that lets the wrong
+   items through, a quantity that is not saved, or a remove button that deletes the wrong
+   row throws nothing and is invisible. The benchmark could not show this: each planted
+   bug in `bugs.json` was chosen with a detector beside it, and the eval keys on that
+   detector.
+3. **14/14 is overfit to buggy-shop.** The entries above record about fifteen rounds of
+   "B0x missed, adjust a tactic". Shop knowledge leaked into the tester despite the rule in
+   `packages/engine/src/eval.ts`: the triage prompt names "Apply coupon" (B03,
+   `packages/brain/src/tasks.ts:134`); the propose-missions prompt spells out a shop
+   checkout (`tasks.ts:230`); the mission fallback is a hardcoded add-to-cart → checkout
+   script (`tasks.ts:273`); chaos, frontier, explore and soak boost shop labels
+   (`chaos.ts:82` `add to cart|buy now`, `chaos.ts:361` `keep shopping`, `frontier.ts:95`,
+   `soak.ts:142`).
+4. **The one model-driven mode mostly ran on the fallback.** `propose-missions` failed 2/2
+   in both the cold run (`2026-12-16T10-54-30-024Z-e92fff`) and the final warm run
+   (`2026-12-16T11-31-27-666Z-ed1780`): each attempt stopped at exactly 900 completion
+   tokens (`maxTokens: 900`, `packages/brain/src/gremlin-brain.ts:149`), the JSON was
+   truncated and parsed to null. The direct adapter reads only `message.content` and
+   ignores `finish_reason` and `reasoning_content` (`packages/brain/src/adapters/direct.ts:44`).
+   Across stored runs, 16 of 21 missions used the hardcoded journey. In the cold run 10 of
+   29 triage calls were rejected for a category outside the enum. A mission's "done" is
+   trusted and its success condition is never checked (`packages/engine/src/mission.ts:101`).
+5. **Speed is not used.** About 70 calls at about 1.5–2 s median in a 4.7-minute run; the
+   run is bound by browser settling and verification. A faster model would change nothing
+   visible.
+
+### What changes
+
+- **Principle 1 becomes "the model writes the oracle, code checks it".** For each screen
+  the model writes *probes* (named readings over the accessibility tree: the subtotal, the
+  cart rows with price and quantity, the badge count, the listed prices) and *properties*
+  over them: invariants (□P), action contracts ({pre} action {post} with `old()`
+  values), eventually-properties and persistence-across-reload. A small JSON property
+  language is evaluated by pure code in `packages/core` over recorded snapshots, so
+  checking is deterministic, free, and retroactive over the whole trace. PRD §10A.
+- **New Brain tasks:** `spec-surface` (probes and properties per new surface, grounded:
+  probes that do not resolve are rejected and repaired once), `judge-step` (for a
+  state-changing step no contract covers: was this right? returns a contract, which is
+  then checked), `adjudicate` (a violation with its counterexample: app bug or wrong
+  spec). `triage` stays for detector clusters.
+- **Violations go through the existing repro and 3× verification.** The generated script
+  replays the steps, captures the snapshot and evaluates the same property. A hallucinated
+  oracle cannot reach "confirmed" unless the app really violates the stated, checkable
+  claim in three fresh contexts, and `adjudicate` has to call it an app bug first.
+- **Missions verify their outcome** with postconditions instead of trusting "done".
+- **The benchmark gets a held-out functional set** (F01–F12, PRD §17): eight bugs in
+  buggy-shop and four in a second, different small app (`apps/buggy-ledger`). They are
+  written and committed *before* the checker is built, then frozen. No string from them
+  may appear in the engine or prompts. Recall is reported with the model on and off; the
+  difference is the measure of what Nexus contributes.
+- **Shop-specific strings come out of the engine and prompts**, enforced by a test that
+  greps `packages/` for demo-app labels.
+- **Quick fixes:** raise the completion cap per task and treat `finish_reason: "length"`
+  as a retryable failure; read `reasoning_content` only for diagnostics; map unknown
+  triage categories to the nearest known one instead of rejecting; low-weight clusters
+  stay candidates instead of becoming bugs automatically.
+- **Budget:** default model budget rises from 150 to 400 calls per run; calls run
+  concurrently with exploration (concurrency 8), and the ledger reports calls per minute.
+
+### What this is not
+
+It is not a proof that the app is correct. It is lightweight formal methods: an explicit
+specification, checked by runtime verification over every state Gremlin reaches, with
+search for counterexamples and machine-checked reproduction. Bounded by the states
+explored and by the quality of the properties. The README must say so.
