@@ -31,8 +31,8 @@ Built for the Fireworks Ultra-fast Buildathon (Indie track) on Nexus Auto with o
 ## Quick start
 
 ```bash
-pnpm install
-pnpm build
+bun install                              # Bun 1.3+ installs; Node 22+ runs everything
+bun run build
 node apps/buggy-shop/server.mjs          # demo app on http://127.0.0.1:4319
 node apps/cli/dist/index.js run http://127.0.0.1:4319/ --steps 120
 node apps/cli/dist/index.js studio       # http://127.0.0.1:4318

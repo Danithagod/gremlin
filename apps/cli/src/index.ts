@@ -169,7 +169,7 @@ program
     const studioDir = path.join(process.cwd(), "apps", "studio", "dist");
     const fontDir = path.join(process.cwd(), "apps", "studio", "public", "fonts");
     if (!fs.existsSync(studioDir)) {
-      console.warn("The Studio is not built yet. Run: pnpm --filter @gremlin/studio build");
+      console.warn("The Studio is not built yet. Run: bun run --filter @gremlin/studio build");
     }
     const { url } = await serveStudio(manager, { port, studioDir, fontDir });
     console.log(`Gremlin Studio at ${url}`);

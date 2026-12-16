@@ -883,117 +883,100 @@ GET  /artifacts/:runId/*            evidence files, read-only
 
 ## 16. Studio: design language and screens
 
-This section is a proposal for Danish to adjust. The builder implements it as written unless told otherwise, and implements it through tokens so that changing a decision is a one-line edit.
+Agreed with Danish on 2026-12-17 (direction D, layout v2; see `docs/decisions.md`). The values
+live in `apps/studio/src/index.css` as role-named tokens, and their source is the taste canvas
+in `taste/natural-neutral/`: changing a decision is a token edit.
 
-### 16.1 Concept: the hangar log
+### 16.1 Concept: natural neutral, concentric
 
-Gremlins come from aircraft maintenance folklore, so the Studio borrows from that world: the maintenance logbook, the flight recorder, and the coloured tags mechanics tie to parts. This gives the interface real structure to work with, because aviation parts tags already encode a verdict:
+The Studio is a calm instrument for watching an agent work. Warm greys, one sage accent, soft
+depth, and round surfaces that nest inside each other (board, card, inset, control), so the eye
+rests on the one thing that matters: the app under test and what the gremlin is doing to it.
+One colour carries meaning: a muted clay means "bug".
 
-- a **red tag** means unserviceable,
-- a **yellow tag** means it needs inspection or repair,
-- a **green tag** means serviceable.
+### 16.2 The two things on screen
 
-Findings are tags. Their colour is their state. The reviewer's job is to walk the hangar and re-tag.
-
-The interface is light, cool and matter-of-fact, like a clean hangar under daylight. This is a deliberate move away from the dark screen with a neon green accent that the name "Gremlin" would otherwise invite.
-
-### 16.2 The one bold element: the flight recorder
-
-A full-width strip along the bottom of the app records the entire run on one time axis, like a flight data recorder trace:
-
-- every step is a tick;
-- interaction latency is a line trace; in soak mode, heap and DOM size are traces too;
-- errors are red marks on the axis;
-- findings hang from the strip as small tags at the moment they occurred.
-
-Dragging along the strip scrubs the whole interface: the stage shows the screenshot for that moment and the inspector shows that step's evidence. During a live run the strip grows in real time. It is the first thing a viewer notices and the element the demo video should linger on. Everything else on screen stays quiet so the recorder can carry the personality.
+- **Activity**, the largest area: the screen the gremlin is on, in a browser frame, with the
+  action it is taking pinned at the top and its last few lines of commentary in a corner.
+  "Follow agent" keeps it on the newest step; picking a step or finding pins it there.
+- **Flight recorder**, a bottom widget that can be turned off: the whole run on one time
+  axis. Steps are ticks, latency is a trace (heap and DOM size too in soak), signals are clay
+  marks, findings hang from the strip as tags. Dragging it scrubs the activity area and the
+  right panel. Its on/off state is remembered.
 
 ### 16.3 Colour tokens
 
-| Token | Hex | Used for |
-|---|---|---|
-| `--hangar` | `#E7EAEC` | App background: cool pale aluminium |
-| `--panel` | `#F6F7F8` | Raised surfaces: rails, inspector, cards |
-| `--ink` | `#17233A` | Text and primary lines: logbook ink blue |
-| `--ink-soft` | `#5B6878` | Secondary text |
-| `--rivet` | `#B4BCC4` | Borders, dividers, axis ticks |
-| `--blueprint` | `#2447B8` | Interactive elements, links, focus rings, the state map |
-| `--tag-red` | `#C8281E` | Confirmed bugs, critical severity, error marks |
-| `--tag-yellow` | `#E3A917` | Needs review, flaky, warnings (as a fill, with ink text) |
-| `--tag-green` | `#2E7D4F` | Cleared, passed checks |
-| `--primer` | `#B9C24B` | The gremlin's own colour: brand mark and action overlays only |
+| Token | Light | Dark | Used for |
+|---|---|---|---|
+| `--background` | `#E9E8E4` | `#26252F` | App ground |
+| `--card` | `#FFFFFF` | `#363545` | Boards and cards |
+| `--paper` | `#F8F8F6` | `#2E2D3A` | Insets: the stage, selected rows, stat tiles |
+| `--muted` | `#F1EFEB` | `#3E3D4F` | Segmented controls, browser chrome |
+| `--foreground` | `#2A2826` | `#F1F0F7` | Text and strokes |
+| `--muted-foreground` | `#67635F` | `#C3C0D2` | Secondary text |
+| `--border` / `--input` | `#DEDCD7` / `#D9D7D2` | white 11% / 18% | 1.5px hairlines; `--ring` `#8B8784` when active |
+| `--primary` (sage) | `#9EA691` | `#C8F5D8` (mint) | The one accent: primary buttons, live state, cleared |
+| `--oat` | `#E2D9CA` | `#4D4A62` | The filled shape in icons, review tags, selected tiles |
+| `--destructive` (clay) | `#A85A3F` | `#E2805E` | Bugs only: tags, signal marks, the live dot |
 
-Rules:
-
-- Red, yellow and green are reserved for finding state and nothing else. No red buttons, no green success toasts.
-- `--primer` is the yellow-green of aircraft primer, the layer under the paint where a gremlin would live. It appears in exactly two places: the brand mark, and the ring drawn on the stage to show where the gremlin just acted (with an ink outline so it reads on any screenshot). It is never a status colour.
-- Yellow is a fill, never a text colour. Text on yellow is ink.
-- Check every text and background pair for a contrast ratio of at least 4.5:1 and adjust the hex values if any fail.
-- Name tokens by role, as above, so a dark "night shift" theme can be added later by redefining them.
+Rules: no saturated colour outside the clay; sage covers about 6% of a screen; text on sage is
+ink, never white, below 18px; check every text and ground pair for 4.5:1.
 
 ### 16.4 Typography
 
 | Role | Typeface | Notes |
 |---|---|---|
-| Interface and body | **B612** | Designed for aircraft cockpit displays, for legibility under stress. Regular and bold |
-| Evidence | **B612 Mono** | Console output, selectors, network entries, scripts. Used because this content is code, not as decoration |
-| Display | **Barlow Condensed**, semibold | Run titles, finding IDs, large counts. Reads like a stencilled placard |
+| Interface and body | **Mulish** (variable, self-hosted) | 400 body 14–16, 600–700 titles and labels |
+| Display | Mulish 500, uppercase | Launch and ledger headlines only, about 44–50px with 1.06 leading |
+| Evidence | **JetBrains Mono** (variable, self-hosted) | URLs, IDs, console, network, selectors |
 
-- Self-host the fonts so the demo works offline.
-- Scale (px): 12, 14, 16, 20, 28, 40. Body is 14 in dense panels and 16 in reading contexts such as a finding's description.
-- Sentence case everywhere. No all-caps labels. Finding IDs such as GR-014 are the only uppercase text.
-- Numbers in tables and the recorder axis use tabular figures.
-- Reading text is capped at about 72 characters per line.
+Small labels are Mulish 700, 11px, uppercase, tracking 0.04em. Numbers use tabular figures.
 
 ### 16.5 Shape, depth and motion
 
-- **Tags.** A finding is drawn as a parts tag: a rectangle with one clipped corner and a punched eyelet on the left edge, with a 4 px colour band for its state. Tags in the recorder hang from a thin line.
-- **Machined edges.** Controls have a 2 px radius. Panels have none. There are no blurred shadows; depth comes from a one-pixel rivet-coloured border and the step from `--hangar` to `--panel`.
-- **Inspection frame.** Screenshots sit in a frame with a thin border and small registration marks at the corners, so app screenshots are clearly separated from the Studio's own chrome.
-- **Spacing.** A 4 px base unit; common steps 4, 8, 12, 16, 24, 32.
-- **Motion, ambient.** One only: the recorder strip growing during a live run, with the newest tick easing in.
-- **Motion, in response to action.** Stamping a verdict presses a stamp onto the tag (about 180 ms: slight overshoot, a few degrees of rotation, then settle). Scrubbing the recorder cross-fades stage screenshots quickly.
-- Respect the reduced-motion preference: the stamp becomes an instant state change and the strip updates without easing.
-- Every interactive element has a visible keyboard focus ring in `--blueprint`.
+- **Concentric radii:** board 20, card 18, inset 14, control 10, checkbox 4.
+- **Depth:** one soft shadow (0 4px 14px at 8%); a stronger one for floating pills. No hard
+  offset shadows, no dashed rules.
+- **Icons:** drawn on a 24 grid with 2px round strokes and one shape filled with oat.
+- **Motion:** the recorder grows during a live run; the live dot pulses; a stamped verdict
+  settles in about 280 ms. Reduced motion turns these into instant state changes.
+- Every interactive element has a visible focus ring.
 
 ### 16.6 Layout
 
-The app is one window with a fixed frame. Content is left-aligned throughout.
-
 ```
-┌──────────────────────────────────────────────────────────────────────────────┐
-│ Gremlin   demo-shop.local        Explore  3:42 / 5:00     Steps 187/250      │
-│                                  Model calls 96/150                [Stop run] │
-├───────────────────┬────────────────────────────────────┬─────────────────────┤
-│ Findings          │ Stage                              │ Inspector           │
-│                   │ ┌────────────────────────────────┐ │                     │
-│ ◖ GR-014  red     │ │                                │ │ Step 187            │
-│   Cart total      │ │   screenshot of the app with   │ │ Click "Apply"       │
-│   shows NaN       │ │   a ring where the gremlin     │ │                     │
-│ ◖ GR-013  yellow  │ │   just acted                   │ │ Signals   Console   │
-│   Filter takes    │ │                                │ │ Network   Timing    │
-│   820 ms          │ └────────────────────────────────┘ │                     │
-│ ◖ GR-012  yellow  │ Products > Running shoes > Cart    │                     │
-│   …               │                                    │ │                     │
-├───────────────────┴────────────────────────────────────┴─────────────────────┤
-│ Flight recorder                                                              │
-│ latency  ▁▁▂▁▁▃▁▁▁▂▁▇▁▁▂▁▁▁▃▁▁▂▁▁▁▁▂▁▁▅▁▁▁▂▁▁▁▁▂▁▁▃▁▁                         │
-│ steps    ╵╵╵╵╵╵╵╵╵╵╵╵╵╵╵╵╵╵╵╵╵╵╵╵╵╵╵╵╵╵╵╵╵╵╵╵╵╵╵╵╵╵╵╵╵╵╵▌                        │
-│ findings        ◖12            ◖13                    ◖14                    │
-└──────────────────────────────────────────────────────────────────────────────┘
+┌ gremlin  host/path  [Live|Map|Loops|Ledger]          ● Verifying · 4:12 of 5:00  [Stop run] ◐ ┐
+├──────────────────────────────────────────────────────────────┬───────────────────────────────┤
+│ ● Live  Click "Place order"     [After|Before] [Follow] [Rec] │ [Bugs 3|Review 1|Cleared|Report]│
+│ ┌ localhost:4399/order/1043 ─────────────────────────────────┐│ BUG  GR-004             high  │
+│ │            ┌ Click "Place order" ┐                         ││ Cart count stays stale…      │
+│ │   screenshot of the app under test                         ││ Confirmed · functional · 4   │
+│ │ ┌ Agent ───────────────┐                                   ││ BUG  GR-003 …                │
+│ │ │ · Filled Email …     │                                   ││ (a selected finding opens    │
+│ │ └──────────────────────┘                                   ││  here, with Back)            │
+│ └────────────────────────────────────────────────────────────┘│                              │
+├──────────────────────────────────────────────────────────────┤                              │
+│ Flight recorder   latency · signal · finding      12 of 250 steps · live           [×]     │
+│ ▁▁▂▁▁▃▁▁▁▂▁▇▁▁▂▁▁▁▃▁▁▂▁▁▁▁▂▁▁▅▁▁▁▂▁▁▁▁▂▁▁▃▁▁                                                │
+└────────────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
-Column widths: findings rail 280 px, inspector 360 px, stage takes the rest. The recorder is 140 px tall and can expand to 280 px in soak mode to show more traces. Below 1100 px wide the inspector becomes a drawer. The Studio is a desktop tool; a phone layout is not required, but nothing should break down to 900 px.
+The top bar is 52px and holds the run's navigation, status and one primary action. The right
+panel is 380–420px with four tabs: **Bugs** (reproduced in fresh browsers, or stamped a bug),
+**Review** (unverified, flaky, not reproduced, needs info), **Cleared** (not a bug, duplicate)
+and **Report** (counts, precision by detector, pages covered, export). A selected finding or
+step opens inside the panel, with Back (or Esc) to the list. Below 1024px the panel stacks
+under the activity area.
 
 ### 16.7 Screens
 
 1. **Launch.** A single form: URL, modes as toggles, budgets as three numeric fields with sensible defaults, authentication file, and one button, "Release gremlin". Below it, recent runs as a plain list. An empty state says what to do: "Enter the URL of an app you own to start a run."
-2. **Live run.** The layout above. The stage shows the latest step; the findings rail fills in as triage produces candidates (grey until verified); the recorder grows. The only primary control is "Stop run".
-3. **Review.** The same layout after the run. The findings rail gains filters by state and severity. Selecting a finding moves the recorder to its moment, shows before and after on the stage with a toggle, and shows the inspector's finding view: expected, actual, steps to reproduce, verification result ("Reproduced 3 of 3"), evidence tabs, and the verdict actions "Confirm bug", "Clear", "Mark duplicate", "Needs info".
-4. **Map.** The state graph drawn as a blueprint: surfaces as labelled nodes, actions as edges, on a faint grid in `--blueprint`. Nodes with findings carry a tag. Selecting a node shows its screenshot.
-5. **Degradation.** One small chart per soak loop per metric, with the fitted line and the growth figure stated in words: "Heap grew 38% over 30 repetitions." Charts that crossed a threshold carry a tag.
+2. **Live run.** The layout above. The activity area follows the newest step; the Bugs and Review tabs fill in as triage produces candidates; the recorder grows. The only primary control is "Stop run".
+3. **Review.** The same layout after the run; the primary action becomes "Export report". The lists filter by severity. Selecting a finding moves the recorder to its moment, shows before and after in the activity area with a toggle, and opens the finding view in the right panel: expected, actual, steps to reproduce, verification result ("Reproduced 3 of 3"), evidence tabs, and the verdict actions "Confirm bug", "Clear", "Mark duplicate", "Needs info".
+4. **Map.** The state graph: surfaces as labelled nodes, actions as edges, on a faint dot grid. Nodes with findings carry a tag. Selecting a node shows its screenshot.
+5. **Loops (degradation).** One small chart per soak loop per metric, with the fitted line and the growth figure stated in words: "Heap grew 38% over 30 repetitions." Charts that crossed a threshold carry a tag.
 6. **Model ledger.** A table of model calls with task, served model, tokens, latency and tokens per second, and a summary row: calls by model, share served by each open model, median tokens per second, cache hit rate. This screen is the evidence of how Gremlin uses Nexus Auto.
-7. **Static report.** A single HTML file styled as a dossier with the same tokens: summary, coverage numbers, findings in rank order with embedded evidence and steps, the list of actions deliberately not exercised, and the run configuration.
+7. **Static report.** A single HTML file with the same tokens: summary, coverage numbers, findings in rank order with embedded evidence and steps, the list of actions deliberately not exercised, and the run configuration.
 
 ### 16.8 Voice
 
@@ -1096,7 +1079,7 @@ buggy-ledger has no detector-set bugs. It also serves as one of the two real-wor
 |---|---|---|
 | Language | TypeScript, strict mode | One language across engine, server and UI |
 | Runtime | Node.js 22 or later | Already required by the Nexus CLI |
-| Workspace | pnpm workspaces | Simple monorepo |
+| Workspace | Bun workspaces (package manager and script runner; Node stays the runtime) | Fast installs, one lockfile (`bun.lock`) |
 | Browser automation | Playwright (library), Chromium | Recording, tracing, DevTools protocol access |
 | Accessibility checks | axe-core with its Playwright integration | Standard rule set |
 | Schemas | Zod, with JSON Schema generated from it | One definition for validation and prompts |
@@ -1106,7 +1089,7 @@ buggy-ledger has no detector-set bugs. It also serves as one of the two real-wor
 | Storage | JSON and JSONL files | No native dependencies, works on Windows, easy to inspect |
 | Tests | Vitest for units, Gremlin against buggy-shop for integration | |
 
-Avoid native modules. The machine may be Windows with Git Bash: use `node:path` for every path, never shell-specific commands in scripts, and test `pnpm` scripts there.
+Avoid native modules. The machine may be Windows with Git Bash: use `node:path` for every path, never shell-specific commands in scripts, and test `bun run` scripts there.
 
 ### 18.2 Layout
 
@@ -1115,7 +1098,7 @@ gremlin/
   GREMLIN_PRD.md            this file
   README.md                 what it is, how to run, results, disclosures
   AGENTS.md                 short working rules for the coding agent (from section 25)
-  package.json, pnpm-workspace.yaml, tsconfig.base.json
+  package.json (workspaces), bun.lock, bunfig.toml, tsconfig.base.json
   packages/
     core/                   types, events, schemas, fingerprinting, store
     target-web/             Playwright target, detectors, recorder, chaos tactics

@@ -14,7 +14,7 @@ const DEFAULT_MODE = normMode(process.env.BUGS) ?? "on";
 
 if (!fs.existsSync(path.join(DIST, "index.html"))) {
   process.stderr.write(
-    `market: ${DIST} is missing. Build the client first: pnpm --filter @gremlin/market build\n`,
+    `market: ${DIST} is missing. Build the client first: bun run --filter @gremlin/market build\n`,
   );
   process.exit(1);
 }

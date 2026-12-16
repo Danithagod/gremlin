@@ -147,7 +147,7 @@ export function createApp(manager: RunManager, opts: { studioDir?: string; fontD
     app.get("*", (c) => {
       const index = path.join(opts.studioDir!, "index.html");
       if (fs.existsSync(index)) return c.html(fs.readFileSync(index, "utf8"));
-      return c.text("The Studio is not built. Run: pnpm --filter @gremlin/studio build", 500);
+      return c.text("The Studio is not built. Run: bun run --filter @gremlin/studio build", 500);
     });
   }
 

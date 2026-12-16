@@ -1,6 +1,6 @@
 # Review checklist
 
-Each checkpoint requires pnpm test, pnpm build and the Studio type check. Review against the criteria below before accepting a result.
+Each checkpoint requires bun run test, bun run build and the Studio type check. Review against the criteria below before accepting a result.
 
 - [ ] 1. Core and target-web protect evidence, limit navigation, collect artifacts and record skipped actions. Check redaction and a local recording.
 - [ ] 2. Brain enforces limits through retries and overlapping calls. Test mock success, failure, cache and fallback.

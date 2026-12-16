@@ -1116,3 +1116,47 @@ below decide whether it stays.
    were drawn on the same run screen (A Black Box, B Proof Sheet, C Mischief); the
    chosen one will be implemented through tokens across every Studio component, and
    §16 updated to match.
+
+## 2026-12-17 — Studio brand and layout chosen (agreed with Danish)
+
+- **Brand: direction D, "natural neutral, concentric"**, from Danish's three references: the
+  dashboard for round nested layout, the Natural Neutral sheet for colour, type and icons
+  (extracted with the extract-taste skill into `taste/natural-neutral/`), and the dark tile of
+  the dark reference for dark mode. PRD §16.1–16.6 rewritten to match; tokens in
+  `apps/studio/src/index.css`. Fonts are Mulish and JetBrains Mono, self-hosted via
+  `@fontsource-variable`.
+- **Layout v2**, from Danish's comments on the canvas: the activity area (screen plus agent)
+  is the largest thing; findings move to one right panel with Bugs / Review / Cleared /
+  Report tabs; the flight recorder is a bottom widget that can be turned off; the top bar is
+  slimmed to 52px and carries the run's navigation, status and actions.
+- Not yet restyled: the static HTML report (`packages/engine/src/report.ts`) still uses the
+  old look.
+
+## 2026-12-17 — buggy-shop regression after the crawler fixes, and its causes
+
+measure-2 (B ×3) scored 7, 5, 6 of 14, against 9–12 before the Thimbleoak crawler fixes.
+Read from the run events, not guessed:
+
+1. **Repeated row controls were starved.** Coverage-first explore caps the stay bonus at 8
+   actions, so "View details" ×13 competed with new screens; the novelty penalty counted
+   clicks, so replays of the same row looked like many tries. Runs opened 3 distinct rows of
+   13 (old runs: 13). Now: novelty counts distinct copies, 3 copies run at full priority,
+   picked spread out (first, last, middle) like listbox options.
+2. **An a11y violation was merged into the 404 finding.** Clusters that fire on exactly the
+   same single step merge; a missing `lang` on the 404 page joined the 404. a11y.* and
+   layout.* signals describe the screen, not the action, and no longer merge.
+3. **A broken image took the 404 route.** It was first seen after "Back to the shop" from
+   /shipping, and the finding's route was the step's start screen. Screen-level signals now
+   record the URL of the screen they were seen on.
+
+## 2026-12-17 — Bun replaces pnpm (Danish's request)
+
+- **Bun 1.3 is the package manager and script runner**: `bun install`, `bun run build`,
+  `bun run test`. Workspaces moved from `pnpm-workspace.yaml` to `package.json`
+  (`packages/*`, `apps/*`); `bun.lock` replaces `pnpm-lock.yaml` (migrated, so resolved
+  versions did not change). `bunfig.toml` sets the isolated linker, the strict layout pnpm had.
+- **Node stays the runtime** for the CLI, the server, Playwright and Vitest: Playwright's test
+  runner is not supported under Bun, and keyed runs use `node --env-file=.env`. Bun runs
+  package scripts with Node because their bins have Node shebangs.
+- `playwright` added as a root dev dependency: the spikes import it from the repo root, and
+  the isolated layout no longer exposes a dependency of `packages/target-web` there.
