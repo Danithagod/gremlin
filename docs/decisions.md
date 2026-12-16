@@ -1073,3 +1073,37 @@ Why it found nothing, from the run log (not from the app's source):
 The detector side reported accessibility findings on the clean app (radios and
 checkboxes without accessible names, confirmed 3/3). They may be real defects of the
 app; not checked against its source.
+
+## 2026-12-16 — Crawler fixes for a component-library app (Thimbleoak)
+
+Each change is a general crawler rule; none reads or names the app's bugs. Single market
+runs after each change (bugs on, keyed), by how far the crawl got:
+
+| Change | Reached | Mission |
+|---|---|---|
+| URL templates (`/product/:slug`), live regions ignored | `/`, one product, `/saved` | add to cart |
+| Coverage first: unseen page types +60, stay bonus capped at 8 actions | + `/account` | stuck on variant radio |
+| Names follow layout (`innerText`), replays open known URLs directly | same | add to cart, then the model reasoned past its cap |
+| Guidance in the background; truncated answers retried without reasoning; disclosure controls (`aria-expanded=false`) get the coverage bonus; digits ignored in control keys | same | add to cart |
+| Controls inside `aria-hidden`/`inert` skipped (behind a modal) | + `/cart`, `/checkout` | stuck on the State select |
+| ARIA comboboxes and listbox options, name from content | same | ran out of phase time mid-checkout |
+
+Notes on the less obvious ones:
+- **URL templates.** Three or more sibling links that differ only in their last segment
+  become one page type; root-level pages are never grouped. Template instances share a
+  fingerprint built from roles only, and properties are scoped to the template.
+- **`innerText` names.** `textContent` glued block-level children ("5.5 qt$159.00"), so
+  the role locator matched nothing; Playwright's accessible name has the space.
+- **Truncation retry.** On the second truncation the model had written 25k characters of
+  reasoning and no answer. The retry now sends `reasoning_effort: "none"` (accepted by
+  Nexus, see spikes.md) instead of only doubling the cap.
+- **`aria-hidden`.** With the account menu open, the rest of the page is `aria-hidden`.
+  The cart button was clicked there (which only closes the menu), counted as tried, and
+  never clicked again from a plain screen.
+- **Listbox options.** Only the first, middle and last option of an open listbox become
+  actions (51 states otherwise).
+
+**Phase split changed** to explore 0.30 / mission 0.55 / exercise 0.60 / chaos 0.70 /
+soak 0.76. A full purchase is about 16 mission steps at ~4 s each; the 42 s mission phase
+ended it mid-checkout. Exercise drops to 5% of the run until the repeated measurements
+below decide whether it stays.
