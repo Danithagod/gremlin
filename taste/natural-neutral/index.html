@@ -1,0 +1,306 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Taste · Natural neutral design-system sheet</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Mulish:wght@400;500;600;700&display=swap">
+<style>
+  :root { --canvas: #e9e9ec; --canvas-ink: #6e6e73; }
+  :root {
+    --taste-ground: #e9e8e4;
+    --taste-board: #f8f8f6;
+    --taste-card: #ffffff;
+    --taste-ink: #2a2826;
+    --taste-ink-soft: #77736e;
+    --taste-ink-faint: #a7a5a1;
+    --taste-line: #d9d7d2;
+    --taste-sage: #9ea691;
+    --taste-beige: #e2d9ca;
+    --taste-linen: #e8e1d7;
+    --taste-sans: 'Mulish', system-ui, sans-serif;
+    --taste-shadow: 0 4px 14px rgba(60, 55, 45, .10);
+  }
+</style>
+<script src="canvas.js"></script>
+</head>
+<body>
+<!--
+TASTE · NATURAL NEUTRAL
+Source:   design-system sheet image, 1200×2150, placed by Danish on the Gremlin Studio brand canvas · captured 2026-12-16
+          source.png is the reference: not committed, remove it before sharing
+Scale:    the sheet is read at 1.5× (1200 px board ≈ 800 css px); every value below is divided by 1.5. Values marked ≈ are read by eye.
+Feels:    calm, airy, warm-neutral; soft daylight on paper; colour only from muted sage and beige, never loud
+Rules:    - Ink #2a2826 / #77736e / #a7a5a1 on white #fff cards over a #e9e8e4 wall; warm greys only, never blue-grey or #000
+          - Mulish: display 500 ≈ 50/54 uppercase, tracking 0; labels 700 15/18 uppercase; body 400 14/16 ≈; controls 400 16
+          - Radii step down 4 px as they nest: board 20 → card 18 → inner swatch 14 → control 10 → checkbox 4
+          - Borders 1.5px #d9d7d2 at rest, #8b8784 when active or secondary; only floating cards cast 0 4px 14px rgb(60 55 45 / .1)
+          - Icons on a 24 grid: 2px warm-grey #78716d stroke, round caps and joins; one shape filled #e2d9ca, never a second hue
+          - Sage #9ea691 ≈ 6% of the page: primary fill, checked state and picture tiles only; everything else neutral
+Swaps:    the sheet's sans read as Mulish by its letterforms (round R bowl, spurless G, single-storey a): used as is, free licence
+Avoid:    white text on sage below 18 px (2.4:1), saturated colour, hard or dark shadows, dark grounds, borders heavier than 1.5px
+-->
+
+<template id="source" data-name="Source · design-system sheet, 1200×2150 (reference only)" data-w="420">
+  <style>
+    :host { display: block; background: var(--taste-ground); font: 12px/16px var(--taste-sans); color: var(--taste-ink-soft); }
+    .wrap { padding: 20px; display: grid; gap: 10px; }
+    img { width: 100%; height: auto; display: block; border-radius: 6px; }
+  </style>
+  <div class="wrap">
+    <img src="source.png" alt="The reference sheet: four swatch cards, a navigation bar, buttons, fields, a card and an icon grid on a sunlit wall">
+    <span>source.png · 1200×2150 · Danish's reference, kept for comparison only</span>
+  </div>
+</template>
+
+<template id="palette" data-name="Palette · white board on a warm wall, sage and beige" data-w="640">
+  <style>
+    :host { display: block; background: var(--taste-board); color: var(--taste-ink); font: 13px/18px var(--taste-sans); }
+    .wrap { padding: 28px; }
+    .strip { display: flex; height: 120px; border-radius: 14px; overflow: hidden; box-shadow: var(--taste-shadow); }
+    .keys { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; margin-top: 22px; }
+    .keys i { display: block; width: 100%; height: 22px; border-radius: 6px; margin-bottom: 8px; outline: 1px solid var(--taste-line); }
+    .role { color: var(--taste-ink-soft); }
+  </style>
+  <div class="wrap">
+    <div class="strip">
+      <div style="flex:57;background:#fcfcfc"></div><div style="flex:28;background:#dbdad5"></div><div style="flex:7;background:#eeedeb"></div><div style="flex:3.5;background:#9ea691"></div><div style="flex:1.5;background:#e2d9ca"></div><div style="flex:1.5;background:#e8e1d7"></div><div style="flex:1;background:#78716d"></div><div style="flex:.8;background:#2a2826"></div>
+    </div>
+    <div class="keys">
+      <div><i style="background:#fcfcfc"></i>#FCFCFC<div class="role">board and cards · 57%</div></div>
+      <div><i style="background:#dbdad5"></i>#DBDAD5<div class="role">wall in shadow · 28%</div></div>
+      <div><i style="background:#eeedeb"></i>#EEEDEB<div class="role">sunlit wall, filled field · 7%</div></div>
+      <div><i style="background:#9ea691"></i>#9EA691<div class="role">sage · primary, checked, picture tile</div></div>
+      <div><i style="background:#e2d9ca"></i>#E2D9CA<div class="role">beige · icon fill, quiet tile</div></div>
+      <div><i style="background:#e8e1d7"></i>#E8E1D7<div class="role">linen · second swatch</div></div>
+      <div><i style="background:#78716d"></i>#78716D<div class="role">warm grey · icons, secondary</div></div>
+      <div><i style="background:#2a2826"></i>#2A2826<div class="role">ink · headings, body</div></div>
+    </div>
+  </div>
+</template>
+
+<template id="fonts" data-name="Fonts · Mulish, four weights" data-w="560">
+  <style>
+    :host { display: block; background: var(--taste-card); color: var(--taste-ink); font-family: var(--taste-sans); }
+    .card { padding: 28px; display: grid; grid-template-columns: auto 1fr; gap: 6px 28px; align-items: end; }
+    .aa { font-size: 116px; line-height: .8; font-weight: 500; }
+    .set { font-size: 15px; line-height: 22px; color: var(--taste-ink-soft); word-break: break-all; }
+    .weights { grid-column: 1 / -1; margin-top: 22px; border-top: 1.5px solid var(--taste-line); }
+    .weights div { display: flex; justify-content: space-between; align-items: baseline; padding: 10px 0; border-bottom: 1.5px solid var(--taste-line); font-size: 22px; }
+    .weights span { font-size: 12px; font-weight: 400; color: var(--taste-ink-soft); }
+    .name { grid-column: 1 / -1; margin-top: 14px; font-size: 13px; color: var(--taste-ink-soft); }
+  </style>
+  <div class="card">
+    <div class="aa">Aa</div>
+    <div class="set">ABCDEFGHIJKLMNOPQRSTUVWXYZ abcdefghijklmnopqrstuvwxyz 0123456789</div>
+    <div class="weights">
+      <div style="font-weight:700;text-transform:uppercase;font-size:18px">Warm stone <span>700 · uppercase labels</span></div>
+      <div style="font-weight:600">Morning studio <span>600 · emphasis</span></div>
+      <div style="font-weight:500">Quiet materials <span>500 · display, card titles</span></div>
+      <div style="font-weight:400">Linen on a pale wall <span>400 · body, controls, nav</span></div>
+    </div>
+    <div class="name">Mulish (Google Fonts, free licence); read from the sheet's letterforms</div>
+  </div>
+</template>
+
+<template id="type-scale" data-name="Type scale · display to caption" data-w="720">
+  <style>
+    :host { display: block; background: var(--taste-card); color: var(--taste-ink); font-family: var(--taste-sans); }
+    .row { display: grid; grid-template-columns: 1fr 210px; align-items: baseline; gap: 24px; padding: 14px 28px; border-top: 1.5px solid var(--taste-line); }
+    .row:first-child { border-top: 0; padding-top: 28px; }
+    .row:last-child { padding-bottom: 28px; }
+    .label { font-size: 12px; line-height: 16px; color: var(--taste-ink-soft); font-variant-numeric: tabular-nums; }
+  </style>
+  <div class="row"><span style="font: 500 50px/54px var(--taste-sans); text-transform: uppercase">Quiet rooms</span><span class="label">display · 500 · ≈50/54 · 0 · uppercase</span></div>
+  <div class="row"><span style="font: 400 21px/26px var(--taste-sans)">A shelf by the window</span><span class="label">card title · 400 · ≈21/26 · 0</span></div>
+  <div class="row"><span style="font: 400 16px/20px var(--taste-sans)">Bedroom · Kitchen · Garden</span><span class="label">nav and controls · 400 · 16/20 · 0</span></div>
+  <div class="row"><span style="font: 700 15px/18px var(--taste-sans); text-transform: uppercase">Oat linen</span><span class="label">swatch name · 700 · 15/18 · uppercase</span></div>
+  <div class="row"><span style="font: 400 14px/16px var(--taste-sans)">Raw cotton, washed twice, dried in the afternoon sun.</span><span class="label">body · 400 · ≈14/16 · 0</span></div>
+  <div class="row"><span style="font: 400 15px/18px var(--taste-sans); color: #8e8b88; text-transform: uppercase">#E2D9CA</span><span class="label">code · 400 · 15/18 · ink #8e8b88</span></div>
+</template>
+
+<template id="signature" data-name="Signature · swatch cards floating on a sunlit board" data-w="960">
+  <style>
+    :host { display: block; font-family: var(--taste-sans); color: var(--taste-ink); overflow: hidden;
+            background:
+              linear-gradient(118deg, transparent 12%, rgba(255,255,255,.42) 20%, rgba(255,255,255,.18) 25%, transparent 30%, rgba(255,255,255,.34) 36%, transparent 44%),
+              radial-gradient(80% 60% at 85% 10%, rgba(120,114,104,.10), transparent 70%),
+              linear-gradient(180deg, #e6e5e1, #dcdbd6); }
+    .top { text-align: center; padding: 56px 0 40px; }
+    h2 { margin: 0; font: 500 50px/54px var(--taste-sans); text-transform: uppercase; }
+    .board { margin: 0 48px 48px; padding: 32px; border-radius: 20px; background: rgba(250,250,248,.82); display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 22px; }
+    .sw { background: var(--taste-card); border-radius: 18px; padding: 8px 8px 18px; box-shadow: var(--taste-shadow); display: grid; gap: 4px; }
+    .chip { height: 112px; border-radius: 14px; margin-bottom: 12px; }
+    .n { font: 700 15px/18px var(--taste-sans); text-transform: uppercase; padding: 0 8px; }
+    .h { font: 400 15px/18px var(--taste-sans); color: #8e8b88; padding: 0 8px; }
+    .u { font: 400 15px/18px var(--taste-sans); text-transform: uppercase; padding: 14px 8px 0; }
+  </style>
+  <div class="top"><h2>Quiet materials<br>for calm rooms</h2></div>
+  <div class="board">
+    <div class="sw"><div class="chip" style="background:#e2d9ca"></div><span class="n">Oat</span><span class="h">#E2D9CA</span><span class="u">Ground</span></div>
+    <div class="sw"><div class="chip" style="background:#e8e1d7"></div><span class="n">Linen</span><span class="h">#E8E1D7</span><span class="u">Surface</span></div>
+    <div class="sw"><div class="chip" style="background:#9ea691"></div><span class="n">Sage</span><span class="h">#9EA691</span><span class="u">Accent</span></div>
+    <div class="sw"><div class="chip" style="background:#78716d"></div><span class="n">Stone</span><span class="h">#78716D</span><span class="u">Detail</span></div>
+  </div>
+</template>
+
+<template id="buttons" data-name="Button · primary, secondary and ghost, every state" data-w="620">
+  <style>
+    :host { display: block; background: var(--taste-board); font-family: var(--taste-sans); }
+    .grid { display: grid; grid-template-columns: repeat(4, auto); justify-content: start; gap: 14px 16px; padding: 28px; align-items: center; }
+    .label { font-size: 12px; color: var(--taste-ink-soft); }
+    button { font: 400 16px/1 var(--taste-sans); width: 124px; height: 41px; border-radius: 10px; border: 1.5px solid transparent; cursor: pointer; transition: background-color 160ms ease, border-color 160ms ease, transform 120ms ease; }
+    .p { background: var(--taste-sage); color: #fbfbf8; }
+    .p:hover, .p.is-hover { background: #919a84; }
+    .s { background: transparent; color: #8b8784; border-color: #8b8784; }
+    .s:hover, .s.is-hover { background: #f1efeb; }
+    .g { background: transparent; color: #9a9a9a; }
+    .g:hover, .g.is-hover { color: var(--taste-ink-soft); }
+    button:active, button.is-press { transform: scale(.98); }
+    button:focus-visible, button.is-focus { outline: 2px solid var(--taste-sage); outline-offset: 3px; }
+    @media (prefers-reduced-motion: reduce) { button { transition: none; } }
+  </style>
+  <div class="grid">
+    <span class="label">rest</span><span class="label">hover</span><span class="label">press</span><span class="label">focus</span>
+    <button class="p" type="button">Save</button><button class="p is-hover" type="button">Save</button><button class="p is-press" type="button">Save</button><button class="p is-focus" type="button">Save</button>
+    <button class="s" type="button">Preview</button><button class="s is-hover" type="button">Preview</button><button class="s is-press" type="button">Preview</button><button class="s is-focus" type="button">Preview</button>
+    <button class="g" type="button">Skip</button><button class="g is-hover" type="button">Skip</button><button class="g is-press" type="button">Skip</button><button class="g is-focus" type="button">Skip</button>
+  </div>
+</template>
+
+<template id="fields" data-name="Field · input, dropdown and checkbox, rest and active" data-w="680">
+  <style>
+    :host { display: block; background: var(--taste-board); font-family: var(--taste-sans); color: var(--taste-ink); }
+    .grid { display: grid; grid-template-columns: 200px 200px auto; gap: 14px 22px; padding: 28px; align-items: center; }
+    input, .dd { box-sizing: border-box; height: 34px; border-radius: 8px; border: 1.5px solid var(--taste-line); background: var(--taste-card); font: 400 16px var(--taste-sans); color: var(--taste-ink); padding: 0 12px; transition: border-color 160ms ease; }
+    input::placeholder { color: #9c9a96; }
+    input:focus-visible, input.is-active { outline: none; border-color: #8b8784; }
+    .dd { display: flex; align-items: center; justify-content: space-between; cursor: pointer; }
+    .dd.filled { background: #eeedeb; }
+    .dd:focus-visible { outline: none; border-color: #8b8784; }
+    .dd svg { width: 14px; height: 14px; stroke: #8b8784; }
+    label { display: flex; align-items: center; gap: 10px; font: 400 16px var(--taste-sans); cursor: pointer; white-space: nowrap; }
+    .box { width: 20px; height: 20px; box-sizing: border-box; border-radius: 4px; border: 1.5px solid #a9a7a2; background: var(--taste-card); display: grid; place-items: center; }
+    input[type=checkbox] { position: absolute; opacity: 0; width: 1px; height: 1px; }
+    input[type=checkbox]:checked + .box { background: var(--taste-sage); border-color: var(--taste-sage); }
+    input[type=checkbox]:focus-visible + .box { outline: 2px solid var(--taste-sage); outline-offset: 2px; }
+    .box svg { width: 13px; height: 13px; stroke: #fbfbf8; opacity: 0; }
+    input[type=checkbox]:checked + .box svg { opacity: 1; }
+    @media (prefers-reduced-motion: reduce) { input, .dd { transition: none; } }
+  </style>
+  <div class="grid">
+    <input type="text" placeholder="Room name" aria-label="Room name">
+    <button class="dd" type="button" aria-label="Season">Spring<svg viewBox="0 0 16 16" fill="none" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M3 6l5 5 5-5"></path></svg></button>
+    <label><input type="checkbox"><span class="box"><svg viewBox="0 0 16 16" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7"></path></svg></span>Keep samples</label>
+    <input class="is-active" type="text" placeholder="Window side" aria-label="Window side">
+    <button class="dd filled" type="button" aria-label="Season, chosen">Autumn<svg viewBox="0 0 16 16" fill="none" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M3 6l5 5 5-5"></path></svg></button>
+    <label><input type="checkbox" checked><span class="box"><svg viewBox="0 0 16 16" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7"></path></svg></span>Send swatches</label>
+  </div>
+</template>
+
+<template id="icons" data-name="Icons · 24 grid, 2px warm-grey stroke, one beige-filled shape" data-w="520">
+  <style>
+    :host { display: block; background: var(--taste-board); font-family: var(--taste-sans); }
+    .grid { display: grid; grid-template-columns: repeat(6, 1fr); gap: 22px 18px; padding: 30px; justify-items: center; }
+    svg { width: 32px; height: 32px; fill: none; stroke: #78716d; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+    .f { fill: #e2d9ca; }
+    .solid { fill: #8a877e; stroke: #8a877e; }
+    .tile { width: 40px; height: 40px; border-radius: 10px; background: #e2d9ca; display: grid; place-items: center; }
+    .tile svg { width: 22px; height: 22px; }
+  </style>
+  <div class="grid">
+    <svg viewBox="0 0 24 24" role="img" aria-label="Play"><circle class="f" cx="12" cy="12" r="9"></circle><path d="M10 8.5l5 3.5-5 3.5z"></path></svg>
+    <svg viewBox="0 0 24 24" role="img" aria-label="Bug"><rect class="f" x="7" y="8" width="10" height="12" rx="5"></rect><path d="M9 8a3 3 0 0 1 6 0M4 13h3M17 13h3M5 19l2.5-2M19 19l-2.5-2M5 7l2.5 2M19 7l-2.5 2M12 11v7"></path></svg>
+    <svg viewBox="0 0 24 24" role="img" aria-label="Review"><path class="f" d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"></path><circle cx="12" cy="12" r="3"></circle></svg>
+    <svg viewBox="0 0 24 24" role="img" aria-label="Cleared"><circle class="f" cx="12" cy="12" r="9"></circle><path d="M8 12.5l2.7 2.7L16 9.5"></path></svg>
+    <svg viewBox="0 0 24 24" role="img" aria-label="Map"><path class="f" d="M9 4L3.5 6v14L9 18l6 2 5.5-2V4L15 6z"></path><path d="M9 4v14M15 6v14"></path></svg>
+    <svg viewBox="0 0 24 24" role="img" aria-label="Report"><path class="f" d="M6 3h8l4 4v14H6z"></path><path d="M14 3v4h4M9 12h6M9 16h4"></path></svg>
+    <svg viewBox="0 0 24 24" role="img" aria-label="Search"><circle cx="10.5" cy="10.5" r="6.5"></circle><path d="M15.5 15.5L20 20"></path></svg>
+    <svg viewBox="0 0 24 24" role="img" aria-label="Timeline"><path d="M5 20V12M10 20V6M15 20v-9M20 20V9"></path></svg>
+    <svg viewBox="0 0 24 24" role="img" aria-label="Notifications"><path class="f" d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z"></path><path d="M10 21h4"></path><circle class="solid" cx="18" cy="5" r="2.5"></circle></svg>
+    <svg viewBox="0 0 24 24" role="img" aria-label="Flag"><path class="f" d="M5 4h11l-2 4 2 4H5z"></path><path d="M5 21V4"></path></svg>
+    <svg viewBox="0 0 24 24" role="img" aria-label="Settings"><circle class="f" cx="12" cy="12" r="3.5"></circle><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"></path></svg>
+    <span class="tile"><svg viewBox="0 0 24 24" role="img" aria-label="Add"><path d="M12 5v14M5 12h14"></path></svg></span>
+  </div>
+</template>
+
+<template id="card" data-name="Card · picture tile inset in a floating card" data-w="340">
+  <style>
+    :host { display: block; background: var(--taste-board); font-family: var(--taste-sans); color: var(--taste-ink); padding: 24px; box-sizing: border-box; }
+    .card { background: var(--taste-card); border-radius: 16px; padding: 8px 8px 18px; box-shadow: var(--taste-shadow); }
+    .pic { height: 117px; border-radius: 12px; background: #9ea691; display: grid; place-items: center; overflow: hidden; }
+    .pic svg { width: 100%; height: 100%; }
+    h3 { margin: 12px 8px 4px; font: 400 21px/26px var(--taste-sans); }
+    p { margin: 0 8px; font: 400 14px/16px var(--taste-sans); }
+  </style>
+  <div class="card">
+    <div class="pic"><svg viewBox="0 0 300 117" preserveAspectRatio="xMidYMid slice" role="img" aria-label="Soft hills under a pale sun, in sage tones"><rect width="300" height="117" fill="#9ea691"></rect><circle cx="212" cy="40" r="15" fill="#c9cfbf"></circle><path d="M0 92 Q60 58 120 84 T240 76 T300 86 V117 H0z" fill="#8d9681"></path><path d="M0 104 Q80 84 160 100 T300 98 V117 H0z" fill="#7f8874"></path></svg></div>
+    <h3>Reading corner</h3>
+    <p>A low chair, a wool throw and the last hour of light, kept simple on purpose.</p>
+  </div>
+</template>
+
+<template id="nav" data-name="Nav · floating bar, current item in faint ink" data-w="640">
+  <style>
+    :host { display: block; background: var(--taste-board); font-family: var(--taste-sans); padding: 28px; box-sizing: border-box; }
+    nav { display: flex; align-items: center; gap: 4px; height: 51px; padding: 0 10px; border-radius: 7px; background: var(--taste-card); box-shadow: var(--taste-shadow); }
+    a { font: 400 16px var(--taste-sans); color: var(--taste-ink); text-decoration: none; padding: 8px 10px; border-radius: 6px; transition: background-color 160ms ease; }
+    a[aria-current] { color: var(--taste-ink-faint); }
+    a:hover { background: #f1efeb; }
+    a:focus-visible { outline: 2px solid var(--taste-sage); outline-offset: 1px; }
+    .end { margin-left: auto; }
+    @media (prefers-reduced-motion: reduce) { a { transition: none; } }
+  </style>
+  <nav aria-label="Rooms"><a href="#" aria-current="page">Living</a><a href="#">Kitchen</a><a href="#">Bedroom</a><a href="#">Garden</a><a class="end" href="#">Visit</a></nav>
+</template>
+
+<template id="corners" data-name="Corners and depth · radii nest down, shadow only when floating" data-w="560">
+  <style>
+    :host { display: block; background: var(--taste-ground); font-family: var(--taste-sans); color: var(--taste-ink-soft); }
+    .wrap { padding: 28px; display: flex; gap: 18px; align-items: flex-end; flex-wrap: wrap; }
+    .t { display: grid; gap: 8px; justify-items: center; font-size: 12px; }
+    .board { width: 150px; height: 120px; border-radius: 20px; background: var(--taste-board); display: grid; place-items: center; }
+    .cardt { width: 100px; height: 84px; border-radius: 18px; background: var(--taste-card); box-shadow: var(--taste-shadow); padding: 8px; box-sizing: border-box; }
+    .inner { height: 46px; border-radius: 14px; background: var(--taste-beige); }
+    .ctl { width: 96px; height: 41px; border-radius: 10px; background: var(--taste-card); border: 1.5px solid var(--taste-line); box-sizing: border-box; }
+    .chk { width: 20px; height: 20px; border-radius: 4px; background: var(--taste-sage); }
+  </style>
+  <div class="wrap">
+    <div class="t"><div class="board"><div class="cardt"><div class="inner"></div></div></div>board 20 · card 18 · inner 14</div>
+    <div class="t"><div class="ctl"></div>control 10, flat</div>
+    <div class="t"><div class="chk"></div>checkbox 4</div>
+  </div>
+</template>
+
+<template id="application" data-name="Application · a test finding with its verdict" data-w="420">
+  <style>
+    :host { display: block; background: var(--taste-ground); font-family: var(--taste-sans); color: var(--taste-ink); padding: 28px; box-sizing: border-box; }
+    .card { background: var(--taste-card); border-radius: 18px; padding: 8px 8px 16px; box-shadow: var(--taste-shadow); display: grid; gap: 12px; }
+    .head { display: flex; align-items: center; gap: 10px; padding: 12px; border-radius: 14px; background: var(--taste-linen); }
+    .head svg { width: 26px; height: 26px; fill: none; stroke: #78716d; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+    .head .f { fill: #fcfcfc; }
+    .k { font: 700 13px/16px var(--taste-sans); text-transform: uppercase; }
+    .id { font: 400 13px/16px var(--taste-sans); color: var(--taste-ink-soft); }
+    h3 { margin: 0 8px; font: 400 21px/26px var(--taste-sans); }
+    p { margin: 0 8px; font: 400 14px/18px var(--taste-sans); color: var(--taste-ink-soft); }
+    .row { display: flex; gap: 10px; padding: 4px 8px 0; }
+    button { font: 400 16px/1 var(--taste-sans); height: 41px; padding: 0 18px; border-radius: 10px; border: 1.5px solid transparent; cursor: pointer; transition: background-color 160ms ease; }
+    .p { background: var(--taste-sage); color: var(--taste-ink); }
+    .p:hover { background: #919a84; }
+    .s { background: transparent; color: #6f6b67; border-color: #8b8784; }
+    .s:hover { background: #f1efeb; }
+    button:focus-visible { outline: 2px solid var(--taste-sage); outline-offset: 3px; }
+    @media (prefers-reduced-motion: reduce) { button { transition: none; } }
+  </style>
+  <div class="card">
+    <div class="head">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect class="f" x="7" y="8" width="10" height="12" rx="5"></rect><path d="M9 8a3 3 0 0 1 6 0M4 13h3M17 13h3M12 11v7"></path></svg>
+      <span class="k">Needs review</span><span class="id">Step 42 · checkout</span>
+    </div>
+    <h3>The basket count stays at 3 after the order is placed</h3>
+    <p>Expected the badge to match the empty basket. Seen three times out of three.</p>
+    <div class="row"><button class="p" type="button">Confirm</button><button class="s" type="button">Not a bug</button></div>
+  </div>
+</template>
+</body>
+</html>
