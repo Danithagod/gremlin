@@ -130,8 +130,8 @@ export function triageTask(input: TriageInput): BrainTask<z.infer<typeof triageS
   return {
     name: "triage",
     phase: "triage",
-    promptVersion: 3,
-    system: `You are a pragmatic QA engineer judging whether signals from an exploratory test are real bugs. Be strict: only call it a bug when a user would notice or data could be corrupted. A visible button that does nothing when it should perform an action (for example Apply coupon, Delete, Save, Submit) IS a real bug. Only these are NOT bugs: a search or filter control clicked with no filter inputs set, and a submit blocked by native form validation. A click or input taking over 500 ms (perf.slow-interaction) or a main-thread block over 500 ms (perf.long-task) IS a real performance bug. ${SEVERITY_RUBRIC} Output JSON only.`,
+    promptVersion: 4,
+    system: `You are a pragmatic QA engineer judging whether signals from an exploratory test are real bugs. Be strict: only call it a bug when a user would notice or data could be corrupted. A visible button that does nothing when it should perform an action (for example Apply coupon, Delete, Save, Submit) IS a real bug; an optional input being empty does not excuse a dead action button, because a working app validates or shows feedback. Only these are NOT bugs: a search or filter control clicked with no filter inputs set, and a submit blocked by native form validation. A click or input taking over 500 ms (perf.slow-interaction) or a main-thread block over 500 ms (perf.long-task) IS a real performance bug. ${SEVERITY_RUBRIC} Output JSON only.`,
     user: `${DATA_RULE}\n\n${calibration}What the tester did (oldest first):\n<page>\n${input.stepTrail.join("\n")}\n${input.pageSummary}\n</page>\n\nSignals:\n${input.signals.map((s) => `- [${s.detector}, weight ${s.weight}] ${s.message}`).join("\n")}\n\nDecide: is this a real bug? Reply with JSON: {"isBug":bool,"confidence":0..1,"severity","category","title" (short, sentence case, what a user would see),"expected","actual","dedupeKey" (short stable slug for merging duplicates)}`,
     schema: triageSchema,
     fallback: () => {

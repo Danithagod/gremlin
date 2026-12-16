@@ -690,3 +690,109 @@ not credited, and the duplicate console findings pushed the unexpected share up:
   `net.4xx` / `layout.broken-image` findings for the same response. `DetectorHost` now
   keeps those lines in `console.txt` but does not raise a separate `console.error`
   signal for them; the network/layout detectors carry the URL and status.
+
+## 2026-12-16 — Cold-cache validation, stateful chaos replay, parallel verification
+
+Re-ran the keyed eval with an empty `.gremlin/cache` (PRD says re-running an unchanged app
+should be nearly free, but a cold run is the honest first-run experience). The first cold
+run scored 10/14 and the earlier one 8/14 for concrete reasons, all fixed:
+
+- **Verification now runs three findings at a time** (same pattern as triage/write-steps).
+  Sequential verification needed ~90 s for 14–19 findings, so on a cold-cache run (more
+  model latency before triage) the last five findings were left as unverified candidates.
+  Parallel verification finishes in ~35 s and respects the run deadline.
+- **Chaos stateful tactics rebuild cart-like state** (`gotoStateful`). Explore resets its
+  trail on every replay, and placing an order clears the server cart, so a recorded trail
+  that starts at "Cart" or "Checkout" no longer replays later in the run. For double
+  submit, invalid form, history abuse and hostile numbers, chaos now prefers a trail that
+  contains a state-building click (add to cart / buy now / add item); if none exists it
+  replays the last state-building trail and then follows the graph path to the target
+  screen. This fixes B07/B08/B09 repros that were flaky or not-reproduced on cold runs
+  and lets the hostile-number tactic actually reach the filled cart (B02).
+- **Hostile-number candidates prefer sub-pages** (non-root URLs such as `/cart`) over
+  root-screen variants, and try up to three surfaces.
+- **Phase time shares adjusted** for cold-cache model latency: explore 33%, mission 50%
+  (cold mission-step calls are a few seconds each), chaos 64%, soak 72%, leaving the rest
+  for triage and the parallel verification.
+- **Triage prompt v4**: an optional input being empty does not excuse a dead action
+  button (the model had occasionally applied the search/filter empty-input exemption to
+  Apply coupon on a cold triage call). Prompt version bumped so old cache entries are not
+  reused.
+
+Result: cold-cache run `2026-12-16T10-54-30-024Z-e92fff` scored **14/14 (100%)** in
+4.7 min, 145 steps, 69 model calls, 18 findings all confirmed, 4 unexpected (22%).
+
+### Repro assertions poll for network responses
+
+The warm variance run after the cold-cache fixes (`2026-12-16T10-59-20-433Z-3e9537`)
+scored 13/14: B07 was found and detected, but its `form.accepts-invalid` repro came back
+flaky (2/3). Under three concurrent verifications the 180 ms delayed order response
+sometimes arrived after the script's fixed 450 ms wait, so `writes` was still empty when
+the assertion ran. Network-based repro assertions (`net.failed`, `net.slow`, `net.4xx`,
+`net.5xx`, `nav.404`, `form.silent-failure`, `form.accepts-invalid`,
+`form.duplicate-submit`) now poll up to 2–5 seconds for the expected response/failure
+before asserting. The same spec passed 3/3 when replayed standalone.
+
+### Clean-app fixture: mobile nav CSS and history-abuse expected surface
+
+Re-ran the clean app (`?bugs=off`, explore+mission+chaos+soak, `--allow-destructive`) with
+the new chaos tactics and soak loops: 169 steps, 14 surfaces, 3 findings (2 confirmed).
+Both confirmed findings were genuine CSS problems in the demo app itself at 360px — the
+header nav links overlapped and their tap targets were under 24px — so the clean fixture
+was not actually clean. `apps/buggy-shop/public/styles.css` now wraps the top bar/nav and
+gives nav links a 28px minimum height and spacing (B06's nowrap product name is untouched
+and still overflows at 360px).
+
+The third finding (`nav.back-broken` after "Checkout", not reproduced 0/3) was a chaos
+bug: history-abuse compared the post-Back surface with the *recorded* pre-click surface
+id, which goes stale when server cart contents change during replay. It now compares
+against the surface actually observed right before the click (`before.id`).
+
+## 2026-12-16 — Validation runs: cold/warm, model-off, clean app, MCP, Studio, feedback loop
+
+- **Cold-cache keyed eval** (`2026-12-16T10-54-30-024Z-e92fff`, empty `.gremlin/cache`):
+  14/14 (100%), 4.7 min, 145 steps, 69 model calls, 18 findings all confirmed 3/3,
+  4 unexpected (22%). After the repro polling fix, the final warm run
+  (`2026-12-16T11-13-33-632Z-b4bf39`) scored 14/14 in 4.4 min with 14 calls, 17 findings
+  all confirmed, 3 unexpected (18%). One intermediate warm run
+  (`2026-12-16T10-59-20-433Z-3e9537`) scored 13/14 because B07's repro was flaky (2/3);
+  network repro assertions now poll for responses.
+- **Model-off eval** (`GREMLIN_BRAIN=off`, run `2026-12-16T11-09-37-753Z-5e8750`): 14/14
+  (100%), 3.9 min, 173 steps, 0 model calls, 16 findings all confirmed, 2 unexpected
+  (12.5%). The code-only fallback now matches the keyed recall under the strict scorer.
+- **Clean-app check** after the mobile CSS fix (`.brand` min-height too) and the
+  history-abuse expected-surface fix: `?bugs=off`, explore+mission+chaos+soak,
+  `--allow-destructive`, run `2026-12-16T11-18-03-131Z-4e157d`: 162 steps, 14 surfaces,
+  mission completed checkout, soak 0 signals, **0 findings, 0 confirmed** in 3.3 min.
+- **MCP** (`spikes/mcp-check2.mjs`, `spikes/mcp-check3.mjs`): all six tools exercised.
+  `gremlin_finding`, `gremlin_replay` and `gremlin_verdict` now take an optional `runId`
+  (finding IDs repeat across runs) and the verdict tool accepts `severityOverride` and
+  `ignoreSimilar`. A tiny `gremlin_run` (12 steps) completed with default modes and
+  2 confirmed findings; a runId-scoped replay against the running app reproduced 3/3.
+  The smoke verdict was removed from `.gremlin/evals/verdicts.jsonl` afterwards.
+- **Feedback loop** (`spikes/feedback-check.mjs`, code-only runs on port 4321): an MCP
+  `gremlin_verdict` with `ignoreSimilar` wrote a row with `detectors`, `origin` and
+  `ignoreSimilar`; `.gremlin/ignore.json` received the dedupe key and message; the next
+  run suppressed the finding (3 → 2 findings). Test verdicts/ignore file were restored
+  afterwards so the real eval set stays untouched.
+- **Studio E2E** (`spikes/ui-e2e2.mjs`, run `2026-12-16T11-24-14-101Z-aa3b08`): clock ticks
+  every second, recorder grows live, findings rail/inspector render, keyboard `B` stamps a
+  verdict, precision appears (`Precision 100% · 1 reviewed`), recorder scrubs, map and
+  degradation views render (degradation shows the drift curve on the cold run), ledger
+  renders with no page errors. Screenshots for the demo/submission are in `spikes/out/`
+  (gitignored), including `nexus-usage-redacted.png` captured from the 69-call cold-run
+  ledger with no key text present.
+- Remaining non-automatable items: a genuine human review session by Danish (keyboard-only
+  per PRD §20) and two real owned non-demo apps for the PRD §3.3 real-world check (the
+  vendored TodoMVC copies are empty 404 bodies).
+
+### control.dead repro stability and repro-generation tests
+
+A repeat warm run (`2026-12-16T11-25-54-396Z-552058`) found B03 (Apply coupon dead) but
+its `control.dead` repro came back flaky 2/3: the script snapshotted the "before" state
+immediately after replaying lead steps, and under concurrent verification the cart page's
+async render could land between the before and after snapshots. Generated scripts now
+wait for two consecutive stable snapshots (150 ms apart, up to 4.5 s) before capturing
+`before`, and compare `after` with the same `snapshotState` helper. Added
+`packages/target-web/src/repro.test.ts` covering detector-specific assertions, network
+response polling, and the stable-snapshot logic (51 unit tests total).

@@ -76,44 +76,50 @@ partial replay scores nothing, two findings cannot both claim one bug).
 The earlier runs #11–#15 (13/14) were scored with a looser detector-name matcher that
 could credit one finding for several bugs; they are superseded by the check-keyed runs
 below. Re-running the honest scorer on the 15 Dec code first gave 6/14, which exposed real
-regressions (the eval's demo destructive allowance had been dropped, replay steps were
-consuming the step budget and starving soak, `reproChain` dropped same-surface fills, and
-soak's loop finder picked no-op self-loops). After fixing those:
+regressions; fixing those, then fixing what a cold-cache run uncovered (sequential
+verification overrunning the deadline, chaos trails that did not rebuild cart state, no
+numeric hostile-input tactic, flaky repro assertions), produced the runs below.
 
-| Run (2026-12-16) | Wall clock | Steps | Model calls | Findings | Confirmed | Recall |
-|---|---|---|---|---|---|---|
-| `09-51-27` before fixes (`--steps 120`) | 3.2 min | 120 | 37 | 11 | 8 | 6 / 14 (43%) |
-| `09-56-15` demo allowance + budget + repro fixes | 4.9 min | 166 | 44 | 17 | 16 | 11 / 14 (79%) |
-| `10-02-29` chaos history/numbers + soak loops | 5.1 min | 172 | 20 | 18 | 18 | 12 / 14 (86%) |
-| `10-08-23` soak loop rewrite | 5.2 min | 172 | 15 | 21 | 21 | 13 / 14 (93%) |
-| **`10-14-20` final** | **4.9 min** | **172** | **5** | **19** | **19** | **14 / 14 (100%)** |
+| Run (2026-12-16) | Cache | Wall clock | Steps | Model calls | Findings | Confirmed | Recall |
+|---|---|---|---|---|---|---|---|
+| `09-51-27` first honest run (`--steps 120`) | warm | 3.2 min | 120 | 37 | 11 | 8 | 6 / 14 (43%) |
+| `09-56-15` demo allowance + budget + repro fixes | warm | 4.9 min | 166 | 44 | 17 | 16 | 11 / 14 (79%) |
+| `10-02-29` chaos history/numbers + soak loops | warm | 5.1 min | 172 | 20 | 18 | 18 | 12 / 14 (86%) |
+| `10-08-23` soak loop rewrite | warm | 5.2 min | 172 | 15 | 21 | 21 | 13 / 14 (93%) |
+| `10-14-20` before cold-cache fixes | warm | 4.9 min | 172 | 5 | 19 | 19 | 14 / 14 (100%) |
+| `10-48-11` cold, before fixes | cold | 4.9 min | 136 | 60 | 16 | 14 | 10 / 14 (71%) |
+| **`10-54-30` cold cache, after fixes** | **cold** | **4.7 min** | **145** | **69** | **18** | **18** | **14 / 14 (100%)** |
+| `10-59-20` B07 repro flaky (fixed) | warm | 4.5 min | 172 | 29 | 19 | 18 | 13 / 14 (93%) |
+| **`11-09-37` model off (code-only)** | **—** | **3.9 min** | **173** | **0** | **16** | **16** | **14 / 14 (100%)** |
+| `11-13-33` warm variance | warm | 4.4 min | 174 | 14 | 17 | 17 | 14 / 14 (100%) |
+| `11-25-54` B03 repro flaky (fixed) | warm | 4.2 min | 173 | 5 | 16 | 15 | 13 / 14 (93%) |
+| **`11-31-27` final code, warm** | **warm** | **4.1 min** | **170** | **5** | **16** | **16** | **14 / 14 (100%)** |
 
-Final run `2026-12-16T10-14-20-918Z-72decc`: all 19 findings confirmed by reproduction
-(3/3 each), 4.9 min wall clock, 172 steps, 5 model calls (one open model served all
-provider calls; the rest of the triage was cached or code-only). Every PRD 3.3 target is
-met under the strict scorer: recall 14/14 (target 10/14), wall clock under 6 min, model
-calls under 150, noise 5/19 unexpected confirmed findings (26%, target ≤30%), and the
-model-off fallback still completes.
+Cold-cache run `2026-12-16T10-54-30-024Z-e92fff` (first run, empty `.gremlin/cache`):
+18 findings, all 18 confirmed 3/3, 69 model calls, 4.7 min, 4 unexpected confirmed (22%).
+Final warm run `2026-12-16T11-31-27-666Z-ed1780`: 16 findings, all 16 confirmed 3/3, 4.1 min,
+5 model calls, 2 unexpected confirmed (12.5%). Model-off run
+`2026-12-16T11-09-37-753Z-5e8750`: completes in 3.9 min with zero model calls, 14/14
+confirmed, 2 unexpected. Every PRD 3.3 target is met under the strict scorer: recall 14/14
+(target 10/14), wall clock under 6 min, model calls under 150, noise under 30%, and the
+model-off fallback completes with raw findings.
 
-**Noise.** The five confirmed findings that do not match a planted bug are: a dead
-"View details" button after searching (a symptom of the B01 exception), a broken "Back to
-the shop" link on the app's own 404 page, overlapping header navigation at 360 px, an
-unlabelled `<html>` on the 404 page, and mobile nav touch targets under 24 px. Four are
-real secondary issues in the demo app; one duplicates a planted bug's symptom. All are
-kept in the report rather than filtered out.
+**Noise.** In the final run the two confirmed findings that do not match a planted bug
+are a dead "View details" button after searching (a symptom of the B01 exception) and an
+unlabelled `<html>` on the app's own 404 page. Both are kept in the report rather than
+filtered out.
 
-**Variance and history.** With the model off the pipeline still completes and produces raw
-findings (5/14 and 4/14 in two earlier model-off runs; the check-keyed scorer is stricter
-for code-only runs). Triage occasionally rejects the Apply coupon signal on its own;
-prompt v3 plus the trail fixes made it consistent across the runs above.
+**Variance and history.** Cold and warm runs both reach 14/14; the two intermediate 13/14
+runs were detected-but-flaky repros (B07's response timing and B03's page-render snapshot),
+fixed by polling for network responses and waiting for a stable screen in generated
+scripts. With the model off the pipeline still completes and reaches 14/14.
 
-Clean-app check (PRD 17): `?bugs=off` now survives SPA navigation and gates all 14 planted
-bugs (the check found leaks: B06's long-name class, B11's icon button, B03's coupon, B07's
-`novalidate`, B08's double-submit guard, B02's server path and `?bugs=off` itself were not
-persistent). Keyed run with explore+mission+chaos+soak against `?bugs=off` (`--allow-destructive`,
-88 steps, 10 surfaces, mission completed checkout): **0 findings, 0 confirmed** in 2.2 min.
-Soak reported 0 signals on the clean app (forced GC restored so detached nodes are not
-mistaken for a leak).
+Clean-app check (PRD 17): `?bugs=off` survives SPA navigation and gates all 14 planted
+bugs. Re-checked with the final chaos/soak tactics and the demo app's mobile nav CSS fixed
+(the header links genuinely overlapped and had sub-24px tap targets): keyed run with
+explore+mission+chaos+soak against `?bugs=off` (`--allow-destructive`, run
+`2026-12-16T11-18-03-131Z-4e157d`): 162 steps, 14 surfaces, mission completed checkout,
+soak 0 signals, **0 findings, 0 confirmed** in 3.3 min.
 
 Real-app check (PRD 3.3): two runs that are not the buggy demo —
 

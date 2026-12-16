@@ -14,14 +14,23 @@ body {
 }
 .topbar {
   display: flex;
-  gap: 24px;
+  flex-wrap: wrap;
+  gap: 12px 24px;
   align-items: center;
   padding: 12px 24px;
   border-bottom: 1px solid var(--line);
   background: #fff;
 }
-.brand { font-weight: 700; text-decoration: none; color: var(--ink); }
-nav a { margin-right: 16px; color: var(--accent); text-decoration: none; }
+.brand { display: inline-flex; align-items: center; min-height: 28px; padding: 2px 0; font-weight: 700; text-decoration: none; color: var(--ink); }
+nav { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; }
+nav a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 28px;
+  padding: 2px;
+  color: var(--accent);
+  text-decoration: none;
+}
 main { padding: 24px; max-width: 980px; }
 .pill {
   display: inline-block;

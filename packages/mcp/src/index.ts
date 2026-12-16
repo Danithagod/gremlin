@@ -83,11 +83,14 @@ export async function startMcpServer(baseDir = defaultBaseDir(process.cwd())): P
 
   server.tool(
     "gremlin_finding",
-    "Full detail for one finding: expected, what happened, numbered steps, the path to the reproduction script, and evidence paths.",
-    { findingId: z.string().describe("e.g. GR-003") },
-    async ({ findingId }) => {
-      const found = manager.findFinding(findingId);
-      if (!found) return text(`No finding called ${findingId}.`);
+    "Full detail for one finding: expected, what happened, numbered steps, the path to the reproduction script, and evidence paths. Finding IDs such as GR-003 exist in every run, so pass runId whenever you have it.",
+    {
+      findingId: z.string().describe("e.g. GR-003"),
+      runId: z.string().optional().describe("The run the finding belongs to; default: the newest run that has it"),
+    },
+    async ({ findingId, runId }) => {
+      const found = manager.findFinding(findingId, runId);
+      if (!found) return text(runId ? `No finding called ${findingId} in run ${runId}.` : `No finding called ${findingId}.`);
       const f = found.finding;
       const evidence = (f.evidence ?? []).map((e) => `  ${e.kind}: ${e.path}`).join("\n");
       return text(
@@ -114,10 +117,13 @@ export async function startMcpServer(baseDir = defaultBaseDir(process.cwd())): P
   server.tool(
     "gremlin_replay",
     "Re-run a finding's reproduction script three times in fresh browsers. Use after a fix: if it no longer reproduces, the bug is gone.",
-    { findingId: z.string() },
-    async ({ findingId }) => {
-      const result = await manager.replayFinding(findingId);
-      if (!result) return text(`No reproduction script for ${findingId}.`);
+    {
+      findingId: z.string(),
+      runId: z.string().optional().describe("The run the finding belongs to; default: the newest run that has it"),
+    },
+    async ({ findingId, runId }) => {
+      const result = await manager.replayFinding(findingId, runId);
+      if (!result) return text(runId ? `No reproduction script for ${findingId} in run ${runId}.` : `No reproduction script for ${findingId}.`);
       return text(
         result.reproduced === 0
           ? `${findingId} did not reproduce in ${result.attempts} attempts. The fix looks good (or the bug is intermittent).`
@@ -128,15 +134,23 @@ export async function startMcpServer(baseDir = defaultBaseDir(process.cwd())): P
 
   server.tool(
     "gremlin_verdict",
-    "Record a human or agent decision on a finding. Saved to the eval set so Gremlin's precision is measurable.",
+    "Record a human or agent decision on a finding. Saved to the eval set so Gremlin's precision is measurable and future triage can learn the project's bar. Pass runId whenever you have it; IDs repeat across runs.",
     {
       findingId: z.string(),
       decision: z.enum(["bug", "not-a-bug", "duplicate", "needs-info"]),
       note: z.string().optional(),
+      severityOverride: z.enum(["critical", "high", "medium", "low"]).optional(),
+      ignoreSimilar: z.boolean().optional().describe("With not-a-bug: suppress similar findings on future runs"),
+      runId: z.string().optional().describe("The run the finding belongs to; default: the newest run that has it"),
     },
-    async ({ findingId, decision, note }) => {
-      const finding = manager.recordVerdict(findingId, { decision, note });
-      return finding ? text(`Recorded: ${findingId} is ${decision}.`) : text(`No finding called ${findingId}.`);
+    async ({ findingId, decision, note, severityOverride, ignoreSimilar, runId }) => {
+      const finding = manager.recordVerdict(
+        findingId,
+        { decision, note, severityOverride, ignoreSimilar },
+        runId,
+      );
+      if (!finding) return text(runId ? `No finding called ${findingId} in run ${runId}.` : `No finding called ${findingId}.`);
+      return text(`Recorded: ${findingId} is ${decision}${ignoreSimilar && decision === "not-a-bug" ? " (similar findings will be ignored)" : ""}.`);
     },
   );
 

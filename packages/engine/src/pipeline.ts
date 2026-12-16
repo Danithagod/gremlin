@@ -238,29 +238,38 @@ export async function runFindingsPipeline(opts: PipelineOptions): Promise<Findin
     opts.emit({ type: "finding.created", finding: snapshot(finding) });
   }
 
-  // Verify (PRD 12.5): three fresh contexts per finding.
-  for (const finding of findings) {
-    if (expired() || opts.stopped?.()) break;
-    if (!finding.repro) continue;
-    const abs = path.join(store.root, finding.repro.scriptPath);
-    if (!fs.existsSync(abs)) continue;
-    opts.emit({ type: "phase.changed", phase: "verify" });
-    opts.log("Verifying " + finding.id + " in three fresh browser contexts");
-    const result = await opts.verify(abs);
-    finding.repro.attempts = result.attempts;
-    finding.repro.reproduced = result.reproduced;
-    finding.status =
-      result.attempts !== 3
-        ? "candidate"
-        : result.reproduced >= result.attempts
-          ? "confirmed"
-          : result.reproduced > 0
-            ? "flaky"
-            : "not-reproduced";
-    if (finding.status === "not-reproduced") finding.confidence = Math.max(0, finding.confidence / 2);
-    opts.log(`Verify ${finding.id}: reproduced ${result.reproduced} of ${result.attempts} → ${finding.status}`);
-    opts.emit({ type: "finding.updated", finding: snapshot(finding) });
-  }
+  // Verify (PRD 12.5): three fresh contexts per finding. Three findings at a time so a
+  // cold-cache run (more model latency before triage) still verifies inside the deadline.
+  const toVerify = findings.filter(
+    (f) => f.repro && fs.existsSync(path.join(store.root, f.repro.scriptPath)),
+  );
+  let verifyCursor = 0;
+  if (toVerify.length) opts.emit({ type: "phase.changed", phase: "verify" });
+  await Promise.all(
+    Array.from({ length: Math.min(3, toVerify.length) }, async () => {
+      for (;;) {
+        const idx = verifyCursor++;
+        if (idx >= toVerify.length || expired() || opts.stopped?.()) return;
+        const finding = toVerify[idx]!;
+        const abs = path.join(store.root, finding.repro!.scriptPath);
+        opts.log("Verifying " + finding.id + " in three fresh browser contexts");
+        const result = await opts.verify(abs);
+        finding.repro!.attempts = result.attempts;
+        finding.repro!.reproduced = result.reproduced;
+        finding.status =
+          result.attempts !== 3
+            ? "candidate"
+            : result.reproduced >= result.attempts
+              ? "confirmed"
+              : result.reproduced > 0
+                ? "flaky"
+                : "not-reproduced";
+        if (finding.status === "not-reproduced") finding.confidence = Math.max(0, finding.confidence / 2);
+        opts.log(`Verify ${finding.id}: reproduced ${result.reproduced} of ${result.attempts} → ${finding.status}`);
+        opts.emit({ type: "finding.updated", finding: snapshot(finding) });
+      }
+    }),
+  );
 
   // Readable steps for confirmed or flaky findings (PRD 12.7), three at a time.
   const toWrite = findings.filter((f) => f.status === "confirmed" || f.status === "flaky");

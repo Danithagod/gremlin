@@ -1,0 +1,35 @@
+import { expect, it } from "vitest";
+import type { Action, Signal } from "@gremlin/core";
+import { generateReproScript } from "./repro.js";
+
+const click = (label: string): Action => ({
+  id: label, kind: "click", label, risk: "safe",
+  payload: { locator: { strategy: "role", role: "button", name: label, index: 0 } },
+});
+const signal = (detector: string, message = "msg", data: unknown = {}): Signal => ({
+  id: "s1", detector, category: "error", weight: 0.5, message, data, stepId: "st_1", at: 0,
+});
+const script = (s: Signal) =>
+  generateReproScript({
+    findingId: "GR-001", title: "Test", startUrl: "http://localhost:1/",
+    steps: [{ action: click('Click "Apply"') }], signal: s, offendingStepIndex: 0,
+  });
+
+it("asserts the specific observation instead of a generic error check", () => {
+  expect(script(signal("perf.slow-interaction", "slow", { interactionMs: 800 }))).toContain("toBeGreaterThan(500)");
+  expect(script(signal("layout.broken-image", "broken", { brokenImages: 1 }))).toContain("naturalWidth === 0");
+  expect(script(signal("a11y.violation", "lang", { id: "html-has-lang" }))).toContain("getAttribute('lang')");
+  expect(script(signal("some.unknown"))).toContain("No automated assertion available");
+});
+
+it("waits for the replayed screen and for network responses before asserting", () => {
+  const dead = script(signal("control.dead", "dead"));
+  expect(dead).toContain("snapshotState(page)");
+  expect(dead).toContain("let before = await snapshotState(page)");
+  expect(dead).toContain("stable.text === before.text");
+  const invalid = script(signal("form.accepts-invalid", "invalid"));
+  expect(invalid).toContain("for (let i = 0; i < 40 && writes.length === 0");
+  const slow = script(signal("net.slow", "slow", { url: "http://localhost:1/api/x" }));
+  expect(slow).toContain("r.ms > 3000");
+  expect(slow).toContain("waitForTimeout(50)");
+});

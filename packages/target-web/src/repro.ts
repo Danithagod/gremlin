@@ -38,13 +38,13 @@ export function generateReproScript(args: {
       case "console.error":
         return `  expect(consoleErrors.some(e => e.includes(${JSON.stringify(signal.message.replace(/^Console error: /, ""))}))).toBe(true);`;
       case "net.failed":
-        return `  expect(failed.includes(${endpoint})).toBe(true);`;
+        return `  for (let i = 0; i < 40 && !failed.includes(${endpoint}); i++) await page.waitForTimeout(50);\n  expect(failed.includes(${endpoint})).toBe(true);`;
       case "net.slow":
-        return `  expect(responses.some(r => r.url === ${endpoint} && r.ms > 3000)).toBe(true);`;
+        return `  for (let i = 0; i < 100 && !responses.some(r => r.url === ${endpoint} && r.ms > 3000); i++) await page.waitForTimeout(50);\n  expect(responses.some(r => r.url === ${endpoint} && r.ms > 3000)).toBe(true);`;
       case "net.4xx":
       case "net.5xx":
       case "nav.404":
-        return `  expect(responses.some(r => r.url === ${endpoint} && r.status === ${Number(detail.status)})).toBe(true);`;
+        return `  for (let i = 0; i < 40 && !responses.some(r => r.url === ${endpoint} && r.status === ${Number(detail.status)}); i++) await page.waitForTimeout(50);\n  expect(responses.some(r => r.url === ${endpoint} && r.status === ${Number(detail.status)})).toBe(true);`;
       case "perf.slow-interaction":
         return `  expect(Math.max(0,...metrics.interactions.map((i:{ duration:number })=>i.duration))).toBeGreaterThan(${Number(detail.interactionMs)>500?500:200});`;
       case "perf.long-task":
@@ -58,10 +58,13 @@ export function generateReproScript(args: {
         return `  const layout = await page.evaluate(${inspectLayout.toString()});\n  expect(layout.${key}.length).toBeGreaterThan(0);`;
       }
       case "form.silent-failure":
-        return `  expect(responses.some(r => r.url === ${endpoint} && r.status >= 400) || failed.includes(${endpoint})).toBe(true);
+        return `  for (let i = 0; i < 40 && !(responses.some(r => r.url === ${endpoint} && r.status >= 400) || failed.includes(${endpoint})); i++) await page.waitForTimeout(50);
+  expect(responses.some(r => r.url === ${endpoint} && r.status >= 400) || failed.includes(${endpoint})).toBe(true);
   expect(await page.locator('body').innerText()).toBe(previousText);`;
       case "form.duplicate-submit":
-        return `  expect(writes.some((r,i) => r.url === ${endpoint} && writes.slice(0,i).some(p => p.body === r.body && p.method === r.method && p.url === r.url))).toBe(true);`;
+        return `  const isDuplicate = () => writes.some((r, i) => r.url === ${endpoint} && writes.slice(0, i).some(p => p.body === r.body && p.method === r.method && p.url === r.url));
+  for (let i = 0; i < 40 && !isDuplicate(); i++) await page.waitForTimeout(50);
+  expect(isDuplicate()).toBe(true);`;
       case "nav.back-broken":
         return `  await page.goBack({ waitUntil: 'load' }).catch(() => null);\n  await page.waitForTimeout(500);\n  const back = await page.evaluate(() => ({ url: location.href, text: document.body.innerText.replace(/\\s+/g, ' ').trim() }));\n  expect(back.url + '|' + back.text, 'going back should not break or change the previous screen').not.toBe(before.url + '|' + before.text);`;
       case "nav.blank":
@@ -71,7 +74,8 @@ export function generateReproScript(args: {
       case "nav.stuck-loading":
         return `  expect(await page.locator('[role="status"], [aria-busy="true"], .spinner, .loading').count(), 'expected a loading indicator to stay on screen').toBeGreaterThan(0);`;
       case "form.accepts-invalid":
-        return "  expect(metrics.invalidSubmit && writes.length > 0).toBe(true);";
+        return `  for (let i = 0; i < 40 && writes.length === 0; i++) await page.waitForTimeout(50);
+  expect(metrics.invalidSubmit && writes.length > 0).toBe(true);`;
       case "layout.overflow-x":
         return `  const overflow = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth + 2);\n  expect(overflow, 'expected the page to scroll sideways').toBe(true);`;
       case "a11y.violation": {
@@ -83,7 +87,11 @@ export function generateReproScript(args: {
       case "layout.broken-image":
         return `  const broken = await page.evaluate(() => Array.from(document.images).filter((im) => im.complete && im.naturalWidth === 0).length);\n  expect(broken, 'expected an image to fail loading').toBeGreaterThan(0);`;
       case "control.dead":
-        return `  // the control must do nothing visible: same URL, same text, same DOM size\n  const after = await page.evaluate(() => ({ url: location.href, text: document.body.innerText.replace(/\\s+/g, ' ').trim(), nodes: document.querySelectorAll('*').length }));\n  expect(after.url, 'the page must not navigate').toBe(before.url);\n  expect(after.text, 'the page text must not change').toBe(before.text);\n  expect(after.nodes, 'the page DOM must not change').toBe(before.nodes);`;
+        return `  // the control must do nothing visible: same URL, same text, same DOM size
+  const after = await snapshotState(page);
+  expect(after.url, 'the page must not navigate').toBe(before.url);
+  expect(after.text, 'the page text must not change').toBe(before.text);
+  expect(after.nodes, 'the page DOM must not change').toBe(before.nodes);`;
       case "control.timeout":
         return "  expect(timeout).toBe(true);";
       case "page.crash":
@@ -155,6 +163,10 @@ async function performStep(page: import('@playwright/test').Page, index: number,
   await page.waitForTimeout(waitMs);
 }
 
+async function snapshotState(page: import('@playwright/test').Page) {
+  return page.evaluate(() => ({ url: location.href, text: document.body.innerText.replace(/\\s+/g, ' ').trim(), nodes: document.querySelectorAll('*').length }));
+}
+
 for (let attempt = 1; attempt <= Number(process.env.GREMLIN_REPEATS || 1); attempt++)
 test(${JSON.stringify(findingId + " " + title)} + ' #' + attempt, async ({ page }) => {
   await page.addInitScript({content: ${JSON.stringify(SETTLE_INIT_SCRIPT)}});
@@ -177,7 +189,14 @@ ${leadCode.length ? `\n  // replay the recorded trail up to the problem\n${leadC
   });
   const previousText = await page.locator('body').innerText();
   await page.evaluate(() => (window as any).__gremlinResetStep());
-  ${stateBeforeNeeded ? "const before = await page.evaluate(() => ({ url: location.href, text: document.body.innerText.replace(/\\s+/g, ' ').trim(), nodes: document.querySelectorAll('*').length }));" : ""}
+  ${stateBeforeNeeded ? `  // Wait for the replayed screen to finish rendering before snapshotting it.
+  let before = await snapshotState(page);
+  for (let i = 0; i < 30; i++) {
+    await page.waitForTimeout(150);
+    const stable = await snapshotState(page);
+    if (stable.url === before.url && stable.text === before.text && stable.nodes === before.nodes) break;
+    before = stable;
+  }` : ""}
   let timeout = false;
   try { await performStep(page, actions.length - 1, 450); }
   catch(error) {

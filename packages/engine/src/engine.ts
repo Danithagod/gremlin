@@ -126,7 +126,7 @@ export class Engine {
           budgets: config.budgets,
           startedAt: this.startedAt,
           // Leave room in the time budget for mission, chaos, soak, triage and verify.
-          deadlineAt: phaseEnd(config.modes.length === 1 ? 0.68 : 0.36),
+          deadlineAt: phaseEnd(config.modes.length === 1 ? 0.68 : 0.33),
           shouldStop: () => stopped() || (config.modes.length > 1 && this.count >= Math.ceil(config.budgets.steps * 0.53)),
           emit: (e) => this.emit(e),
           log: (m) => this.log(m),
@@ -160,9 +160,9 @@ export class Engine {
           // time budget; GREMLIN_MISSIONS=2+ runs more of the proposed journeys.
           maxMissions: Number(process.env.GREMLIN_MISSIONS ?? 1),
           maxStepsPerMission: Number(process.env.GREMLIN_MISSION_STEPS ?? 20),
-          // Leave time to verify the discoveries.
+          // Leave time to verify the discoveries; cold-cache mission steps take a few seconds each.
           shouldStop: () =>
-            stopped() || Date.now() >= phaseEnd(0.46),
+            stopped() || Date.now() >= phaseEnd(0.50),
           emit: (e) => this.emit(e),
           log: (m, level) => this.log(m, level),
           elapsed: () => Date.now() - this.startedAt,
@@ -188,7 +188,7 @@ export class Engine {
           log: (m) => this.log(m),
           elapsed: () => Date.now() - this.startedAt,
           beginTrail: () => this.steps.beginTrail(),
-          deadlineAt: phaseEnd(0.60),
+          deadlineAt: phaseEnd(0.64),
           shouldStop: () => stopped() || (config.modes.includes("soak") && this.count >= Math.ceil(config.budgets.steps * 0.83)),
           recordStep: (obs, action, surfaceId) =>
             this.steps.add({
@@ -220,7 +220,7 @@ export class Engine {
           emit: (e) => this.emit(e),
           log: (m) => this.log(m),
           elapsed: () => Date.now() - this.startedAt,
-          deadlineAt: phaseEnd(0.70),
+          deadlineAt: phaseEnd(0.72),
           shouldStop: stopped,
         });
         soakLoops = soak.loopList;
