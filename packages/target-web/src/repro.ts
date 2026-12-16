@@ -273,14 +273,16 @@ const ACTION_LABEL = ${JSON.stringify(steps[last]?.action.label ?? data.actionLa
 const actions = ${JSON.stringify(steps.map((s) => ({ kind: s.action.kind, payload: s.action.payload })), null, 2)};
 
 ${STEP_HELPERS}
-/** The accessibility snapshot once two reads in a row agree (the screen has settled). */
+/** The accessibility snapshot once three reads 200 ms apart agree (the screen has settled). */
 async function settledSnapshot(page) {
   let previous = '';
-  for (let i = 0; i < 20; i++) {
+  let same = 0;
+  for (let i = 0; i < 30; i++) {
     const now = await page.locator('body').ariaSnapshot({ timeout: 2000 }).catch(() => '');
-    if (now && now === previous) return now;
+    same = now && now === previous ? same + 1 : 0;
+    if (same >= 2) return now;
     previous = now;
-    await page.waitForTimeout(150);
+    await page.waitForTimeout(200);
   }
   return previous;
 }
@@ -311,6 +313,10 @@ ${lead.length ? `\n  // replay the recorded trail up to the problem\n${lead}\n` 
   if (PROPERTY.kind === 'persists') {
     await page.reload({ waitUntil: 'load' });
     await page.waitForTimeout(300);
+  }
+  // An invariant belongs to one screen: wait for the app to get there (slow requests).
+  if (PROPERTY.kind === 'invariant') {
+    for (let i = 0; i < 25 && scopePathOf(page.url()) !== PROPERTY.scopePath; i++) await page.waitForTimeout(200);
   }
   const after = await settledSnapshot(page);
   const result = checkProperty(PROPERTY, {

@@ -156,7 +156,8 @@ const COLLECTOR = `
     const role = roleOf(el);
     const isInteractive = INTERACTIVE.has(role) && role !== "option";
     if (isInteractive) interactiveCount++;
-    const name = accName(el);
+    // Headings and list items are named by their text (for screen labels and search terms).
+    const name = accName(el) || (role === "heading" || role === "listitem" ? (el.textContent || "").replace(/\s+/g, " ").trim().slice(0, 80) : "");
     const r = el.getBoundingClientRect();
     const fact = {
       role,

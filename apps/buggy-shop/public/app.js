@@ -324,6 +324,8 @@ function renderCheckout() {
       const { order } = await api("/api/orders", { method: "POST", body: data });
       history.pushState({}, "", "/confirmation");
       renderConfirmation(order);
+      // Found by Gremlin (M6 first property run): the header count kept the old number.
+      await refreshCartCount();
     } catch (err) {
       submitting = false;
       const box = view.querySelector("#checkout-error");

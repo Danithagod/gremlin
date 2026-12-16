@@ -16,7 +16,7 @@
       "description": "The cart count in the header does not go down when an item is removed",
       "route": "/cart",
       "reach": "Add a product, open the cart, press Remove",
-      "match": { "route": "/cart", "claim": "count|badge|header|number of items|items in (the )?cart|quantit" }
+      "match": { "route": "/cart", "claim": "count|badge|header|number of items|items in (the )?cart|quantit", "action": "remove" }
     },
     {
       "id": "F03",

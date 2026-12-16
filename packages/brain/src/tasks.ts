@@ -104,6 +104,8 @@ const formFillSchema = z.object({
 
 export interface FormFillInput {
   fields: { name: string; role: string; inputType?: string; required: boolean; min?: string; max?: string; pattern?: string; options?: string[] }[];
+  /** The screen the fields are on, so values can refer to its data */
+  screen?: string;
 }
 
 export function formFillTask(input: FormFillInput): BrainTask<z.infer<typeof formFillSchema>> {
@@ -111,9 +113,9 @@ export function formFillTask(input: FormFillInput): BrainTask<z.infer<typeof for
   return {
     name: "form-fill",
     phase: "explore",
-    promptVersion: 2,
+    promptVersion: 3,
     system: "You produce realistic form values for testing a web app. Output JSON only.",
-    user: `${DATA_RULE}\n\nFields:\n<page>\n${fieldList}\n</page>\n\nGive one valid, fictional value for each field, using the exact field name. Use example.com email addresses. Use plain text only.\nReply with JSON: {"values":{"field name":"value"}}`,
+    user: `${DATA_RULE}\n\n${input.screen ? `The screen:\n<page>\n${input.screen}\n</page>\n\n` : ""}Fields:\n<page>\n${fieldList}\n</page>\n\nGive one valid value for each field, using the exact field name, as a real user of this screen would type it. Where a field searches or filters what the screen shows, use a value that relates to that data (a search for something listed, a number inside the range the screen shows), so the result can be checked. Personal details are fictional; use example.com email addresses. Use plain text only.\nReply with JSON: {"values":{"field name":"value"}}`,
     schema: formFillSchema,
     // An empty map preserves the target's deterministic, type-aware defaults.
     fallback: () => ({ values: {}, hostile: [] }),

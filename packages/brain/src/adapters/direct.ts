@@ -44,8 +44,12 @@ export function createDirectAdapter(env: NodeJS.ProcessEnv = process.env): Model
           choices?: { finish_reason?: string; message?: { content?: string; reasoning_content?: string } }[];
         };
         const choice = body.choices?.[0];
+        // Some reasoning models occasionally return the answer only in reasoning_content
+        // with content null. Take the last complete JSON object there; the task schema and
+        // the checker's grounding still decide whether it is usable.
+        const content = choice?.message?.content || trailingJson(choice?.message?.reasoning_content ?? "");
         return {
-          text: (choice?.message?.content ?? "").replaceAll(key, "[redacted]"),
+          text: content.replaceAll(key, "[redacted]"),
           finishReason: choice?.finish_reason ?? null,
           reasoningChars: choice?.message?.reasoning_content?.length ?? null,
           servedModel: body.model?.replaceAll(key, "[redacted]") ?? null,
@@ -58,4 +62,29 @@ export function createDirectAdapter(env: NodeJS.ProcessEnv = process.env): Model
       }
     },
   };
+}
+
+/** The last balanced top-level {...} in a text, or "" (string-aware brace matching). */
+export function trailingJson(text: string): string {
+  const end = text.lastIndexOf("}");
+  if (end < 0) return "";
+  let depth = 0;
+  let inString = false;
+  // Scan backwards for the matching open brace, then confirm it parses.
+  for (let i = end; i >= 0; i--) {
+    const ch = text[i];
+    if (ch === '"' && text[i - 1] !== "\\") inString = !inString;
+    if (inString) continue;
+    if (ch === "}") depth++;
+    else if (ch === "{" && --depth === 0) {
+      const candidate = text.slice(i, end + 1);
+      try {
+        JSON.parse(candidate);
+        return candidate;
+      } catch {
+        return "";
+      }
+    }
+  }
+  return "";
 }

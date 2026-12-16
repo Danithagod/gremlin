@@ -969,3 +969,42 @@ small and all checked by `spec.test.ts`:
 - `persists` reloads once per property per run, right after the first matching action.
 - Violations at replay steps (`rp_`) count in the statistics but raise no signal: no
   repro script can be generated for them.
+
+## 2026-12-16 (M6 step 4) — First property runs
+
+**Run 1** (buggy-shop, `--bugs f`, keyed, 4.4 min, 113 steps, 48 calls): 25 properties
+written on 5 surfaces, 1 unbound, 6 violated, 7 never exercised. Adjudication retired 3
+as wrong, each for a reason a reader can check (a count read from a stale element; a
+dialog title compared with the whole row text; a price read from "192 pages"). Three
+property findings, none confirmed:
+
+- *Order total doesn't match items plus shipping* (F06): reproduced 2/3. The third attempt
+  checked the checkout page because the order request was slower than the settle wait.
+  Fix: an invariant's script waits until the page reaches the property's screen, and the
+  snapshot must be unchanged across three reads 200 ms apart.
+- *Stationery filter shows a mountaineering boot* (F04): 0/3. The script replayed a
+  shortened path (search "test", then the category) that empties the list. Fix: property
+  scripts replay the exact recorded trail, not the shortest graph path.
+- *Cart still shows 1 item after the order is confirmed*: **a real bug in the demo app
+  that was never planted.** The confirmation is rendered with `pushState` and the header
+  count is not refreshed, in every mode. Fixed in `apps/buggy-shop/public/app.js` so the
+  clean app is clean. This is the first bug Gremlin found that its authors did not know
+  about.
+
+The main loss was model output, not the checker: 14 of 22 `spec-surface` calls failed
+(9 truncated, 5 with the answer only in `reasoning_content`), so the cart screen was
+never specified and F01, F02, F07 and F08 were never checked. See `docs/spikes.md` (M6,
+reasoning effort) for the caps chosen. `judge-step` was added in the same step.
+
+**Run 2** (same settings, with `judge-step` and the new caps; 5.1 min, 133 steps, 51
+calls): 45 properties, 40 active, 5 unbound, 8 violated, 15 never exercised; 3 retired as
+wrong. `judge-step` looked at "Fill Quantity … with 0", said the total should have dropped
+and did not, and wrote that contract; code confirmed it 3/3 (F01). Five property
+findings, three confirmed, all three the same F01 event under different claims.
+
+The eval credited one of them to F02 because its claim mentions the header count, but
+F02 is about Remove and that finding never pressed Remove. **F02's match rule now also
+requires the action to match `remove`** (as F08's does). This makes the frozen rule
+stricter, never looser, and is recorded here because it was changed after seeing a
+result. Honest score for run 2: **1/8** on buggy-shop. Property findings broken by the
+same step now merge into one finding.

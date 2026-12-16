@@ -99,3 +99,21 @@ Per PRD, `GREMLIN_VISION` stays `off` by default (text-first design; vision is o
 - First keyed run (`explore,chaos`, 20 steps): 20 model calls, 3 served models
   (`deepseek-v4p1-flash-1214-ultrafast`, `glm-5p3-flash`, `glm-5p3`), 13 first-attempt
   valid + 7 retried; triage produced human titles and rejected two non-bugs.
+
+## M6 — reasoning effort on `auto` (2026-12-16)
+
+`spikes`-style probe (scratchpad script, key never printed), five calls with a small JSON
+task, all served by `deepseek-v4p1-flash-1214-ultrafast`:
+
+| `reasoning_effort` | reasoning chars | completion tokens | latency |
+|---|---|---|---|
+| (unset) | 1063, 950 | 285, 261 | 3.8 s, 2.8 s |
+| `low` | 798, 891 | 216, 256 | 2.6 s, 11.2 s |
+| `none` | 0 | 55 | 7.5 s |
+
+The parameter is accepted. `low` barely changes the reasoning; `none` removes it. In the
+first property run, 9 of 22 `spec-surface` calls were truncated at 2,500 tokens (about 10k
+characters of reasoning before any answer) and 5 returned `content: null`. Decision: keep
+reasoning on (the specification is the part that needs thought), give `spec-surface` 6,000
+tokens, `judge-step` 2,500 and `adjudicate` 1,500, and take the last JSON object from
+`reasoning_content` when `content` is null.

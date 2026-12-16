@@ -141,6 +141,7 @@ export class Engine {
           shouldStop: () => stopped() || (config.modes.length > 1 && this.count >= Math.ceil(config.budgets.steps * 0.53)),
           emit: (e) => this.emit(e),
           log: (m) => this.log(m),
+          searchBonus: (url, action) => oracle.searchBonus(url, action),
           onStep: (step) => {
             this.signals.push(...step.signals);
             if (step.signals.length) {

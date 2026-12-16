@@ -153,3 +153,20 @@ it("has no hardcoded journey: without the model, missions are skipped and a jour
   }).fallback();
   expect(step.actionId).toBe("abort");
 });
+
+describe("reasoning-only answers", () => {
+  it("recovers the last JSON object from reasoning text", async () => {
+    const { trailingJson } = await import("./adapters/direct.js");
+    expect(trailingJson('Draft {"a":1} ... final answer: {"b":{"c":"x}"},"d":[1]}\n')).toBe('{"b":{"c":"x}"},"d":[1]}');
+    expect(trailingJson("no json here")).toBe("");
+    expect(trailingJson("broken {\"a\": }")).toBe("");
+  });
+});
+
+describe("snapshot diff for judge-step", () => {
+  it("lists removed and added lines as a multiset difference", async () => {
+    const { snapshotDiff } = await import("./oracle-tasks.js");
+    const d = snapshotDiff("a\n- cell \"1\"\n- cell \"1\"\nb", "a\n- cell \"1\"\n- cell \"2\"\nb");
+    expect(d).toEqual({ removed: ['- cell "1"'], added: ['- cell "2"'] });
+  });
+});

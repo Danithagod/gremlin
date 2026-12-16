@@ -14,8 +14,12 @@ function fieldFor(action: Action): Field | undefined {
   if (action.kind !== "fill" || action.risk !== "safe") return;
   const field = (action.payload as { field?: Field } | null)?.field;
   if (!field?.name || /password|secret|token|api key|credit card|passcode|security code/i.test(field.name)) return;
-  // Preserve numeric boundaries, dates, search queries and URL destinations selected by the target.
-  if (field.role !== "textbox" || !["text", "email", "tel", "textarea"].includes(field.inputType || "text")) return;
+  // Text, search and number fields; dates and URL destinations keep the target's defaults.
+  const type = field.inputType || "text";
+  const text = field.role === "textbox" && ["text", "email", "tel", "textarea"].includes(type);
+  const search = field.role === "searchbox" || type === "search";
+  const number = field.role === "spinbutton" || type === "number";
+  if (!text && !search && !number) return;
   return { ...field, required: Boolean(field.required) };
 }
 
@@ -33,7 +37,7 @@ export async function guideSurface(
       surfaceSummary: surface.summary,
       actions: unknown.map(({ id, label }) => ({ id, label, hasName: false })),
     }), deadlineAt }) : undefined,
-    fields.length ? brain.run({ ...formFillTask({ fields }), deadlineAt }) : undefined,
+    fields.length ? brain.run({ ...formFillTask({ fields, screen: surface.summary.slice(0, 2500) }), deadlineAt }) : undefined,
   ]);
   advice.label = label.value.label.trim() || fallback;
   if (classifications?.ok) {
@@ -49,10 +53,26 @@ export async function guideSurface(
       if (typeof value !== "string" || !value.trim() || value.length > 200 || /[<>\r\n]/.test(value)) continue;
       if (field.inputType === "email" && !/^[^@\s]+@example\.com$/i.test(value)) continue;
       if (field.inputType === "tel" && !/^[+\d ()-]+$/.test(value)) continue;
+      if ((field.role === "spinbutton" || field.inputType === "number") && !/^-?\d+(\.\d+)?$/.test(value.trim())) continue;
       advice.values.set(action.id, value);
     }
   }
   return advice;
+}
+
+/**
+ * The guided actions for one candidate. A number field keeps the target's boundary value
+ * (where zero and off-by-one bugs live) and gains the model's realistic value as a second
+ * action; other fields take the model's value instead of the default.
+ */
+export function guidedActions(action: Action, advice: Guidance): Action[] {
+  const guided = guidedAction(action, advice);
+  const field = fieldFor(action);
+  const numeric = field && (field.role === "spinbutton" || field.inputType === "number");
+  if (!numeric || guided === action || guided.label === action.label) return [guided];
+  const original = (action.payload as { value?: string } | null)?.value;
+  if (original === (guided.payload as { value?: string }).value) return [guided];
+  return [{ ...action, risk: guided.risk }, { ...guided, id: `${action.id}~v` }];
 }
 
 export function guidedAction(action: Action, advice: Guidance): Action {

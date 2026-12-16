@@ -22,7 +22,7 @@ export function searchTermFrom(facts: Pick<DomFacts, "elements"> | undefined): s
     .slice(1);
   for (const name of names) {
     const word = name.split(/[^\p{L}\p{N}]+/u).find((w) => w.length >= 4 && !/^\d+$/.test(w));
-    if (word) return word.toLowerCase();
+    if (word) return word;
   }
   return "test";
 }

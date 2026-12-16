@@ -7,7 +7,7 @@
 
 import type { Action, Observation, Signal, Target } from "@gremlin/core";
 import { parseAriaSnapshot, descendants, scopePathOf, type Probe } from "@gremlin/core";
-import { specSurfaceTask, type Brain } from "@gremlin/brain";
+import { judgeStepTask, snapshotDiff, specSurfaceTask, type Brain } from "@gremlin/brain";
 import { PropertyChecker, type TraceState, type Violation } from "./checker.js";
 
 type Emit = (event: Record<string, unknown> & { type: string }) => void;
@@ -26,6 +26,8 @@ const MAX_PROPERTIES_PER_PATH = 16;
 /** Spec the same path at most this many times (different surfaces of one screen). */
 const MAX_SPECS_PER_PATH = 3;
 const SNAPSHOT_CHARS = 6000;
+/** judge-step calls per URL path; each writes a contract that covers later uses. */
+const MAX_JUDGES_PER_PATH = 8;
 
 const RELOAD: Action = {
   id: "oracle|reload",
@@ -43,6 +45,8 @@ export class Oracle {
   private specifiedSurfaces = new Set<string>();
   private specsPerPath = new Map<string, number>();
   private persistsScheduled = new Set<string>();
+  private judged = new Set<string>();
+  private judgesPerPath = new Map<string, number>();
   private enabled: boolean;
 
   constructor(opts: OracleOptions) {
@@ -71,6 +75,25 @@ export class Oracle {
     });
   }
 
+  /**
+   * Search for counterexamples (§10A.6): an action that triggers an active contract not yet
+   * exercised twice ranks higher, and so does a fill of an input that a probe reads.
+   */
+  searchBonus(url: string, action: Action): number {
+    if (!this.enabled || !url) return 0;
+    const path = scopePathOf(url);
+    let bonus = 0;
+    const contracts = this.checker.contractsFor(path, action.label);
+    if (contracts.some((p) => this.checker.statsOf(p.id).checked < 2)) bonus += 30;
+    if (action.kind === "fill") {
+      const name = ((action.payload as { field?: { name?: string } } | null)?.field?.name ?? "").toLowerCase();
+      const read = name && this.checker.active().some((p) =>
+        p.scopePath === path && p.probes.some((pr) => pr.select.some((s) => (s.name ?? "").toLowerCase() === name)));
+      if (read) bonus += 15;
+    }
+    return bonus;
+  }
+
   /** Wait for background specification, bounded by a deadline. */
   async drain(deadlineAt: number): Promise<void> {
     while (this.pending.size && Date.now() < deadlineAt) {
@@ -96,6 +119,7 @@ export class Oracle {
     const replay = obs.stepId.startsWith("rp_");
     this.report(this.checker.onStep(state), replay);
     this.maybeSpecify(state);
+    if (!replay) this.maybeJudge(action, state, obs.writes ?? []);
     await this.maybePersist(target, action, state);
   }
 
@@ -130,6 +154,57 @@ export class Oracle {
         reloadOf: action.label,
       }),
     );
+  }
+
+  /**
+   * judge-step (§10A.5 item 2): a step on one screen that changed numbers on it, or wrote
+   * to the server, and that no active contract covers, is shown to the model as a diff.
+   * The contract it writes is checked on this step (retroactively) and every later one.
+   */
+  private maybeJudge(action: Action, state: TraceState, writes: { method: string; url: string; status: number }[]): void {
+    if (action.kind === "navigate" || action.kind === "press") return;
+    const path = scopePathOf(state.beforeUrl);
+    if (scopePathOf(state.afterUrl) !== path) return;
+    if (this.checker.contractsFor(path, action.label).length) return;
+    const key = `${path}|${action.kind}|${action.label.replace(/\d+/g, "#").replace(/ with .*$| = .*$/, "")}`;
+    if (this.judged.has(key)) return;
+    const { removed, added } = snapshotDiff(state.before, state.after);
+    const okWrite = writes.some((w) => w.status >= 200 && w.status < 300);
+    if (!okWrite && ![...removed, ...added].some((l) => /\d/.test(l))) return;
+    const count = this.judgesPerPath.get(path) ?? 0;
+    const share = this.brain.budget().shares.judge;
+    if (count >= MAX_JUDGES_PER_PATH || this.brain.budget().off || share.used >= share.total) return;
+    this.judged.add(key);
+    this.judgesPerPath.set(path, count + 1);
+    const job = (async () => {
+      const res = await this.brain.run(
+        judgeStepTask({
+          path,
+          actionLabel: action.label,
+          target: state.target,
+          removed,
+          added,
+          writes,
+          after: capLines(state.after, SNAPSHOT_CHARS),
+        }),
+      );
+      if (!res.ok || !res.value.properties.length) return;
+      const unbound = this.checker.ground(res.value.probes, state.after);
+      const { added: props, violations } = this.checker.add({
+        drafts: res.value.properties,
+        probes: res.value.probes,
+        unbound,
+        url: state.beforeUrl,
+        surfaceId: state.surfaceId,
+        source: "judge-step",
+      });
+      this.opts.log(
+        `Judged ${action.label}: ${res.value.correct ? "looks right" : "looks wrong"} — ${res.value.reason.slice(0, 120)} (${props.length} contract${props.length === 1 ? "" : "s"} active)`,
+      );
+      this.report(violations);
+    })().catch((err) => this.opts.log(`judge-step failed: ${err instanceof Error ? err.message : String(err)}`, "warn"));
+    this.pending.add(job);
+    void job.finally(() => this.pending.delete(job));
   }
 
   private maybeSpecify(state: TraceState): void {

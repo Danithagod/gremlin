@@ -113,7 +113,8 @@ export function specSurfaceTask(input: SpecSurfaceInput): BrainTask<SpecSurfaceO
     name: "spec-surface",
     phase: "spec",
     promptVersion: 1,
-    maxTokens: 2500,
+    // Reasoning models spend 2-3k tokens thinking before a 1-2k answer (docs/spikes.md).
+    maxTokens: 6000,
     system:
       "You are a senior QA engineer writing a checkable specification for one screen of a web app. From the screen's accessibility snapshot you write probes (named readings of values on the screen) and properties (claims about those values that a correct app must satisfy). Code evaluates your properties after every action a tester takes, and a false property is reported as a bug, so write only claims that must hold if the app works. Output JSON only.",
     user: `${DATA_RULE}
@@ -177,7 +178,7 @@ export function adjudicateTask(input: AdjudicateInput): BrainTask<AdjudicateOutp
     name: "adjudicate",
     phase: "adjudicate",
     promptVersion: 1,
-    maxTokens: 700,
+    maxTokens: 1500,
     system:
       "You are a careful QA lead. A property written for a web app screen evaluated to false. Decide whether the app is wrong (a real bug a user would care about) or the property is wrong (it misreads the screen, assumes something the app never promised, or picked the wrong element). Judge from the evidence only. Output JSON only.",
     user: `${DATA_RULE}
@@ -209,4 +210,101 @@ Reply with JSON: {"verdict":"app-bug"|"wrong-property","reason":"one sentence","
       actual: values.slice(0, 300),
     }),
   };
+}
+
+// ---------------------------------------------------------------------------
+// judge-step
+// ---------------------------------------------------------------------------
+
+export interface JudgeStepOutput {
+  /** Did the change look like what the action should do? */
+  correct: boolean;
+  reason: string;
+  probes: Probe[];
+  properties: PropertyDraft[];
+  dropped: string[];
+}
+
+const judgeStepSchema: z.ZodType<JudgeStepOutput, z.ZodTypeDef, unknown> = z
+  .object({
+    correct: z.preprocess((v) => (typeof v === "string" ? !/^(no|false|wrong|incorrect)/i.test(v) : v), z.boolean()),
+    reason: z.string().max(400).default(""),
+    probes: z.array(z.unknown()).max(8).default([]),
+    contract: z.unknown().optional(),
+  })
+  .transform((raw) => {
+    const spec = specSurfaceSchema.parse({ probes: raw.probes, properties: raw.contract ? [raw.contract] : [] });
+    return { correct: raw.correct, reason: raw.reason, ...spec };
+  });
+
+export interface JudgeStepInput {
+  path: string;
+  actionLabel: string;
+  target?: string;
+  /** Lines removed from and added to the snapshot by the step */
+  removed: string[];
+  added: string[];
+  writes: { method: string; url: string; status: number }[];
+  /** The screen after the step, for writing probes */
+  after: string;
+}
+
+export function judgeStepTask(input: JudgeStepInput): BrainTask<JudgeStepOutput> {
+  const lines = (xs: string[]) => xs.slice(0, 30).join("\n") || "(none)";
+  return {
+    name: "judge-step",
+    phase: "judge",
+    promptVersion: 1,
+    maxTokens: 2500,
+    system:
+      "You are a senior QA engineer watching a tester use a web app. For one action you see exactly what changed on the screen and which write requests were sent. Decide whether the change is what this action should do in a correct app, then write one contract that captures what the action must do, in the property language, so code can check it on every later use of the action. Output JSON only.",
+    user: `${DATA_RULE}
+
+${PROPERTY_LANGUAGE}
+
+SCREEN (URL path ${input.path}). Action: ${input.actionLabel}
+${input.target ? `The action's row or item before acting: <page>${input.target}</page>\n` : ""}Lines that disappeared from the accessibility snapshot:
+<page>
+${lines(input.removed)}
+</page>
+Lines that appeared:
+<page>
+${lines(input.added)}
+</page>
+Write requests: ${input.writes.map((w) => `${w.method} ${w.url} → ${w.status}`).join(", ") || "(none)"}
+
+Screen after the action:
+<page>
+${input.after}
+</page>
+
+Write one contract with trigger.actionLabel matching this action (a /regex/ if the label contains a typed value or a row-specific name), probes that read the values involved, and a post-condition that compares the state after with old() values before. Write what a correct app must do, even when this app did something else: if the change was wrong, the contract must be false for this step.
+Reply with JSON: {"correct":true|false,"reason":"one sentence","probes":[...],"contract":{...}}`,
+    schema: judgeStepSchema,
+    fallback: () => ({ correct: true, reason: "The model was unavailable", probes: [], properties: [], dropped: [] }),
+  };
+}
+
+/** Lines removed and added between two snapshots (multiset difference, order kept). */
+export function snapshotDiff(before: string, after: string): { removed: string[]; added: string[] } {
+  const count = (lines: string[]) => {
+    const m = new Map<string, number>();
+    for (const l of lines) m.set(l, (m.get(l) ?? 0) + 1);
+    return m;
+  };
+  const b = before.split("\n").map((l) => l.trimEnd()).filter(Boolean);
+  const a = after.split("\n").map((l) => l.trimEnd()).filter(Boolean);
+  const inAfter = count(a);
+  const inBefore = count(b);
+  const removed = b.filter((l) => {
+    const n = inAfter.get(l) ?? 0;
+    if (n > 0) { inAfter.set(l, n - 1); return false; }
+    return true;
+  });
+  const added = a.filter((l) => {
+    const n = inBefore.get(l) ?? 0;
+    if (n > 0) { inBefore.set(l, n - 1); return false; }
+    return true;
+  });
+  return { removed, added };
 }

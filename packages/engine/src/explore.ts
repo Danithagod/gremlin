@@ -6,7 +6,7 @@ import type { Brain } from "@gremlin/brain";
 import type { Action, Budgets, Observation, Signal, Surface, Target } from "@gremlin/core";
 import type { StateGraph } from "./graph.js";
 import { Frontier, priorityFor } from "./frontier.js";
-import { guideSurface, guidedAction, type Guidance } from "./guidance.js";
+import { guideSurface, guidedActions, type Guidance } from "./guidance.js";
 
 export interface ExploreContext {
   brain?: Brain;
@@ -20,6 +20,8 @@ export interface ExploreContext {
   shouldStop: () => boolean;
   emit(event: Record<string, unknown> & { type: string }): void;
   log(message: string): void;
+  /** Extra priority from the property checker (PRD v2 §10A.6), given the screen URL */
+  searchBonus?: (url: string, action: Action) => number;
   /** Start a fresh execution trail (the target was reset) */
   beginTrail(): void;
   /** Record a step performed outside the normal loop (replay steps) */
@@ -80,7 +82,7 @@ export async function runExplore(ctx: ExploreContext): Promise<ExploreResult> {
       node.label = advice.label;
       node.controls = candidates.map((a) => a.label).slice(0, 40);
     }
-    const actions = candidates.map((action) => guidedAction(action, advice)).filter((action) => {
+    const actions = candidates.flatMap((action) => guidedActions(action, advice)).filter((action) => {
       if (action.risk === "safe" || (action.risk === "destructive" && ctx.allowDestructive)) return true;
       if (fresh) ctx.emit({ type: "action.skipped", surfaceId: surface.id, label: action.label, reason: action.risk });
       return false;
@@ -136,7 +138,9 @@ export async function runExplore(ctx: ExploreContext): Promise<ExploreResult> {
       break;
     }
 
-    const item = frontier.pop(currentSurface.id)!;
+    const item = frontier.pop(currentSurface.id, ctx.searchBonus
+      ? (i) => ctx.searchBonus!(graph.node(i.surfaceId)?.url ?? "", i.action)
+      : undefined)!;
     if (item.depth >= budgets.maxDepth) continue;
 
     // Getting back to the surface we want to act on (PRD 9.6).

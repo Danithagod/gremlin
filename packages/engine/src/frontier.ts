@@ -54,10 +54,11 @@ export class Frontier {
    * screen we are already on win, so explore finishes a screen before paying for a
    * reset-and-replay trip to another one.
    */
-  pop(currentSurfaceId?: string): FrontierItem | undefined {
+  pop(currentSurfaceId?: string, bonus?: (item: FrontierItem) => number): FrontierItem | undefined {
     if (!this.items.length) return undefined;
     const score = (item: FrontierItem) =>
-      item.priority - this.noveltyPenalty(item.action) + (currentSurfaceId && item.surfaceId === currentSurfaceId ? 1000 : 0);
+      item.priority - this.noveltyPenalty(item.action) + (bonus?.(item) ?? 0) +
+      (currentSurfaceId && item.surfaceId === currentSurfaceId ? 1000 : 0);
     let best = 0;
     let bestScore = score(this.items[0]!);
     for (let i = 1; i < this.items.length; i++) {

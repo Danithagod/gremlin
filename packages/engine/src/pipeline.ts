@@ -222,8 +222,11 @@ export async function runFindingsPipeline(opts: PipelineOptions): Promise<Findin
       dedupeKey,
     };
 
-    // Deduplicate (PRD 12.3): keep the first, merge step ids.
-    const duplicate = seenDedupe.get(dedupeKey);
+    // Deduplicate (PRD 12.3): keep the first, merge step ids. Several claims broken by the
+    // same step are one event: merge property findings that share their offending step.
+    const duplicate = seenDedupe.get(dedupeKey) ?? (offending.detector.startsWith("spec.")
+      ? findings.find((f) => f.detectors.some((d) => d.startsWith("spec.")) && f.stepIds[0] === offending.stepId)
+      : undefined);
     if (duplicate) {
       duplicate.stepIds.push(...finding.stepIds);
       duplicate.signalIds.push(...finding.signalIds);
@@ -261,7 +264,9 @@ export async function runFindingsPipeline(opts: PipelineOptions): Promise<Findin
         finding.evidence.push({ kind: "script", path: rel });
       }
     } else if (opts.scripts && offendingStep) {
-      const chain = reproChain(offendingStep, graph, steps);
+      // A property reads the whole screen, so its script replays the exact recorded trail:
+      // a shortened path can reach the same screen in a different state.
+      const chain = offending.detector.startsWith("spec.") ? steps.trailTo(offendingStep.stepId) : reproChain(offendingStep, graph, steps);
       const spec = opts.scripts.generateReproScript({
         findingId,
         title: finding.title,

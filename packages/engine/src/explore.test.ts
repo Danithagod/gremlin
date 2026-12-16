@@ -51,11 +51,12 @@ const fake: ModelAdapter = {
   },
 };
 
-it("batches guidance once per surface without overriding excluded controls or numeric boundaries", async () => {
+it("batches guidance once per surface, keeps numeric boundaries and adds the model's value as a variant", async () => {
   const { visited, graph, brain } = await exercise(fake);
-  expect(visited.map((a) => a.id)).toEqual(["unknown", "email", "count"]);
+  expect(visited.map((a) => a.id)).toEqual(["unknown", "email", "count", "count~v"]);
   expect(visited[1]?.payload).toMatchObject({ value: "qa@example.com" });
   expect(visited[2]?.payload).toMatchObject({ value: "0" });
+  expect(visited[3]?.payload).toMatchObject({ value: "15" });
   expect(graph.node("s1")?.label).toBe("Contact form");
   expect(brain.ledger().map((e) => e.task).sort()).toEqual(["classify-actions", "form-fill", "label-surface"]);
 });
