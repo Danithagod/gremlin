@@ -75,6 +75,8 @@ export interface Observation {
 }
 
 export interface ReproInfo {
+  /** Outcome actually asserted by this script, independent of model-written text. */
+  check?: { detector: string; route: string; action: string; trail: string[]; message: string; data: unknown };
   scriptPath: string;
   attempts: number;
   reproduced: number;
@@ -173,6 +175,10 @@ export interface WebActionPayload {
   viewport?: { width: number; height: number };
   /** Set on chaos double-submit actions: two clicks dispatched back to back */
   doubleClick?: boolean;
+  repeat?: number;
+  duringLoad?: boolean;
+  throttle?: number;
+  zoom?: number;
 }
 
 // ---------------------------------------------------------------------------
@@ -198,4 +204,5 @@ export interface Target {
   perform(action: Action, stepId?: string): Promise<Observation>;
   reset(): Promise<void>;
   close(): Promise<void>;
+  clip?(stepId: string, outFile: string): Promise<boolean>;
 }

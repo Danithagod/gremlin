@@ -4,6 +4,7 @@ import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import type { Finding, RunConfig } from "./types.js";
+import { redact, redactDeep } from "./redact.js";
 import type { RunEvent } from "./events.js";
 
 export class RunStore {
@@ -13,7 +14,7 @@ export class RunStore {
   private eventFd: number;
   private seq = 0;
 
-  constructor(runId: string, baseDir: string) {
+  constructor(runId: string, readonly baseDir: string) {
     this.runId = runId;
     this.root = path.join(baseDir, "runs", runId);
     for (const d of ["steps", "surfaces", "findings", "video", "trace", "har"]) {
@@ -33,7 +34,7 @@ export class RunStore {
 
   append(event: Omit<RunEvent, "runId" | "seq" | "at"> & Record<string, unknown>): void {
     const full = { ...event, runId: this.runId, seq: this.nextSeq(), at: Date.now() } as RunEvent;
-    fs.writeSync(this.eventFd, `${JSON.stringify(full)}\n`);
+    fs.writeSync(this.eventFd, `${JSON.stringify(redactDeep(full))}\n`);
   }
 
   stepDir(stepId: string): string {
@@ -49,13 +50,13 @@ export class RunStore {
   writeJson(relPath: string, data: unknown): void {
     const abs = path.join(this.root, relPath);
     fs.mkdirSync(path.dirname(abs), { recursive: true });
-    fs.writeFileSync(abs, JSON.stringify(data, null, 2));
+    fs.writeFileSync(abs, JSON.stringify(redactDeep(data), null, 2));
   }
 
   writeText(relPath: string, text: string): void {
     const abs = path.join(this.root, relPath);
     fs.mkdirSync(path.dirname(abs), { recursive: true });
-    fs.writeFileSync(abs, text);
+    fs.writeFileSync(abs, redact(text));
   }
 
   readEvents(): RunEvent[] {
@@ -67,8 +68,8 @@ export class RunStore {
   }
 
   /** Write run.json, graph.json, findings.json, ledger.json. */
-  finalize(config: RunConfig, graph: unknown, findings: Finding[], ledger: unknown, totals: unknown): void {
-    this.writeJson("run.json", { runId: this.runId, config, totals });
+  finalize(config: RunConfig, graph: unknown, findings: Finding[], ledger: unknown, totals: unknown, summaryText?: string, stopReason?: string): void {
+    this.writeJson("run.json", { runId: this.runId, config, totals, summaryText, stopReason });
     this.writeJson("graph.json", graph);
     this.writeJson("findings.json", { findings });
     this.writeJson("ledger.json", { calls: ledger });

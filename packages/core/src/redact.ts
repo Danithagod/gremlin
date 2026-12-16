@@ -3,7 +3,7 @@
  * key can never reach disk or the terminal.
  */
 
-const KEY_PATTERN = /fw_[A-Za-z0-9_-]{8,}/g;
+const KEY_PATTERN = /fw_[A-Za-z0-9_-]+/g;
 
 export function redact(value: unknown): string {
   const text = typeof value === "string" ? value : JSON.stringify(value);
@@ -16,7 +16,7 @@ export function redactDeep<T>(value: T): T {
   if (Array.isArray(value)) return value.map((v) => redactDeep(v)) as unknown as T;
   if (value && typeof value === "object") {
     const out: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(value as Record<string, unknown>)) out[k] = redactDeep(v);
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) out[redact(k)] = redactDeep(v);
     return out as T;
   }
   return value;
@@ -26,7 +26,7 @@ export function redactDeep<T>(value: T): T {
 export function scrubSecretValues(text: string, secrets: string[]): string {
   let out = text;
   for (const s of secrets) {
-    if (s.length >= 3) out = out.split(s).join("<redacted-value>");
+    if (s.length > 0) out = out.split(s).join("<redacted-value>");
   }
   return out;
 }

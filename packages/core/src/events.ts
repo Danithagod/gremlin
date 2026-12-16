@@ -23,6 +23,11 @@ export interface RunStoppedEvent extends BaseEvent {
   type: "run.stopped";
   reason: string;
 }
+export interface SkippedEvent extends BaseEvent {
+  type: "action.skipped";
+  label: string;
+  reason: string;
+}
 export interface PhaseChangedEvent extends BaseEvent {
   type: "phase.changed";
   phase: Phase;
@@ -117,6 +122,7 @@ export interface RunTotals {
 }
 
 export type RunEvent =
+  | SkippedEvent
   | RunStartedEvent
   | RunCompletedEvent
   | RunStoppedEvent
