@@ -218,7 +218,7 @@ export async function runChaos(opts: ChaosOptions): Promise<ChaosResult> {
       const hostile: Action = {
         ...fillStep.action,
         id: `${fillStep.action.id}_hostile`,
-        label: `Fill "${fillStep.action.label}" with markup`,
+        label: `Fill "${fieldName(fillStep.action)}" with markup`,
         payload: { ...(fillStep.action.payload as Record<string, unknown>), value: MARKER },
       };
       const obs = await perform(hostile, `chaos_hostile_${randomUUID().slice(0, 4)}`, fillStep.surfaceId);
@@ -302,7 +302,7 @@ export async function runChaos(opts: ChaosOptions): Promise<ChaosResult> {
       const invalid: Action = {
         ...emailFill.action,
         id: `${emailFill.action.id}_invalid`,
-        label: `Fill "${emailFill.action.label}" with an invalid address`,
+        label: `Fill "${fieldName(emailFill.action)}" with an invalid address`,
         payload: { ...(emailFill.action.payload as Record<string, unknown>), value: "not-an-email" },
       };
       await perform(invalid, `chaos_invalid_${randomUUID().slice(0, 4)}`, current.id);
@@ -467,4 +467,10 @@ export async function runChaos(opts: ChaosOptions): Promise<ChaosResult> {
   void record;
   void steps;
   return { tacticsRun, signals };
+}
+
+/** The field name of a recorded fill, for labels ("Fill \"Search\" with x" -> "Search"). */
+function fieldName(action: { label: string; payload: unknown }): string {
+  const name = (action.payload as { field?: { name?: string } } | null)?.field?.name;
+  return name || /^Fill "(.*)" with /.exec(action.label)?.[1] || action.label;
 }

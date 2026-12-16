@@ -1008,3 +1008,14 @@ requires the action to match `remove`** (as F08's does). This makes the frozen r
 stricter, never looser, and is recorded here because it was changed after seeing a
 result. Honest score for run 2: **1/8** on buggy-shop. Property findings broken by the
 same step now merge into one finding.
+
+**Run 3** (with page-grounded form values, the counterexample bonus and exact-trail
+repros; 4.2 min, 116 steps, 57 calls): 34 properties, 29 active, 4 violated, 2 retired as
+wrong (both with sound reasons). One confirmed finding: *Cart count remains 2 after the
+cart becomes empty*, reached by Remove: F02, honestly. **1/8.**
+
+Across runs 1-3 the oracle has caught F01, F02, F04 and F06 at least once (F04 and F06
+in run 1 before the repro fixes), but never more than one per run. What limits recall now
+is reach and variance, not the checker: each run reaches a different part of the shop's
+state space (two different items in the cart, a quantity of 2 or more, a typed maximum
+price followed by "Apply") in the time left after the detector phases.
