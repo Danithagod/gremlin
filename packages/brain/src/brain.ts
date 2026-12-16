@@ -35,7 +35,7 @@ export interface BrainTask<T> {
   fallback: () => T;
   /** Bump when a prompt changes so the cache does not serve stale shapes */
   promptVersion: number;
-  /** Completion cap sized to the task's schema (PRD 11.2). Default 900. Doubled once on truncation. */
+  /** Completion cap sized to the task's schema (PRD 11.2). Default 3000 (reasoning models think first). Doubled once on truncation. */
   maxTokens?: number;
 }
 

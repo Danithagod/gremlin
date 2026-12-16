@@ -51,12 +51,14 @@ const fake: ModelAdapter = {
   },
 };
 
-it("batches guidance once per surface, keeps numeric boundaries and adds the model's value as a variant", async () => {
+it("guides in the background: never blocks, keeps numeric boundaries, adds the model's value as a variant", async () => {
   const { visited, graph, brain } = await exercise(fake);
-  expect(visited.map((a) => a.id)).toEqual(["unknown", "email", "count", "count~v"]);
-  expect(visited[1]?.payload).toMatchObject({ value: "qa@example.com" });
-  expect(visited[2]?.payload).toMatchObject({ value: "0" });
-  expect(visited[3]?.payload).toMatchObject({ value: "15" });
+  // Guidance arrives while exploring, so the order is not fixed; the set is.
+  expect(visited.map((a) => a.id).sort()).toEqual(["count", "count~v", "email", "unknown"]);
+  const byId = (id: string) => visited.find((a) => a.id === id)?.payload;
+  expect(byId("count")).toMatchObject({ value: "0" });
+  expect(byId("count~v")).toMatchObject({ value: "15" });
+  expect(["default@example.com", "qa@example.com"]).toContain((byId("email") as { value: string }).value);
   expect(graph.node("s1")?.label).toBe("Contact form");
   expect(brain.ledger().map((e) => e.task).sort()).toEqual(["classify-actions", "form-fill", "label-surface"]);
 });

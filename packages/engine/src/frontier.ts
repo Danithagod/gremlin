@@ -49,6 +49,17 @@ export class Frontier {
     return p;
   }
 
+  /** Add an item, or update the action and priority of the same (surface, action) if queued. */
+  upsert(item: FrontierItem): void {
+    const key = `${item.surfaceId}|${item.action.id}`;
+    if (!this.queued.has(key)) return this.push(item);
+    const existing = this.items.find((i) => i.surfaceId === item.surfaceId && i.action.id === item.action.id);
+    if (existing) {
+      existing.action = item.action;
+      existing.priority = item.priority;
+    }
+  }
+
   push(item: FrontierItem): void {
     const key = `${item.surfaceId}|${item.action.id}`;
     if (this.queued.has(key)) return; // never queue the same (surface, action) twice

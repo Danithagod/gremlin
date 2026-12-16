@@ -84,23 +84,38 @@ export async function runExplore(ctx: ExploreContext): Promise<ExploreResult> {
       const link = (a.payload as { linkPath?: string } | null)?.linkPath;
       if (link) templates.observe(link);
     }
-    const fresh = !guidance.has(surface.id);
-    // Bound the synchronous cost of optional guidance independent of the full phase budget.
-    const advice = guidance.get(surface.id) ??
-      await guideSurface(surface, candidates, ctx.brain, Math.min(deadline, Date.now() + 5000));
-    guidance.set(surface.id, advice);
-    if (node) {
-      node.label = advice.label;
-      node.controls = candidates.map((a) => a.label).slice(0, 40);
+    if (node) node.controls = candidates.map((a) => a.label).slice(0, 40);
+    const cached = guidance.get(surface.id);
+    if (cached) return queue(surface, candidates, cached, depth, false);
+    // Guidance never blocks exploration: queue the actions with code defaults now, and
+    // apply the model's labels, risk calls and form values when they arrive (in place).
+    const defaults: Guidance = { label: surface.label || surface.id, choices: new Map(), values: new Map() };
+    guidance.set(surface.id, defaults);
+    if (!pendingGuidance.has(surface.id)) {
+      const job = guideSurface(surface, candidates, ctx.brain, Math.min(deadline, Date.now() + 20_000))
+        .then((advice) => {
+          guidance.set(surface.id, advice);
+          const n = graph.node(surface.id);
+          if (n) n.label = advice.label;
+          if (!ctx.shouldStop() && Date.now() < deadline) queue(surface, candidates, advice, depth, true);
+        })
+        .catch(() => undefined);
+      pendingGuidance.set(surface.id, job);
     }
+    return queue(surface, candidates, defaults, depth, false);
+  };
+
+  const pendingGuidance = new Map<string, Promise<void>>();
+  const queue = (surface: Surface, candidates: Action[], advice: Guidance, depth: number, report: boolean): Action[] => {
+    const node = graph.node(surface.id);
     const actions = candidates.flatMap((action) => guidedActions(action, advice)).filter((action) => {
       if (action.risk === "safe" || (action.risk === "destructive" && ctx.allowDestructive)) return true;
-      if (fresh) ctx.emit({ type: "action.skipped", surfaceId: surface.id, label: action.label, reason: action.risk });
+      if (report) ctx.emit({ type: "action.skipped", surfaceId: surface.id, label: action.label, reason: action.risk });
       return false;
     });
     for (const action of actions) {
       if (graph.hasEdge(surface.id, action.id)) continue;
-      frontier.push({
+      frontier.upsert({
         surfaceId: surface.id,
         action,
         depth,

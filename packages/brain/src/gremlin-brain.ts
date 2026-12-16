@@ -135,7 +135,7 @@ export class GremlinBrain implements Brain {
     }
 
     let previous: ModelCall | undefined;
-    let maxTokens = task.maxTokens ?? 900;
+    let maxTokens = task.maxTokens ?? 3000;
     let truncated = false;
     for (let i = 0; i < 2; i++) {
       await this.acquire();
