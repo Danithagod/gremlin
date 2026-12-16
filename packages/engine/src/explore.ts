@@ -5,7 +5,8 @@ import { randomUUID } from "node:crypto";
 import type { Brain } from "@gremlin/brain";
 import type { Action, Budgets, Observation, Signal, Surface, Target } from "@gremlin/core";
 import type { StateGraph } from "./graph.js";
-import { Frontier, priorityFor } from "./frontier.js";
+import { Frontier, controlKey, priorityFor } from "./frontier.js";
+import { PathTemplates } from "@gremlin/core";
 import { guideSurface, guidedActions, type Guidance } from "./guidance.js";
 
 export interface ExploreContext {
@@ -60,7 +61,13 @@ export interface ExploreResult {
 
 export async function runExplore(ctx: ExploreContext): Promise<ExploreResult> {
   const { target, graph, budgets } = ctx;
-  const frontier = new Frontier();
+  // Links into one URL template (/product/:slug) count as one control for novelty: after
+  // two instances, the rest of a thirty-item list is not worth thirty steps.
+  const templates = new PathTemplates();
+  const frontier = new Frontier((action) => {
+    const link = (action.payload as { linkPath?: string } | null)?.linkPath;
+    return link && templates.isTemplated(link) ? `${action.kind}|link|${templates.templateOf(link)}` : controlKey(action);
+  });
   let steps = 0;
   let signals = 0;
   let currentSurface: Surface = await target.observe();
@@ -73,6 +80,10 @@ export async function runExplore(ctx: ExploreContext): Promise<ExploreResult> {
     if (ctx.shouldStop() || steps >= budgets.steps || Date.now() >= deadline) return [];
     const node = graph.node(surface.id);
     const candidates = await target.actions(surface);
+    for (const a of candidates) {
+      const link = (a.payload as { linkPath?: string } | null)?.linkPath;
+      if (link) templates.observe(link);
+    }
     const fresh = !guidance.has(surface.id);
     // Bound the synchronous cost of optional guidance independent of the full phase budget.
     const advice = guidance.get(surface.id) ??

@@ -3,7 +3,7 @@
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import type { Finding } from "@gremlin/core";
+import { pathMatches, type Finding } from "@gremlin/core";
 
 export interface PlantedBug {
   id: string;
@@ -137,7 +137,8 @@ export function scoreFunctional(bugs: FunctionalBug[], findings: Finding[]): { r
       const data = (check.data ?? {}) as { claim?: string; kind?: string; url?: string };
       const route = new URL(String(data.url ?? check.route ?? "/"), "http://localhost").pathname;
       const kind = String(data.kind ?? "");
-      if (route !== m.route && new URL(check.route || "/", "http://localhost").pathname !== m.route) return false;
+      const stepRoute = new URL(check.route || "/", "http://localhost").pathname;
+      if (![route, stepRoute].some((r) => r === m.route || pathMatches(m.route, r) || pathMatches(r, m.route))) return false;
       if (!new RegExp(m.claim, "i").test(String(data.claim ?? ""))) return false;
       if (m.kinds && !m.kinds.includes(kind)) return false;
       if (m.notKinds?.includes(kind)) return false;

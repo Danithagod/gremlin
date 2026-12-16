@@ -6,3 +6,4 @@ export * from "./redact.js";
 export * from "./aria.js";
 export * from "./spec.js";
 export * from "./spec-schema.js";
+export * from "./templates.js";

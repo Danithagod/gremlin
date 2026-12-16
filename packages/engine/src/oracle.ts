@@ -6,7 +6,7 @@
  */
 
 import type { Action, Observation, Signal, Target } from "@gremlin/core";
-import { parseAriaSnapshot, descendants, scopePathOf, type Probe } from "@gremlin/core";
+import { parseAriaSnapshot, descendants, pathMatches, PathTemplates, scopePathOf, snapshotUrls, type Probe } from "@gremlin/core";
 import { judgeStepTask, snapshotDiff, specSurfaceTask, type Brain } from "@gremlin/brain";
 import { PropertyChecker, type TraceState, type Violation } from "./checker.js";
 
@@ -46,6 +46,8 @@ export class Oracle {
   private specsPerPath = new Map<string, number>();
   private persistsScheduled = new Set<string>();
   private judged = new Set<string>();
+  /** URL templates learned from links on screen; properties are scoped to them */
+  private templates = new PathTemplates();
   private judgesPerPath = new Map<string, number>();
   private enabled: boolean;
 
@@ -88,7 +90,7 @@ export class Oracle {
     if (action.kind === "fill") {
       const name = ((action.payload as { field?: { name?: string } } | null)?.field?.name ?? "").toLowerCase();
       const read = name && this.checker.active().some((p) =>
-        p.scopePath === path && p.probes.some((pr) => pr.select.some((s) => (s.name ?? "").toLowerCase() === name)));
+        pathMatches(p.scopePath, path) && p.probes.some((pr) => pr.select.some((s) => (s.name ?? "").toLowerCase() === name)));
       if (read) bonus += 15;
     }
     return bonus;
@@ -114,6 +116,7 @@ export class Oracle {
       afterUrl: obs.state.afterUrl,
       target: obs.state.target,
     };
+    for (const u of snapshotUrls(state.after)) this.templates.observe(u, state.afterUrl);
     // Replay steps rebuild a known path; they are states like any other, but their
     // violations cannot get a repro script, so they only count towards statistics.
     const replay = obs.stepId.startsWith("rp_");
@@ -163,8 +166,8 @@ export class Oracle {
    */
   private maybeJudge(action: Action, state: TraceState, writes: { method: string; url: string; status: number }[]): void {
     if (action.kind === "navigate" || action.kind === "press") return;
-    const path = scopePathOf(state.beforeUrl);
-    if (scopePathOf(state.afterUrl) !== path) return;
+    const path = this.templates.templateOf(state.beforeUrl);
+    if (this.templates.templateOf(state.afterUrl) !== path) return;
     if (this.checker.contractsFor(path, action.label).length) return;
     const key = `${path}|${action.kind}|${action.label.replace(/\d+/g, "#").replace(/ with .*$| = .*$/, "")}`;
     if (this.judged.has(key)) return;
@@ -195,6 +198,7 @@ export class Oracle {
         probes: res.value.probes,
         unbound,
         url: state.beforeUrl,
+        scopePath: path,
         surfaceId: state.surfaceId,
         source: "judge-step",
       });
@@ -211,7 +215,7 @@ export class Oracle {
     const surfaceId = state.afterSurfaceId;
     if (this.specifiedSurfaces.has(surfaceId)) return;
     this.specifiedSurfaces.add(surfaceId);
-    const path = scopePathOf(state.afterUrl);
+    const path = this.templates.templateOf(state.afterUrl);
     const specs = this.specsPerPath.get(path) ?? 0;
     const existing = this.checker.all().filter((p) => p.scopePath === path);
     if (specs >= MAX_SPECS_PER_PATH || existing.length >= MAX_PROPERTIES_PER_PATH) return;
@@ -248,6 +252,7 @@ export class Oracle {
       probes: probes as Probe[],
       unbound,
       url: state.afterUrl,
+      scopePath: path,
       surfaceId: state.afterSurfaceId,
       source: "spec-surface",
     });

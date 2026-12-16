@@ -48,6 +48,16 @@ export function defaultValueFor(fact: DomElementFact, facts?: Pick<DomFacts, "el
   return "gremlin test value";
 }
 
+/** A link's path (same page origin assumed by the caller's scope rules); undefined if none. */
+function linkPath(href: string | undefined): string | undefined {
+  if (!href) return undefined;
+  try {
+    return new URL(href).pathname;
+  } catch {
+    return undefined;
+  }
+}
+
 function actionId(kind: string, recipe: LocatorRecipe, extra: string): string {
   return `a_${createHash("sha1").update(`${kind}|${JSON.stringify(recipe)}|${extra}`).digest("hex").slice(0, 10)}`;
 }
@@ -92,6 +102,8 @@ export function enumerateActions(facts: DomFacts, opts: EnumerateOptions): Actio
 
   facts.elements.forEach((el, i) => {
     if (el.disabled || el.inputType === "password" || el.inputType === "file") return;
+    // Toasts and status messages vanish on their own; their controls are not the screen's.
+    if (el.inLive) return;
     // A user cannot reach controls behind an open modal; neither should the gremlin.
     if (opts.hasDialog && !el.inDialog) return;
     const recipe = recipeFor(facts, i, el);
@@ -104,7 +116,7 @@ export function enumerateActions(facts: DomFacts, opts: EnumerateOptions): Actio
         kind: "click",
         label: `Click "${el.name || el.role}"`,
         risk,
-        payload: { locator: recipe, elementRole: el.role, submit: el.submit || undefined, inNav: el.inNav || undefined },
+        payload: { locator: recipe, elementRole: el.role, submit: el.submit || undefined, inNav: el.inNav || undefined, linkPath: linkPath(el.href) },
       });
       return;
     }

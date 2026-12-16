@@ -8,6 +8,7 @@ import { randomUUID } from "node:crypto";
 import {
   checkProperty,
   parseAriaSnapshot,
+  pathMatches,
   predText,
   scopePathOf,
   unresolvedProbes,
@@ -93,7 +94,7 @@ export class PropertyChecker {
 
   /** Properties whose trigger matches this action label on this path (for the frontier). */
   contractsFor(path: string, actionLabel: string): Property[] {
-    return this.active().filter((p) => p.kind !== "invariant" && p.scopePath === path && triggerMatches(p.trigger?.actionLabel, actionLabel));
+    return this.active().filter((p) => p.kind !== "invariant" && pathMatches(p.scopePath, path) && triggerMatches(p.trigger?.actionLabel, actionLabel));
   }
 
   traceStates(): readonly TraceState[] {
@@ -118,13 +119,15 @@ export class PropertyChecker {
     probes: Probe[];
     unbound: string[];
     url: string;
+    /** Scope to use (a learned template such as /product/:slug); default: the URL's path */
+    scopePath?: string;
     surfaceId: string;
     source: Property["source"];
   }): { added: Property[]; violations: Violation[] } {
     const byName = new Map(input.probes.map((p) => [p.name, p]));
     const unbound = new Set(input.unbound);
     const added: Property[] = [];
-    const scopePath = scopePathOf(input.url);
+    const scopePath = input.scopePath ?? scopePathOf(input.url);
     for (const draft of input.drafts) {
       const id = `P-${String(++this.seq).padStart(3, "0")}`;
       const names = namesIn(draft);
@@ -237,11 +240,11 @@ export class PropertyChecker {
     const path = scopePathOf(state.afterUrl);
     const beforePath = scopePathOf(state.beforeUrl);
     // Contracts are written for the screen the action starts on; invariants for the screen shown.
-    if (p.kind !== "invariant" && beforePath !== p.scopePath) return null;
+    if (p.kind !== "invariant" && !pathMatches(p.scopePath, beforePath)) return null;
     const res = checkProperty(p, {
       after: this.tree(state.after),
       before: state.before ? this.tree(state.before) : undefined,
-      path: p.kind === "invariant" ? path : p.scopePath,
+      path: p.kind === "invariant" ? path : beforePath,
       actionLabel: state.reloadOf ?? state.actionLabel,
       target: state.target,
     });

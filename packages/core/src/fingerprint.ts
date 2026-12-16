@@ -41,6 +41,12 @@ export interface FingerprintInput {
   entries: SkeletonEntry[];
   flags: string[]; // e.g. ["dialog"], ["menu"]
   volatileParams?: string[];
+  /**
+   * A learned URL template (/product/:slug) this page is an instance of. Instances share a
+   * fingerprint when their structure matches: names (product titles, variant labels)
+   * are left out of the skeleton, so thirty product pages are one screen, not thirty.
+   */
+  pathTemplate?: string;
 }
 
 /** Replace path segments that look like database IDs with a placeholder. */
@@ -143,7 +149,8 @@ export function skeletonText(entries: SkeletonEntry[], flags: string[]): string 
 
 export function fingerprint(input: FingerprintInput): string {
   const u = normalizeUrl(input.url, input.volatileParams);
-  const text = [u.origin, u.path, u.query ? `?${u.query}` : "", skeletonText(input.entries, input.flags)].join("|");
+  const entries = input.pathTemplate ? input.entries.map((e) => ({ role: e.role, name: "" })) : input.entries;
+  const text = [u.origin, input.pathTemplate ?? u.path, u.query ? `?${u.query}` : "", skeletonText(entries, input.flags)].join("|");
   return createHash("sha1").update(text).digest("hex").slice(0, 12);
 }
 

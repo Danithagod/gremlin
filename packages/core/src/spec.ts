@@ -540,10 +540,10 @@ export function checkProperty(property: CheckableProperty, input: CheckInput): C
   const after = tree(input.after)!;
   const before = tree(input.before);
   if (property.kind === "invariant") {
-    if (input.path !== property.scopePath) return { applies: false, result: "unknown", values: [] };
+    if (!pathMatches(property.scopePath, input.path)) return { applies: false, result: "unknown", values: [] };
     return { applies: true, ...evaluatePred(property.post, { probes, after }) };
   }
-  if (input.path !== property.scopePath) return { applies: false, result: "unknown", values: [] };
+  if (!pathMatches(property.scopePath, input.path)) return { applies: false, result: "unknown", values: [] };
   if (!property.trigger || !input.actionLabel || !triggerMatches(property.trigger.actionLabel, input.actionLabel)) {
     return { applies: false, result: "unknown", values: [] };
   }
@@ -552,6 +552,17 @@ export function checkProperty(property: CheckableProperty, input: CheckInput): C
     if (pre.result !== true) return { applies: false, result: "unknown", values: pre.values };
   }
   return { applies: true, ...evaluatePred(property.post, { probes, after, before, target: input.target }) };
+}
+
+/**
+ * Does a concrete path belong to a scope? Segments starting with ":" (":id", ":slug")
+ * match any one segment, so a property written on one product page holds for all of them.
+ */
+export function pathMatches(pattern: string, path: string): boolean {
+  if (pattern === path) return true;
+  const a = pattern.split("/").filter(Boolean);
+  const b = path.split("/").filter(Boolean);
+  return a.length === b.length && a.every((seg, i) => seg.startsWith(":") || seg === b[i]);
 }
 
 /** URL path with ids and query removed, so one property covers every instance of a screen. */

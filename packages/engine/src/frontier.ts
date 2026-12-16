@@ -18,6 +18,8 @@ export function controlKey(action: Action): string {
 }
 
 export class Frontier {
+  /** Optional key that groups equivalent controls (e.g. links into one URL template). */
+  constructor(private keyOf: (action: Action) => string = controlKey) {}
   private items: FrontierItem[] = [];
   private queued = new Set<string>();
   /** Action ids performed anywhere in the run, and how often each control key was tried */
@@ -31,13 +33,13 @@ export class Frontier {
    */
   markTried(action: Action): void {
     this.triedIds.add(action.id);
-    const key = controlKey(action);
+    const key = this.keyOf(action);
     this.triedKeys.set(key, (this.triedKeys.get(key) ?? 0) + 1);
   }
 
   private noveltyPenalty(action: Action): number {
     let p = this.triedIds.has(action.id) ? 40 : 0;
-    const n = this.triedKeys.get(controlKey(action)) ?? 0;
+    const n = this.triedKeys.get(this.keyOf(action)) ?? 0;
     if (n >= 2) p += 25 * Math.min(n - 1, 4);
     return p;
   }

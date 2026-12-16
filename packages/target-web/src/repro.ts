@@ -316,7 +316,7 @@ ${lead.length ? `\n  // replay the recorded trail up to the problem\n${lead}\n` 
   }
   // An invariant belongs to one screen: wait for the app to get there (slow requests).
   if (PROPERTY.kind === 'invariant') {
-    for (let i = 0; i < 25 && scopePathOf(page.url()) !== PROPERTY.scopePath; i++) await page.waitForTimeout(200);
+    for (let i = 0; i < 25 && !pathMatches(PROPERTY.scopePath, scopePathOf(page.url())); i++) await page.waitForTimeout(200);
   }
   const after = await settledSnapshot(page);
   const result = checkProperty(PROPERTY, {

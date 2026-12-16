@@ -135,7 +135,7 @@ ${input.known?.length ? `Claims already written for this screen (do not repeat t
 - Prefer claims about numbers, totals, counts, membership, filtering, ordering and the effect of each action that adds, removes, edits, filters, sorts or changes a quantity. Write a contract for each such control.
 - Use "persists" for changes the app should save, so they survive a reload.
 - Do not write claims about styling, wording, or whether an element exists.
-- Each claim must be true for every correct state of this screen, not just the one shown (for example, say "the count equals the number of rows", not "there are 4 rows").
+- Each claim must be true for every correct state of this screen, not just the one shown (for example, say "the count equals the number of rows", not "there are 4 rows").${/:\w+/.test(input.path) ? `\n- The path ${input.path} is a page type with many instances (one per item): every claim must hold on all of them, so never mention this item's name, price or other values as constants.` : ""}
 - Use tol 0.01 when comparing money.
 - If nothing on the screen can be checked, return {"probes":[],"properties":[]}.${repair}
 

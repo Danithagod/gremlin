@@ -8,7 +8,7 @@
 
 import { randomUUID } from "node:crypto";
 import type { Action, Observation, Signal, Surface, Target } from "@gremlin/core";
-import { scopePathOf, type Property } from "@gremlin/core";
+import { pathMatches, scopePathOf, type Property } from "@gremlin/core";
 import type { StateGraph } from "./graph.js";
 import { buildsState, type StepLog, type StepRecord } from "./steps.js";
 import { recordAction } from "./record-action.js";
@@ -80,7 +80,7 @@ export async function runExercise(opts: ExerciseOptions): Promise<ExerciseResult
     // The most recent recorded use of the trigger on the property's screen.
     const previous = [...steps.all()]
       .reverse()
-      .find((s) => !s.stepId.startsWith("rp_") && pathOf(s.surfaceId) === p.scopePath && checker.contractsFor(p.scopePath, s.action.label).some((c) => c.id === p.id));
+      .find((s) => !s.stepId.startsWith("rp_") && pathMatches(p.scopePath, pathOf(s.surfaceId)) && checker.contractsFor(p.scopePath, s.action.label).some((c) => c.id === p.id));
 
     if (previous) {
       const lead = steps.trailTo(previous.stepId).slice(0, -1);
@@ -107,7 +107,7 @@ export async function runExercise(opts: ExerciseOptions): Promise<ExerciseResult
     }
 
     // Never triggered: go to a screen of that path and look for a matching control.
-    const node = graph.nodesList().find((n) => scopePathOf(n.url) === p.scopePath && graph.pathTo(n.id));
+    const node = graph.nodesList().find((n) => pathMatches(p.scopePath, scopePathOf(n.url)) && graph.pathTo(n.id));
     if (!node) continue;
     await restart();
     let surface: Surface | null = null;
@@ -118,7 +118,7 @@ export async function runExercise(opts: ExerciseOptions): Promise<ExerciseResult
     if (!inTime()) break;
     surface = await target.observe();
     const candidates = await target.actions(surface);
-    const action = candidates.find((a) => checker.contractsFor(p.scopePath, a.label).some((c) => c.id === p.id));
+    const action = candidates.find((a) => checker.contractsFor(scopePathOf(node.url), a.label).some((c) => c.id === p.id));
     if (!action) {
       opts.log(`Exercise ${p.id}: no control on ${node.id} matches its trigger`);
       continue;

@@ -11,6 +11,7 @@ import { pathToFileURL } from "node:url";
 import {
   capSnapshot,
   fingerprint,
+  PathTemplates,
   redact,
   redactDeep,
   type Action,
@@ -62,6 +63,7 @@ export class WebTarget implements Target {
   private cdp: import("playwright").CDPSession | null = null;
   /** Full (uncapped, redacted) snapshot and URL from the last observe, for the checker */
   private lastFullSnapshot = "";
+  private templates = new PathTemplates();
   private lastFullUrl = "";
 
   constructor(opts: WebTargetOptions) {
@@ -234,11 +236,16 @@ export class WebTarget implements Target {
     this.lastFullUrl = facts.url;
     const capped = redact(capSnapshot(snapshotText, 6000));
 
+    // Learn URL templates from the links on screen, so instances of one page type
+    // (/product/:slug) are one surface (PRD 9.2).
+    for (const e of facts.elements) if (e.href) this.templates.observe(e.href, facts.url);
     const entries = facts.elements
+      .filter((e) => !e.inLive)
       .filter((e) => e.role === "heading" || e.role === "listitem" || !["generic", "option"].includes(e.role))
       .map((e) => ({ role: e.role, name: e.name }));
     const flags = [facts.hasDialog ? "dialog" : "", facts.hasMenu ? "menu" : ""].filter(Boolean);
-    const fp = fingerprint({ url: facts.url, entries, flags });
+    const pathTemplate = this.templates.isTemplated(facts.url) ? this.templates.templateOf(facts.url) : undefined;
+    const fp = fingerprint({ url: facts.url, entries, flags, pathTemplate });
 
     let surfaceId = this.byFingerprint.get(fp);
     if (!surfaceId) {

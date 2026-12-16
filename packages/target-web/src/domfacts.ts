@@ -30,6 +30,8 @@ export interface DomElementFact {
   submit?: boolean;
   /** True when the element sits in site navigation, a page header or a page footer */
   inNav?: boolean;
+  /** True inside a live region (toasts, status messages): transient, not part of the screen */
+  inLive?: boolean;
   x: number;
   y: number;
   w: number;
@@ -180,6 +182,7 @@ const COLLECTOR = `
       inDialog: !!el.closest("dialog, [role='dialog'], [aria-modal='true']"),
       submit: !!(el.form && ((el.tagName === "BUTTON" && (el.getAttribute("type") || "submit").toLowerCase() === "submit") || (el.tagName === "INPUT" && el.type === "submit"))) || undefined,
       inNav: !!el.closest("nav, header, footer, [role='navigation'], [role='banner'], [role='contentinfo']") || undefined,
+      inLive: !!el.closest("[aria-live]:not([aria-live='off']), [role='status'], [role='alert'], [role='log']") || undefined,
       x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height),
     };
     if (isInteractive || role === "heading" || role === "listitem") elements.push(fact);
