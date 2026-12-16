@@ -7,6 +7,7 @@ import { createOpencodeAdapter } from "./adapters/opencode.js";
 export * from "./brain.js";
 export * from "./gremlin-brain.js";
 export * from "./tasks.js";
+export * from "./oracle-tasks.js";
 
 export type BrainKind = "direct" | "opencode" | "off";
 

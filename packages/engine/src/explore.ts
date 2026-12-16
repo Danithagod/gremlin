@@ -32,6 +32,7 @@ export interface ExploreContext {
     settleMs: number;
     interactionMs: number | null;
     signals: Observation["signals"];
+    writes?: Observation["writes"];
   }): void;
   onStep(step: {
     stepId: string;
@@ -75,7 +76,10 @@ export async function runExplore(ctx: ExploreContext): Promise<ExploreResult> {
     const advice = guidance.get(surface.id) ??
       await guideSurface(surface, candidates, ctx.brain, Math.min(deadline, Date.now() + 5000));
     guidance.set(surface.id, advice);
-    if (node) node.label = advice.label;
+    if (node) {
+      node.label = advice.label;
+      node.controls = candidates.map((a) => a.label).slice(0, 40);
+    }
     const actions = candidates.map((action) => guidedAction(action, advice)).filter((action) => {
       if (action.risk === "safe" || (action.risk === "destructive" && ctx.allowDestructive)) return true;
       if (fresh) ctx.emit({ type: "action.skipped", surfaceId: surface.id, label: action.label, reason: action.risk });
@@ -96,6 +100,8 @@ export async function runExplore(ctx: ExploreContext): Promise<ExploreResult> {
           brainBoost: ((advice.choices.get(action.id)?.interest ?? 50) - 50) / 2,
           kind: action.kind,
           label: action.label,
+          submit: Boolean((action.payload as { submit?: boolean } | null)?.submit),
+          inNav: Boolean((action.payload as { inNav?: boolean } | null)?.inNav),
         }),
       });
     }
@@ -182,6 +188,7 @@ export async function runExplore(ctx: ExploreContext): Promise<ExploreResult> {
     });
 
     const observation = await target.perform(item.action, stepId);
+    frontier.markTried(item.action);
     steps++;
     signals += observation.signals.length;
 
@@ -233,6 +240,7 @@ export async function runExplore(ctx: ExploreContext): Promise<ExploreResult> {
       settleMs: observation.settleMs,
       interactionMs: observation.interactionMs ?? null,
       signals: observation.signals,
+      writes: observation.writes,
     });
     ctx.emit({
       type: "budget.updated",
@@ -246,11 +254,18 @@ export async function runExplore(ctx: ExploreContext): Promise<ExploreResult> {
     // consumes it (Apply, Submit, Search) looks "already tried". Re-queue those follow-up
     // controls with a boost so a filled filter or form actually gets submitted.
     if ((item.action.kind === "fill" || item.action.kind === "select") && observation.after === item.surfaceId) {
-      const followUps = available.filter(
-        (a) =>
-          a.kind === "click" &&
-          /apply|submit|save|update|filter|search|send|place order|add to cart|checkout|remove|clear/i.test(a.label),
-      );
+      // Consumers are form submits, plus the next two buttons after the field in document
+      // order (an "apply" button beside a filter), never site navigation. Structural, so
+      // no app's wording is built in.
+      type ClickPayload = { submit?: boolean; inNav?: boolean; elementRole?: string; locator?: unknown };
+      const p = (a: Action) => (a.payload ?? {}) as ClickPayload;
+      const locKey = (a: Action) => JSON.stringify(p(a).locator ?? null);
+      const at = available.findIndex((a) => a.kind === item.action.kind && locKey(a) === locKey(item.action));
+      const submits = available.filter((a) => a.kind === "click" && p(a).submit);
+      const nearby = (at >= 0 ? available.slice(at + 1) : [])
+        .filter((a) => a.kind === "click" && p(a).elementRole === "button" && !p(a).inNav && !p(a).submit)
+        .slice(0, 2);
+      const followUps = [...submits, ...nearby];
       for (const action of followUps) {
         frontier.push({
           surfaceId: afterSurface.id,
@@ -293,6 +308,7 @@ async function replayPath(ctx: ExploreContext, path: import("./graph.js").GraphE
       settleMs: obs.settleMs,
       interactionMs: obs.interactionMs ?? null,
       signals: obs.signals,
+      writes: obs.writes,
     });
     current = await target.observe();
     if (obs.after !== edge.to) {

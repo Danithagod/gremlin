@@ -44,8 +44,14 @@ export class DetectorHost {
   private consoleLines: string[] = [];
   private normalAction = true;
   private requests = 0;
+  /** Same-origin write requests (POST, PUT, PATCH, DELETE) answered in this step. */
+  private writeLog: { method: string; url: string; status: number }[] = [];
 
   get requested(): boolean { return this.requests > 0; }
+
+  get writes(): { method: string; url: string; status: number }[] {
+    return [...this.writeLog];
+  }
 
   get failedSubmission(): NetworkEntry | undefined {
     return this.submissionFailure;
@@ -97,6 +103,7 @@ export class DetectorHost {
       this.network.push(entry);
       if (!this.sameOrigin(res.url())) return;
       const { url, method, durationMs } = entry;
+      if (["POST", "PUT", "PATCH", "DELETE"].includes(method)) this.writeLog.push({ method, url, status });
       if (status >= 400 && ["fetch", "xhr", "document"].includes(req.resourceType())) {
         this.submissionFailure = entry;
       }
@@ -157,6 +164,7 @@ export class DetectorHost {
     this.stepId = stepId;
     this.normalAction = !stepId.startsWith("chaos_");
     this.requests = 0;
+    this.writeLog = [];
     this.submissionFailure = undefined;
     this.writesByStep.clear();
   }

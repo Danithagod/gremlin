@@ -9,7 +9,6 @@ export const DESTRUCTIVE_PATTERNS = [
   "pay",
   "purchase",
   "place order",
-  "checkout",
   "send",
   "publish",
   "log out",

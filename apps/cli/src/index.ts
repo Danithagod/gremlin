@@ -73,7 +73,7 @@ program
     const budgets: Budgets = defaultBudgets({
       steps: Number(pick(opts.steps, fileOpts.steps as number, 250)),
       timeMs: parseDuration(String(pick(opts.time, fileOpts.time as string, "5m"))),
-      modelCalls: Number(pick(opts.llmCalls, fileOpts.llmCalls as number, 150)),
+      modelCalls: Number(pick(opts.llmCalls, fileOpts.llmCalls as number, 400)),
     });
 
     if (!modes.length) throw new Error("Choose a supported test mode.");
@@ -239,15 +239,21 @@ program
   .option("--time <duration>", "time budget")
   .option("--llm-calls <n>", "model call budget")
   .option("--headed", "show the browser window")
+  .option("--bugs <set>", "planted sets to turn on: b (detector set, default), f, on (both) or off")
+  .option("--app <name>", "demo app: buggy-shop (default) or buggy-ledger")
   .action(async (opts: Record<string, unknown>) => {
-    const { loadBugs, scoreFindings, formatEval, startShop } = await import("@gremlin/engine");
+    const { loadBugs, scoreFindings, formatEval, startShop, loadFunctional, scoreFunctional, formatFunctional } = await import("@gremlin/engine");
+    const app = String(opts.app ?? "buggy-shop");
+    if (!["buggy-shop", "buggy-ledger"].includes(app)) throw new Error("--app must be buggy-shop or buggy-ledger");
+    const bugSet = String(opts.bugs ?? "b").toLowerCase();
+    if (!["b", "f", "on", "off"].includes(bugSet)) throw new Error("--bugs must be b, f, on or off");
     const modes = String(opts.mode ?? "explore,mission,chaos,soak")
       .split(",")
       .map((m) => m.trim())
       .filter((m): m is ModeName => VALID_MODES.includes(m as ModeName));
     if (!modes.length) throw new Error("Choose supported modes.");
-    const shop = await startShop(4399);
-    console.log(`buggy-shop started at ${shop.url}`);
+    const shop = await startShop(4399, bugSet as "b" | "f" | "on" | "off", app);
+    console.log(`${app} started at ${shop.url} (bugs: ${bugSet})`);
     try {
       const config: RunConfig = {
         url: shop.url,
@@ -255,7 +261,7 @@ program
         budgets: defaultBudgets({
           steps: Number(opts.steps ?? 250),
           timeMs: parseDuration(String(opts.time ?? "5m")),
-          modelCalls: Number(opts.llmCalls ?? 150),
+          modelCalls: Number(opts.llmCalls ?? 400),
         }),
         // The demo app allows "Place order" (PRD 17); this is the one place the safety
         // default is lifted on purpose, and it is called out in the demo.
@@ -285,10 +291,13 @@ program
         },
       });
       const result = await engine.run();
-      const bugs = loadBugs();
+      const functional = scoreFunctional(loadFunctional(app), result.findings);
+      if (bugSet === "f" || bugSet === "on") console.log(formatFunctional(app, functional.rows, functional.confirmed));
+      if (bugSet === "off") console.log(`\nClean app: ${functional.confirmed} confirmed property finding(s) (target 0)`);
+      const bugs = app === "buggy-shop" && (bugSet === "b" || bugSet === "on") ? loadBugs() : [];
       const { rows, unexpected } = scoreFindings(bugs, result.findings);
       const found = rows.filter((r) => r.found).length;
-      console.log(
+      if (bugs.length) console.log(
         formatEval({
           recall: found / bugs.length,
           found,
@@ -300,6 +309,10 @@ program
           steps: result.steps,
         }),
       );
+      if (!bugs.length) {
+        console.log(`\nRun: ${(result.durationMs / 60000).toFixed(1)} min, ${result.steps} steps, ${brain.budget().used} model calls\nFindings:`);
+        for (const f of result.findings) console.log(`  ${f.id}  ${f.status.padEnd(14)} ${f.category.padEnd(11)} ${f.title.slice(0, 80)}`);
+      }
       const stats = precision(reviews(baseDir, new URL(shop.url).origin));
       console.log(stats.precision == null ? "No binary verdicts yet for this app." :
         "Reviewed precision: " + Math.round(stats.precision * 100) + "% across " + stats.reviewed + " verdicts");
@@ -335,7 +348,7 @@ program
     console.log("Brain adapter: " + probe.kind);
     console.log("GREMLIN_LLM_API_KEY: " + (probe.keySet ? "set" : "not set"));
     console.log(probe.ok ? "Brain connection: ok. Served by " + (probe.servedModel ?? "unknown") : probe.error);
-    console.log(`Budgets: 250 steps, 5m, 150 model calls (defaults)`);
+    console.log(`Budgets: 250 steps, 5m, 400 model calls (defaults)`);
   });
 
 program.parseAsync(process.argv).catch((err) => {

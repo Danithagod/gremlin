@@ -15,6 +15,7 @@ import { runMission, type MissionResult } from "./mission.js";
 import { runSoak } from "./soak.js";
 import { StepLog } from "./steps.js";
 import { runFindingsPipeline } from "./pipeline.js";
+import { Oracle } from "./oracle.js";
 
 export interface EngineOptions {
   config: RunConfig;
@@ -115,11 +116,21 @@ export class Engine {
         perSurfaceActionCap: config.budgets.perSurfaceActions,
       });
       this.log(`Opened ${config.url}`);
+      // PRD v2 §10A: every step of every phase is recorded and checked against the
+      // properties the model writes for the screens it reaches.
+      const oracle = new Oracle({
+        brain: this.brain,
+        emit: (e) => this.emit(e),
+        log: (m, level) => this.log(m, level),
+        startedAt: this.startedAt,
+        onSignal: (s) => this.signals.push(s),
+      });
+      const checked = oracle.wrap(this.target);
 
       if (config.modes.includes("explore")) {
         this.emit({ type: "phase.changed", phase: "explore" });
         explore = await runExplore({
-          target: this.target,
+          target: checked,
           graph: this.graph,
           brain: this.brain,
           allowDestructive: config.allowDestructive,
@@ -151,7 +162,7 @@ export class Engine {
       if (config.modes.includes("mission") && !stopped()) {
         this.emit({ type: "phase.changed", phase: "mission" });
         mission = await runMission({
-          target: this.target,
+          target: checked,
           graph: this.graph,
           steps: this.steps,
           brain: this.brain,
@@ -181,7 +192,7 @@ export class Engine {
         const chaos = await runChaos({
           graph: this.graph,
           steps: this.steps,
-          target: this.target as never,
+          target: checked as never,
           startSurfaceId: "s1",
           budgets: { maxTactics: 10 },
           emit: (e) => this.emit(e),
@@ -200,6 +211,7 @@ export class Engine {
               settleMs: obs.settleMs,
               interactionMs: obs.interactionMs ?? null,
               signals: obs.signals,
+              writes: obs.writes,
             }),
         });
         this.signals.push(...chaos.signals);
@@ -213,7 +225,7 @@ export class Engine {
         const soak = await runSoak({
           graph: this.graph,
           steps: this.steps,
-          target: this.target,
+          target: checked,
           startSurfaceId: "s1",
           repetitions: Number(process.env.GREMLIN_SOAK_REPS ?? 12),
           maxLoops: Number(process.env.GREMLIN_SOAK_LOOPS ?? 1),
@@ -226,6 +238,15 @@ export class Engine {
         soakLoops = soak.loopList;
         this.signals.push(...soak.signals);
         this.log(`Soak finished: ${soak.loops} loop(s), ${soak.signals.length} signal(s)`);
+      }
+
+      // Properties still being written are checked against the whole trace when they land.
+      await oracle.drain(Math.min(end - 60_000, Date.now() + 20_000));
+      const props = oracle.checker.summary();
+      if (props.proposed) {
+        this.log(
+          `Properties: ${props.proposed} written, ${props.active} active, ${props.retiredUnbound} unbound, ${props.violated} violated, ${props.vacuous} never exercised`,
+        );
       }
 
       // Findings pipeline: triage, dedupe, reproduce, verify (PRD 12).
@@ -243,6 +264,7 @@ export class Engine {
           stopped: () => this.stopRequested,
           deadlineAt: end,
           verify: (spec) => this.verify(spec, end),
+          checker: oracle.checker,
           emit: (e) => this.emit(e),
           log: (m) => this.log(m),
         });
@@ -322,7 +344,7 @@ export function defaultBudgets(overrides: Partial<Budgets> = {}): Budgets {
   const budgets = {
     steps: 250,
     timeMs: 5 * 60_000,
-    modelCalls: 150,
+    modelCalls: 400,
     maxDepth: 8,
     perSurfaceActions: 25,
     ...overrides,

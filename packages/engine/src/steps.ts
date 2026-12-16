@@ -13,7 +13,25 @@ export interface StepRecord {
   settleMs: number;
   interactionMs: number | null;
   signalIds: string[];
+  /** Same-origin write requests answered during the step */
+  writes: { method: string; url: string; status: number }[];
   at: number;
+}
+
+/** A click that changed server state (a successful write) without submitting a form or destroying data. */
+export function buildsState(s: StepRecord): boolean {
+  const payload = s.action.payload as { submit?: boolean } | null;
+  return (
+    s.action.kind === "click" &&
+    s.action.risk !== "destructive" &&
+    !payload?.submit &&
+    s.writes.some((w) => w.status >= 200 && w.status < 300)
+  );
+}
+
+/** A click on a form's submit control. */
+export function isSubmit(s: { action: { kind: string; payload: unknown } }): boolean {
+  return s.action.kind === "click" && Boolean((s.action.payload as { submit?: boolean } | null)?.submit);
 }
 
 export class StepLog {
@@ -41,6 +59,7 @@ export class StepLog {
     settleMs: number;
     interactionMs: number | null;
     signals: { id: string }[];
+    writes?: { method: string; url: string; status: number }[];
   }): StepRecord {
     const record: StepRecord = {
       stepId: input.stepId,
@@ -51,6 +70,7 @@ export class StepLog {
       settleMs: input.settleMs,
       interactionMs: input.interactionMs,
       signalIds: input.signals.map((s) => s.id),
+      writes: input.writes ?? [],
       at: Date.now(),
     };
     this.records.set(record.stepId, record);

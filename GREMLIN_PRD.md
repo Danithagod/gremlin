@@ -581,21 +581,29 @@ A probe is a named query over the snapshot tree with a type.
 
 ```ts
 interface Probe {
-  name: string;                         // "subtotal", "cartRows", "badgeCount"
-  path: NodeMatch[];                    // ancestors to descend through, outermost first
-  match: NodeMatch;                     // the node(s) to read
+  name: string;                         // "subtotal", "rows", "badgeCount"
+  select: Step[];                       // each step searches the previous matches' descendants
   many?: boolean;                       // a list: every match, in document order
-  columns?: Record<string, ColumnRead>; // a table: one record per match
-  read?: ColumnRead;                    // a single value, when not a table
+  columns?: Record<string, Read>;       // a table: one record per match
+  read?: Read;                          // a single value, when not a table
 }
-interface NodeMatch { role?: string; name?: string | { regex: string }; nth?: number }
-interface ColumnRead {
-  from: "name" | "text" | "value" | "child";   // where the raw text comes from
-  child?: NodeMatch;                    // for "child": a descendant of the matched node
+interface Step {
+  role?: string; name?: string; nameMatches?: string; textMatches?: string;
+  attr?: string;                        // the node carries this attribute ("selected", "checked")
+  nth?: number;                         // keep one match, 0-based
+  sibling?: "next";                     // move to the next sibling instead of descending
+}
+interface Read {
+  from?: "name" | "text" | "value" | "all" | "attr" | "count";   // default "all" (visible text)
+  attr?: string;
+  select?: Step[];                      // descend from the matched node first
   regex?: string;                       // optional capture group 1
-  parse: "text" | "int" | "number" | "money" | "bool";
+  parse?: "text" | "int" | "number" | "money" | "bool";        // default "text"
 }
 ```
+
+(Built as a list of steps rather than the `path` + `match` pair first drafted here; see
+`docs/decisions.md`, M6 step 3.)
 
 Rules:
 
@@ -613,7 +621,9 @@ type Expr =
   | { read: string }                    // a probe's value in the state after the step
   | { old: string }                     // the same probe in the state before the step (contracts only)
   | { col: [string, string] }           // a column of a table probe, as a list
-  | { op: "sum" | "count" | "min" | "max" | "lower" | "trim", args: [Expr] }
+  | { oldCol: [string, string] }        // the same column before the step
+  | { target: "text" | "money" | "number" }  // the row, list item or card of the control the action used
+  | { op: "sum" | "count" | "min" | "max" | "lower" | "trim" | "len", args: [Expr] }
   | { op: "+" | "-" | "*" | "/", args: [Expr, Expr] }
   | { op: "zipmul", args: [Expr, Expr] };   // pairwise product of two lists (price × quantity)
 
@@ -621,7 +631,7 @@ type Pred =
   | { op: "eq" | "ne" | "lt" | "le" | "gt" | "ge", args: [Expr, Expr], tol?: number }
   | { op: "contains" | "notContains", args: [Expr, Expr] }   // list contains value
   | { op: "subset", args: [Expr, Expr] }                    // list ⊆ list
-  | { op: "all" | "any", list: Expr, cmp: "eq"|"ne"|"lt"|"le"|"gt"|"ge"|"includes", value: Expr }
+  | { op: "all" | "any", list: Expr, cmp: "eq"|"ne"|"lt"|"le"|"gt"|"ge"|"includes"|"within", value: Expr }
   | { op: "sorted", list: Expr, order: "asc" | "desc" }
   | { op: "and" | "or", args: Pred[] }
   | { op: "not", args: [Pred] }
@@ -631,7 +641,9 @@ interface Property {
   id: string;                           // "P-012"
   claim: string;                        // one plain sentence: "The subtotal equals the sum of price × quantity"
   kind: "invariant" | "contract" | "eventually" | "persists";
-  surface: string;                      // the surface it was written for
+  scopePath: string;                    // URL path of the screen it was written for (ids as :id)
+  surfaceId: string;                    // the surface it was written from
+  probes: Probe[];                      // the probes it reads, copied in
   trigger?: { actionLabel: string };    // contracts: the exact recorded action label, or a regex
   pre?: Pred;
   post: Pred;

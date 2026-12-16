@@ -60,6 +60,9 @@ export class WebTarget implements Target {
   private skipped = new Set<string>();
   private a11yChecked = new Set<string>();
   private cdp: import("playwright").CDPSession | null = null;
+  /** Full (uncapped, redacted) snapshot and URL from the last observe, for the checker */
+  private lastFullSnapshot = "";
+  private lastFullUrl = "";
 
   constructor(opts: WebTargetOptions) {
     this.opts = opts;
@@ -227,6 +230,8 @@ export class WebTarget implements Target {
     }
     if (facts.elements.some((element) => element.inputType === "password")) this.recording.sensitive = true;
     this.recording.check(snapshotText);
+    this.lastFullSnapshot = redact(snapshotText);
+    this.lastFullUrl = facts.url;
     const capped = redact(capSnapshot(snapshotText, 6000));
 
     const entries = facts.elements
@@ -298,6 +303,27 @@ export class WebTarget implements Target {
     });
 
     const payload = action.payload as WebActionPayload;
+    // Observable state before the action (PRD v2 §10A.1).
+    let beforeSnapshot = "";
+    try {
+      beforeSnapshot = redact(await page.locator("body").ariaSnapshot({ timeout: 1000 }));
+    } catch {
+      beforeSnapshot = this.lastFullSnapshot;
+    }
+    const beforeUrl = redact(page.url());
+    let targetText: string | undefined;
+    if (payload.locator && (action.kind === "click" || action.kind === "fill" || action.kind === "select")) {
+      try {
+        targetText = await resolveLocator(page, payload.locator).first().evaluate((el) => {
+          const box = el.closest('tr, li, article, [role="row"], [role="listitem"], [role="article"]');
+          const text = (box?.textContent ?? "").replace(/\s+/g, " ").trim();
+          return text ? text.slice(0, 300) : undefined;
+        }, undefined, { timeout: 500 });
+        if (targetText) targetText = redact(targetText);
+      } catch {
+        targetText = undefined;
+      }
+    }
     const t0 = Date.now();
     let actError: string | null = null;
     try {
@@ -447,6 +473,12 @@ export class WebTarget implements Target {
 
     const signals: Signal[] = this.detectors.drain(Date.now() - this.startAt);
     this.detectors.saveStep(stepDir);
+    try {
+      fs.writeFileSync(path.join(stepDir, "state-before.txt"), beforeSnapshot);
+      fs.writeFileSync(path.join(stepDir, "state.txt"), this.lastFullSnapshot);
+    } catch {
+      /* evidence is best effort */
+    }
     for (const s of signals) this.opts.emit({ type: "signal.raised", signal: s });
 
     return {
@@ -465,6 +497,8 @@ export class WebTarget implements Target {
       ],
       interactionMs,
       actionError: actError ?? undefined,
+      writes: this.detectors.writes,
+      state: { before: beforeSnapshot, after: this.lastFullSnapshot, beforeUrl, afterUrl: this.lastFullUrl, target: targetText },
     };
   }
 

@@ -906,3 +906,66 @@ Choices made while building it, which differ slightly from the PRD's wording:
   The total on the page is the total of the expenses shown (it follows the filter), so
   "total = sum of listed amounts" is true on the clean app. Delete is destructive by the
   denylist; F12 needs `--allow-destructive`.
+
+## 2026-12-16 (M6 step 2) — App knowledge removed from the tester; B recall measured honestly
+
+PRD §19.8 step 2: every string from the demo apps was removed from `packages/` (chaos
+tactics now pick fields and controls by behaviour: a submit control, a 2xx write, an email
+input type, a non-navigation button; the frontier boosts form submits instead of
+"checkout"/"cart" labels; the coupon example left the triage prompt; `propose-missions`
+has no hardcoded journey). `packages/engine/src/overfit.test.ts` enforces it: it collects
+product names, people, routes and visible phrases from both demo apps and fails if any
+appears in non-test code outside `eval.ts`. Against the old code it reports 14 hits.
+
+Results on buggy-shop with `--bugs b` (detector set B01–B14), all with these changes:
+
+| Run | Recall | Notes |
+|---|---|---|
+| Before cleanup (commit cce63a6) | 14/14 | with shop-specific labels in chaos, frontier and prompts |
+| After cleanup, keyed | 7/14 | explore spent 39 clicks on repeated "View details" and never filled the cart; the mission went to a product dialog |
+| After crawler fixes, keyed | **12/14** | 4.9 min, 153 steps, 36 model calls |
+| After crawler fixes, model off | 10/14 | 5.0 min, 141 steps, 0 calls; also misses B02 and B07 |
+
+The crawler fixes are general, not app knowledge:
+
+- **Global novelty in the frontier**: an action already performed on another screen loses
+  40 points, and a control repeated down a list (same role and name) loses 25 per extra
+  copy after the first two. One "View details" per list, not 39.
+- **Site navigation ranks below a screen's own controls** (−15 for controls in
+  nav/header/footer).
+- **The mission map lists controls not yet tried** per screen, so journeys can go where
+  explore did not.
+- **Search term from the page**: the default search value is a word of four or more
+  letters from the screen's own headings or list items, not a fixed word, so a search
+  actually returns results.
+
+On the detector set the model is worth two bugs (B02, B07: it fills the cart and the
+checkout form on its mission). That gap is the point of v2: on the functional set the
+model is expected to matter much more.
+
+The two keyed misses (B01, B03) were *found* and then not reproduced (0/3) by their repro
+scripts, a replay problem, not one of reach. To fix in step 7.
+
+## 2026-12-16 (M6 step 3) — Property language as built
+
+The evaluator in `packages/core/src/spec.ts` follows PRD §10A with these differences, all
+small and all checked by `spec.test.ts`:
+
+- **Probe selection is a list of steps** (`select: [{role, name, nameMatches,
+  textMatches, attr, nth, sibling}]`), each searching the previous matches' descendants,
+  instead of `path` + `match`. It is simpler for the model to write and covers both.
+  A `read` may descend with its own `select`, which replaces `from: "child"`.
+- **`{target: "text"|"money"|"number"}`** reads the visible text of the row, list item or
+  card that contained the control the action used, captured before acting. Without it a
+  contract cannot say "*that* row is gone" for a control repeated on every row.
+- **`within`** (element is contained in a value) joins `includes`; **`len`** joins the
+  unary ops.
+- The zod schemas live in `spec-schema.ts`, so `aria.ts` and `spec.ts` have no
+  dependencies and their compiled code is inlined into property repro scripts.
+- Each step stores `state-before.txt` and `state.txt` (full, redacted) and the
+  observation carries both, the URLs and the target text.
+- `spec-surface` runs once per new surface, at most 3 times per URL path and 16
+  properties per path; it is told the claims already written for that path.
+- `persists` reloads once per property per run, right after the first matching action.
+- Violations at replay steps (`rp_`) count in the statistics but raise no signal: no
+  repro script can be generated for them.

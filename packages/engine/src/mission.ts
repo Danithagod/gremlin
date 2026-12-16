@@ -32,6 +32,7 @@ export interface MissionOptions {
     settleMs: number;
     interactionMs: number | null;
     signals: Observation["signals"];
+    writes?: Observation["writes"];
   }): void;
 }
 
@@ -58,11 +59,20 @@ export async function runMission(opts: MissionOptions): Promise<MissionResult> {
         .map((e) => `"${e.actionLabel}" -> ${e.to}`)
         .join("; ");
       const label = n.label ? ` [${n.label}]` : "";
-      return `${n.id}${n.url ? ` (${n.url})` : ""}${label}: ${edges || "(no outgoing actions)"}`;
+      // Controls seen but not yet used, so journeys can go where explore did not.
+      const used = new Set(graph.edgesFrom(n.id).map((e) => e.actionLabel));
+      const untried = (n.controls ?? []).filter((c) => !used.has(c) && c !== "Reload the page").slice(0, 15);
+      const rest = untried.length ? ` | not yet tried: ${untried.map((c) => `"${c}"`).join(", ")}` : "";
+      return `${n.id}${n.url ? ` (${n.url})` : ""}${label}: ${edges || "(no outgoing actions)"}${rest}`;
     })
     .join("\n");
   const proposed = await brain.run(proposeMissionsTask({ map, startSurfaceId: opts.startSurfaceId }));
   const missions = proposed.value.missions.slice(0, opts.maxMissions);
+  if (!missions.length) {
+    // PRD v2 9.9: no hardcoded journey to fall back on.
+    opts.log(`Mission: skipped, no journeys proposed (${proposed.ok ? "the model proposed none" : "model off or failed"})`, "warn");
+    return { missions: 0, steps: 0, signals, stopReason };
+  }
   opts.log(`Mission: ${missions.length} journey(s) proposed: ${missions.map((m) => m.goal).join(" | ")}`);
 
   for (const [missionIndex, mission] of missions.entries()) {
@@ -76,7 +86,7 @@ export async function runMission(opts: MissionOptions): Promise<MissionResult> {
     const history: string[] = [];
     const failedActions = new Set<string>();
     let lastStepId = "";
-    let ended: "done" | "stuck" | "step-cap" | "stop-requested" = "step-cap";
+    let ended: "done" | "stuck" | "aborted" | "step-cap" | "stop-requested" = "step-cap";
 
     for (let i = 0; i < opts.maxStepsPerMission; i++) {
       if (opts.shouldStop()) {
@@ -103,21 +113,20 @@ export async function runMission(opts: MissionOptions): Promise<MissionResult> {
         opts.log(`Mission ${missionIndex + 1}: done after ${i} step(s) — ${mission.goal}`);
         break;
       }
-      let action = actions.find((a) => a.id === choice);
+      const action = actions.find((a) => a.id === choice);
       if (choice !== "stuck" && !action) {
-        // The model answered with an id that is not on this screen; fall back to the
-        // code-only choice rather than abandoning the journey.
-        const fallbackChoice = stepTask.fallback().actionId;
-        action = actions.find((a) => a.id === fallbackChoice);
-        if (action) {
-          opts.log(`Mission ${missionIndex + 1}: unknown action "${choice}", using code fallback`, "warn");
-        }
+        // The model was unavailable ("abort") or answered with an id that is not on this
+        // screen. Either way the app did nothing wrong: end the journey without a signal.
+        ended = "aborted";
+        opts.log(
+          `Mission ${missionIndex + 1}: abandoned — ${choice === "abort" ? decision.value.reason ?? "model unavailable" : `the model chose an unknown action (${choice || "empty"})`}`,
+          "warn",
+        );
+        break;
       }
       if (choice === "stuck" || !action) {
         ended = "stuck";
-        const reason =
-          decision.value.reason ||
-          (choice === "stuck" ? "The model could not make progress" : `The model chose an unknown action (${choice || "empty"})`);
+        const reason = decision.value.reason || "The model could not make progress";
         const signal: Signal = {
           id: `sig_${randomUUID().slice(0, 8)}`,
           detector: "nav.mission-stuck",
@@ -178,6 +187,7 @@ export async function runMission(opts: MissionOptions): Promise<MissionResult> {
         settleMs: obs.settleMs,
         interactionMs: obs.interactionMs ?? null,
         signals: obs.signals,
+        writes: obs.writes,
       });
       const failed = obs.signals.some((s) => s.detector === "control.dead" || s.detector === "js.exception");
       history.push(`${action.label} -> ${obs.after}${failed ? " (did nothing or threw — avoid this action)" : ""}`);

@@ -6,7 +6,7 @@ const risk = (name: string, href?: string) => classifyRisk({ name, href, allowed
 
 it("matches the PRD denylist without treating benign 'Clear filters' as destructive", () => {
   expect(risk("Place order")).toBe("destructive");
-  expect(risk("Checkout", "http://127.0.0.1:4319/checkout")).toBe("destructive");
+  expect(risk("Proceed", "http://127.0.0.1:4319/next")).toBe("safe");
   expect(risk("Clear all")).toBe("destructive");
   expect(risk("Remove")).toBe("destructive");
   expect(risk("Clear filters")).toBe("safe");

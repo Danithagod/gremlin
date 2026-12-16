@@ -105,8 +105,8 @@ export function findLoops(graph: StateGraph, maxLoops: number): Loop[] {
       if (!edge.action || edge.stale || edge.action.risk !== "safe") continue;
       // A click that stays on the same screen cannot be part of a loop that exercises state.
       if (edge.to === current) continue;
-      // Repeating one action twice is not a loop (e.g. "Apply price filter" twice on the
-      // same screen used to win a slot and hide the dialog open/close loop).
+      // Repeating one action twice is not a loop (a filter applied twice on the same
+      // screen used to win a slot and hide the dialog open/close loop).
       if (path.some((p) => p.actionId === edge.actionId)) continue;
       const step: EdgeStep = { from: edge.from, actionId: edge.actionId, actionLabel: edge.actionLabel, to: edge.to };
       if (edge.to === startId) {
@@ -139,7 +139,7 @@ export function findLoops(graph: StateGraph, maxLoops: number): Loop[] {
     const labels = loop.edges.map((e) => e.actionLabel).join(" ");
     let s = 0;
     if (/close|escape|dismiss|cancel/i.test(labels)) s += 100;
-    if (/view details|open|show|add to cart|filter|sort/i.test(labels)) s += 40;
+    if (/\b(open|show|view|expand|details|more)\b/i.test(labels)) s += 40;
     if (labels.includes("Reload") || labels.includes("external")) s -= 100;
     return s;
   };

@@ -10,11 +10,28 @@ import { classifyRisk } from "./risk.js";
 
 const CLICKABLE = new Set(["button", "link", "checkbox", "radio", "switch", "tab", "menuitem", "summary"]);
 const FILLABLE = new Set(["textbox", "searchbox", "spinbutton"]);
+/**
+ * A search term that should match something: a word from the screen's own headings or list
+ * items (not the page title). A search for a word the app does not contain tests nothing,
+ * and a fixed word would only suit one app.
+ */
+export function searchTermFrom(facts: Pick<DomFacts, "elements"> | undefined): string {
+  const names = (facts?.elements ?? [])
+    .filter((e) => e.role === "heading" || e.role === "listitem")
+    .map((e) => e.name)
+    .slice(1);
+  for (const name of names) {
+    const word = name.split(/[^\p{L}\p{N}]+/u).find((w) => w.length >= 4 && !/^\d+$/.test(w));
+    if (word) return word.toLowerCase();
+  }
+  return "test";
+}
+
 /** Type-based defaults, also the code-only fallback for the `form-fill` task (PRD 11.1). */
-export function defaultValueFor(fact: DomElementFact): string {
+export function defaultValueFor(fact: DomElementFact, facts?: Pick<DomFacts, "elements">): string {
   const t = (fact.inputType || "").toLowerCase();
   const n = (fact.name || "").toLowerCase();
-  if (t === "email" || n.includes("email")) return "danish@example.com";
+  if (t === "email" || n.includes("email")) return "tester@example.com";
   if (t === "tel" || n.includes("phone")) return "5551234567";
   if (t === "number" || t === "range" || fact.role === "spinbutton") {
     // Numeric fields with a stated minimum get their boundary value: that is where
@@ -25,7 +42,7 @@ export function defaultValueFor(fact: DomElementFact): string {
   }
   if (t === "url") return "https://example.com";
   if (t === "date") return "2026-12-15";
-  if (t === "search" || n.includes("search") || n.includes("query")) return "shoe";
+  if (t === "search" || fact.role === "searchbox" || n.includes("search") || n.includes("query")) return searchTermFrom(facts);
   if (n.includes("name")) return "Ada Lovelace";
   if (n.includes("zip") || n.includes("postal")) return "10115";
   return "gremlin test value";
@@ -87,13 +104,13 @@ export function enumerateActions(facts: DomFacts, opts: EnumerateOptions): Actio
         kind: "click",
         label: `Click "${el.name || el.role}"`,
         risk,
-        payload: { locator: recipe, elementRole: el.role },
+        payload: { locator: recipe, elementRole: el.role, submit: el.submit || undefined, inNav: el.inNav || undefined },
       });
       return;
     }
 
     if (FILLABLE.has(el.role)) {
-      const value = defaultValueFor(el);
+      const value = defaultValueFor(el, facts);
       add({
         id: actionId("fill", recipe, value),
         kind: "fill",

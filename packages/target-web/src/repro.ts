@@ -4,10 +4,82 @@
  * by code, never by the model (PRD 6.3).
  */
 
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import type { Signal } from "@gremlin/core";
 import type { Action, ReproScripts } from "@gremlin/core";
 import { SETTLE_INIT_SCRIPT } from "./settle.js";
 import { inspectLayout } from "./layout.js";
+
+/**
+ * The compiled property evaluator from packages/core (aria.js + spec.js), inlined into a
+ * property finding's script so it checks exactly what the run checked and stays
+ * standalone (PRD v2 §10A.7 step 3).
+ */
+let evaluatorSource: string | null = null;
+function bundledEvaluator(): string {
+  if (evaluatorSource) return evaluatorSource;
+  const dir = path.dirname(fileURLToPath(import.meta.resolve("@gremlin/core")));
+  const strip = (code: string) =>
+    code
+      .replace(/^import .*$/gm, "")
+      .replace(/^export \{\};?$/gm, "")
+      .replace(/^\/\/# sourceMappingURL=.*$/gm, "")
+      .replace(/^export (?=(function|const|let|class|async))/gm, "");
+  evaluatorSource = `${strip(fs.readFileSync(path.join(dir, "aria.js"), "utf8"))}\n${strip(fs.readFileSync(path.join(dir, "spec.js"), "utf8"))}`;
+  return evaluatorSource;
+}
+
+/** Locator and step replay shared by every generated script (template text, not code). */
+const STEP_HELPERS = `function locatorFor(page: import('@playwright/test').Page, recipe: Record<string, unknown>) {
+  if (recipe.strategy === 'role') {
+    const name = String(recipe.name);
+    // Names with digits ("Cart 0") match any digit run; others match exactly.
+    const matcher = /\\d/.test(name)
+      ? new RegExp('^' + name.replace(/[.*+?^\${}()|[\\]\\\\]/g, '\\\\$&').replace(/\\d+/g, '\\\\d+') + '$', 'i')
+      : name;
+    return page.getByRole(recipe.role as never, { name: matcher, exact: typeof matcher === 'string' }).nth(Number(recipe.index ?? 0));
+  }
+  if (recipe.strategy === 'testid') return page.locator('[data-testid="' + recipe.testId + '"]');
+  if (recipe.strategy === 'label') return page.getByLabel(String(recipe.label)).nth(Number(recipe.index ?? 0));
+  return page.locator(String(recipe.css));
+}
+
+async function performStep(page: import('@playwright/test').Page, index: number, waitMs = 100) {
+  const action = actions[index];
+  const payload = action.payload;
+  if (action.kind === 'click') {
+    const loc = locatorFor(page, payload.locator);
+    if (payload.duringLoad) await page.reload({ waitUntil: 'commit' });
+    if (payload.repeat) await loc.click({ clickCount: payload.repeat, timeout: 5000 });
+    else if (payload.doubleClick) {
+      await loc.dblclick({ timeout: 10000 });
+    } else {
+      await loc.click({ timeout: 10000 });
+    }
+  }
+  else if (action.kind === 'fill') {
+    const loc = locatorFor(page, payload.locator);
+    await loc.fill(String(payload.value ?? ''), { timeout: 5000 });
+    if (payload.elementRole === 'spinbutton') await loc.blur({timeout:500});
+  }
+  else if (action.kind === 'select') await locatorFor(page, payload.locator).selectOption(String(payload.option!), { timeout: 10000 });
+  else if (action.kind === 'press') await page.keyboard.press(String(payload.key ?? 'Escape'));
+  else if (action.kind === 'navigate' && payload.key === 'reload') {
+    const vp = payload.viewport as { width: number; height: number } | undefined;
+    if (vp) await page.setViewportSize(vp);
+    if (payload.throttle) {
+      const cdp = await page.context().newCDPSession(page);
+      await cdp.send("Emulation.setCPUThrottlingRate", {rate: payload.throttle});
+    }
+    await page.reload({ waitUntil: 'load' });
+    if (payload.zoom) await page.evaluate(z => document.documentElement.style.zoom = String(z), payload.zoom);
+  }
+  await page.waitForLoadState('load');
+  await page.waitForTimeout(waitMs);
+}
+`;
 
 export const webScripts: ReproScripts = { generateReproScript, generateSoakRepro };
 
@@ -22,6 +94,7 @@ export function generateReproScript(args: {
 }): string {
   const { findingId, title, startUrl, steps, signal } = args;
   const last = args.offendingStepIndex;
+  if (signal?.detector.startsWith("spec.")) return generatePropertyRepro({ ...args, signal });
 
   const leadSteps = steps.slice(0, last);
   const leadCode = leadSteps
@@ -115,54 +188,7 @@ const actions = ${JSON.stringify(steps.map((s) => ({ kind: s.action.kind, payloa
   payload: { locator: Record<string, unknown>; value?: string; option?: string; key?: string; doubleClick?: boolean; repeat?:number; duringLoad?:boolean; throttle?:number; zoom?:number; elementRole?:string };
 };
 
-function locatorFor(page: import('@playwright/test').Page, recipe: Record<string, unknown>) {
-  if (recipe.strategy === 'role') {
-    const name = String(recipe.name);
-    // Names with digits ("Cart 0") match any digit run; others match exactly.
-    const matcher = /\\d/.test(name)
-      ? new RegExp('^' + name.replace(/[.*+?^\${}()|[\\]\\\\]/g, '\\\\$&').replace(/\\d+/g, '\\\\d+') + '$', 'i')
-      : name;
-    return page.getByRole(recipe.role as never, { name: matcher, exact: typeof matcher === 'string' }).nth(Number(recipe.index ?? 0));
-  }
-  if (recipe.strategy === 'testid') return page.locator('[data-testid="' + recipe.testId + '"]');
-  if (recipe.strategy === 'label') return page.getByLabel(String(recipe.label)).nth(Number(recipe.index ?? 0));
-  return page.locator(String(recipe.css));
-}
-
-async function performStep(page: import('@playwright/test').Page, index: number, waitMs = 100) {
-  const action = actions[index];
-  const payload = action.payload;
-  if (action.kind === 'click') {
-    const loc = locatorFor(page, payload.locator);
-    if (payload.duringLoad) await page.reload({ waitUntil: 'commit' });
-    if (payload.repeat) await loc.click({ clickCount: payload.repeat, timeout: 5000 });
-    else if (payload.doubleClick) {
-      await loc.dblclick({ timeout: 10000 });
-    } else {
-      await loc.click({ timeout: 10000 });
-    }
-  }
-  else if (action.kind === 'fill') {
-    const loc = locatorFor(page, payload.locator);
-    await loc.fill(String(payload.value ?? ''), { timeout: 5000 });
-    if (payload.elementRole === 'spinbutton') await loc.blur({timeout:500});
-  }
-  else if (action.kind === 'select') await locatorFor(page, payload.locator).selectOption(String(payload.option!), { timeout: 10000 });
-  else if (action.kind === 'press') await page.keyboard.press(String(payload.key ?? 'Escape'));
-  else if (action.kind === 'navigate' && payload.key === 'reload') {
-    const vp = payload.viewport as { width: number; height: number } | undefined;
-    if (vp) await page.setViewportSize(vp);
-    if (payload.throttle) {
-      const cdp = await page.context().newCDPSession(page);
-      await cdp.send("Emulation.setCPUThrottlingRate", {rate: payload.throttle});
-    }
-    await page.reload({ waitUntil: 'load' });
-    if (payload.zoom) await page.evaluate(z => document.documentElement.style.zoom = String(z), payload.zoom);
-  }
-  await page.waitForLoadState('load');
-  await page.waitForTimeout(waitMs);
-}
-
+${STEP_HELPERS}
 async function snapshotState(page: import('@playwright/test').Page) {
   return page.evaluate(() => ({ url: location.href, text: document.body.innerText.replace(/\\s+/g, ' ').trim(), nodes: document.querySelectorAll('*').length }));
 }
@@ -207,6 +233,96 @@ ${leadCode.length ? `\n  // replay the recorded trail up to the problem\n${leadC
   const metrics = crashed ? null : await page.evaluate(() => (window as any).__gremlinSettleState());
 
 ${assertion}
+});
+`;
+}
+
+/**
+ * A property finding's script (PRD v2 §10A.7): replay the trail, capture the snapshot
+ * before and after the last step (after a reload for persists), and evaluate the same
+ * property with the bundled evaluator. The test passes when the property is false.
+ */
+function generatePropertyRepro(args: {
+  findingId: string;
+  title: string;
+  startUrl: string;
+  steps: { action: Action }[];
+  signal: Signal;
+  offendingStepIndex: number;
+}): string {
+  const { findingId, title, startUrl, steps, signal } = args;
+  const last = args.offendingStepIndex;
+  const data = (signal.data ?? {}) as { property?: unknown; actionLabel?: string };
+  const lead = steps
+    .slice(0, last)
+    .map((step, i) => `  // step ${i + 1}: ${step.action.label.replace(/[\r\n\u2028\u2029]/g, " ")}\n  await performStep(page, ${i});`)
+    .join("\n");
+  return `// Generated by Gremlin for finding ${findingId}: ${title.replace(/[\r\n\u2028\u2029]/g, " ")}
+// Property reproduction: the same claim, checked by the same evaluator Gremlin ran.
+// Re-run with: npx playwright test <this-file>
+// @ts-nocheck
+import { test, expect } from '@playwright/test';
+
+const START_URL = ${JSON.stringify(startUrl)};
+
+// The property that was false, as Gremlin checked it.
+const PROPERTY = ${JSON.stringify(data.property ?? null, null, 2)};
+const ACTION_LABEL = ${JSON.stringify(steps[last]?.action.label ?? data.actionLabel ?? "")};
+
+// The recorded actions, in order.
+const actions = ${JSON.stringify(steps.map((s) => ({ kind: s.action.kind, payload: s.action.payload })), null, 2)};
+
+${STEP_HELPERS}
+/** The accessibility snapshot once two reads in a row agree (the screen has settled). */
+async function settledSnapshot(page) {
+  let previous = '';
+  for (let i = 0; i < 20; i++) {
+    const now = await page.locator('body').ariaSnapshot({ timeout: 2000 }).catch(() => '');
+    if (now && now === previous) return now;
+    previous = now;
+    await page.waitForTimeout(150);
+  }
+  return previous;
+}
+
+// ---- Gremlin's property evaluator (packages/core aria.js + spec.js), bundled ----
+${bundledEvaluator()}
+// ---- end of bundled evaluator ----
+
+for (let attempt = 1; attempt <= Number(process.env.GREMLIN_REPEATS || 1); attempt++)
+test(${JSON.stringify(findingId + " " + title)} + ' #' + attempt, async ({ page }) => {
+  await page.addInitScript({content: ${JSON.stringify(SETTLE_INIT_SCRIPT)}});
+  await page.goto(START_URL, { waitUntil: 'load' });
+  await page.waitForTimeout(200);
+${lead.length ? `\n  // replay the recorded trail up to the problem\n${lead}\n` : ""}
+  const before = await settledSnapshot(page);
+  const beforeUrl = page.url();
+  const finalAction = actions[actions.length - 1];
+  let target;
+  if (finalAction.payload?.locator && ['click', 'fill', 'select'].includes(finalAction.kind)) {
+    target = await locatorFor(page, finalAction.payload.locator).first().evaluate((el) => {
+      const box = el.closest('tr, li, article, [role="row"], [role="listitem"], [role="article"]');
+      const text = (box?.textContent ?? '').replace(/\\s+/g, ' ').trim();
+      return text ? text.slice(0, 300) : undefined;
+    }, undefined, { timeout: 2000 }).catch(() => undefined);
+  }
+  // the last step: ${steps[last]?.action.label.replace(/[\r\n\u2028\u2029]/g, " ") ?? ""}
+  await performStep(page, actions.length - 1, 450);
+  if (PROPERTY.kind === 'persists') {
+    await page.reload({ waitUntil: 'load' });
+    await page.waitForTimeout(300);
+  }
+  const after = await settledSnapshot(page);
+  const result = checkProperty(PROPERTY, {
+    after,
+    before,
+    path: scopePathOf(PROPERTY.kind === 'invariant' ? page.url() : beforeUrl),
+    actionLabel: ACTION_LABEL,
+    target,
+  });
+  const explain = result.values.map((v) => v.expr + ' = ' + JSON.stringify(v.value)).join('\\n');
+  expect(result.applies, 'the property must apply to this step').toBe(true);
+  expect(result.result, PROPERTY.claim + '\\n' + explain).toBe(false);
 });
 `;
 }

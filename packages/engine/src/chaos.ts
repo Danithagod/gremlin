@@ -8,7 +8,7 @@ import { recordAction } from "./record-action.js";
 import { randomUUID } from "node:crypto";
 import type { Action, Signal, Surface, Target } from "@gremlin/core";
 import type { StateGraph } from "./graph.js";
-import type { StepLog } from "./steps.js";
+import { buildsState, isSubmit, type StepLog, type StepRecord } from "./steps.js";
 
 /** Capabilities the chaos tactics need; WebTarget provides them, other targets may not. */
 export interface ChaosCapable {
@@ -77,19 +77,19 @@ export async function runChaos(opts: ChaosOptions): Promise<ChaosResult> {
     return now.id === surfaceId;
   };
 
-  // A trail that adds an item to a cart (or similar state-building click) rebuilds the
-  // state a later step depends on, even after the server-side cart is cleared by an order.
-  const STATE_BUILDER = /add to cart|buy now|add item/i;
-  const trailRebuildsState = (stepId: string) =>
-    steps.trailTo(stepId).some((s) => s.action.kind === "click" && STATE_BUILDER.test(s.action.label));
-  const lastStateBuilder = () =>
-    [...steps.all()].reverse().find((s) => s.action.kind === "click" && STATE_BUILDER.test(s.action.label));
+  // A trail containing a click that changed server state (a successful write that was not a
+  // form submit) rebuilds the state a later step depends on, even after a later submit has
+  // consumed it. Decided from recorded network writes, never from labels.
+  const trailRebuildsState = (stepId: string) => steps.trailTo(stepId).some(buildsState);
+  const lastStateBuilder = () => [...steps.all()].reverse().find(buildsState);
+  const accepted = (s: StepRecord) => s.writes.some((w) => w.status >= 200 && w.status < 300);
+  const payloadOf = (a: Action) => (a.payload ?? {}) as { submit?: boolean; inNav?: boolean; elementRole?: string; field?: { inputType?: string; role?: string } };
 
   /**
    * Replay the recorded trail that led to a step, optionally including the step itself.
-   * When the trail does not rebuild cart-like state (explore resets its trail on every
-   * replay, and earlier orders clear the server cart), replay the last state-building
-   * trail and then follow the graph path to the target surface instead.
+   * When the trail does not rebuild server state (explore resets its trail on every replay,
+   * and a later submit may have consumed that state), replay the last state-building trail
+   * and then follow the graph path to the target surface instead.
    */
   const gotoTrail = async (stepId: string, includeLast: boolean): Promise<boolean> => {
     if (!inTime()) return false;
@@ -176,15 +176,15 @@ export async function runChaos(opts: ChaosOptions): Promise<ChaosResult> {
     }
   }
 
-  // ---- 2. Double submit: click a submit-ish control twice without waiting ----
+  // ---- 2. Double submit: click a form's submit control twice without waiting ----
   if (inTime()) {
-  const clickSteps = steps.all().filter((s) => s.action.kind === "click");
-  const orderClicks = [...clickSteps].reverse().filter((s) => /place order|pay now|complete order|buy now/i.test(s.action.label));
+  const clickSteps = [...steps.all().filter((s) => s.action.kind === "click")].reverse();
+  const acceptedSubmits = clickSteps.filter((s) => isSubmit(s) && accepted(s));
   const submitStep =
-    orderClicks.find((s) => trailRebuildsState(s.stepId)) ??
-    orderClicks[0] ??
-    [...clickSteps].reverse().find((s) => /submit|send/i.test(s.action.label)) ??
-    clickSteps.find((s) => /checkout|apply/i.test(s.action.label));
+    acceptedSubmits.find((s) => trailRebuildsState(s.stepId)) ??
+    acceptedSubmits[0] ??
+    clickSteps.find(isSubmit) ??
+    clickSteps.find((s) => accepted(s) && s.action.risk !== "destructive");
   if (submitStep) {
     const reached = await gotoStateful(submitStep.surfaceId, submitStep.stepId);
     if (reached && inTime()) {
@@ -205,7 +205,13 @@ export async function runChaos(opts: ChaosOptions): Promise<ChaosResult> {
   }
 
   // ---- 3. Hostile input: script-like marker into a text field, check for reflection ----
-  const fillStep = steps.all().find((s) => s.action.kind === "fill" && /search|query/i.test(s.action.label));
+  const textFills = steps.all().filter((s) => {
+    const field = payloadOf(s.action).field;
+    return s.action.kind === "fill" && (field?.role === "searchbox" || field?.role === "textbox");
+  });
+  const fillStep =
+    textFills.find((s) => payloadOf(s.action).field?.role === "searchbox" || payloadOf(s.action).field?.inputType === "search") ??
+    textFills[0];
   if (fillStep && inTime()) {
     const reached = (await goto(fillStep.surfaceId)) || (await gotoViaTrail(fillStep.stepId));
     if (reached && inTime()) {
@@ -237,7 +243,7 @@ export async function runChaos(opts: ChaosOptions): Promise<ChaosResult> {
       try { numeric = (await target.actions(stub)).filter(isNumericFill); } catch { continue; }
       if (!numeric.length) continue;
       const landing = [...allSteps].reverse().find((s) => s.afterSurfaceId === node.id);
-      // Prefer sub-pages (e.g. a cart) over root-screen variants, and surfaces reached
+      // Prefer sub-pages over root-screen variants, and surfaces reached
       // through a recorded action trail; replaying the trail rebuilds stateful screens.
       let pathname = "";
       try { pathname = new URL(node.url).pathname; } catch { /* non-URL surface */ }
@@ -253,12 +259,12 @@ export async function runChaos(opts: ChaosOptions): Promise<ChaosResult> {
     for (const candidate of candidates) {
       if (tried >= 3 || !inTime()) break;
       const landingTrail = candidate.landing ? steps.trailTo(candidate.landing) : [];
-      const statefulLanding = candidate.landing && landingTrail.some((s) => s.action.kind === "click" && STATE_BUILDER.test(s.action.label));
+      const statefulLanding = candidate.landing && landingTrail.some(buildsState);
       const replayed = statefulLanding && candidate.landing ? await gotoTrail(candidate.landing, true) : false;
       if (!replayed && !(await gotoStateful(candidate.nodeId))) continue;
       if (!inTime()) break;
-      // The cart is server-side state that grows as the run repeats actions, so the
-      // screen may fingerprint differently after replay; enumerate what is on screen now.
+      // Server-side state grows as the run repeats actions, so the screen may fingerprint
+      // differently after replay; enumerate what is on screen now.
       const current = await target.observe();
       graph.addNode(current, 1, (current.payload as { url?: string } | null)?.url ?? "");
       const fresh = (await target.actions(current)).filter(isNumericFill);
@@ -282,13 +288,12 @@ export async function runChaos(opts: ChaosOptions): Promise<ChaosResult> {
   }
 
   // ---- 4. Invalid form fill: an invalid email must not be accepted ----
-  const emailFills = steps.all().filter((s) => s.action.kind === "fill" && /email/i.test(s.action.label));
+  const emailFills = steps.all().filter((s) => s.action.kind === "fill" && payloadOf(s.action).field?.inputType === "email");
   const allSteps = steps.all();
-  const hasOrderSubmit = (surfaceId: string) =>
-    allSteps.some((t) => t.surfaceId === surfaceId && t.action.kind === "click" && /place order|pay now|order|submit/i.test(t.action.label));
+  const hasSubmit = (surfaceId: string) => allSteps.some((t) => t.surfaceId === surfaceId && isSubmit(t));
   const emailFill =
-    [...emailFills].reverse().find((s) => hasOrderSubmit(s.surfaceId) && trailRebuildsState(s.stepId)) ??
-    [...emailFills].reverse().find((s) => hasOrderSubmit(s.surfaceId)) ??
+    [...emailFills].reverse().find((s) => hasSubmit(s.surfaceId) && trailRebuildsState(s.stepId)) ??
+    [...emailFills].reverse().find((s) => hasSubmit(s.surfaceId)) ??
     emailFills[emailFills.length - 1];
   if (emailFill && inTime()) {
     const reached = await gotoStateful(emailFill.surfaceId, emailFill.stepId);
@@ -303,9 +308,7 @@ export async function runChaos(opts: ChaosOptions): Promise<ChaosResult> {
       await perform(invalid, `chaos_invalid_${randomUUID().slice(0, 4)}`, current.id);
       const afterInvalid = await target.observe();
       const onScreen = await target.actions(afterInvalid);
-      const submit =
-        onScreen.find((a) => a.kind === "click" && /place order|pay now/i.test(a.label)) ??
-        onScreen.find((a) => a.kind === "click" && /order|submit|send/i.test(a.label));
+      const submit = onScreen.find((a) => a.kind === "click" && payloadOf(a).submit);
       if (submit && inTime()) {
         const obs = await perform(submit, `chaos_invalid_submit_${randomUUID().slice(0, 4)}`, afterInvalid.id);
         record("invalid-form", obs.signals);
@@ -332,12 +335,10 @@ export async function runChaos(opts: ChaosOptions): Promise<ChaosResult> {
         seenActions.add(s.action.id);
         return true;
       })
-      // Prefer order/confirmation-style navigations reached by a state-building trail:
-      // that is where Back most often breaks, and the replay must rebuild the cart/form.
+      // Prefer navigations made by a form submit and reached by a state-building trail:
+      // that is where Back most often breaks, and the replay must rebuild the state.
       .sort((a, b) => {
-        const score = (s: typeof a) =>
-          (/place order|pay now|buy now|confirm|order/i.test(s.action.label) ? 1 : 0) +
-          (trailRebuildsState(s.stepId) ? 2 : 0);
+        const score = (s: typeof a) => (isSubmit(s) ? 1 : 0) + (trailRebuildsState(s.stepId) ? 2 : 0);
         return score(b) - score(a);
       })
       .slice(0, 2);
@@ -351,15 +352,13 @@ export async function runChaos(opts: ChaosOptions): Promise<ChaosResult> {
       const obs = await perform(navStep.action, stepId, before.id);
       record("history-abuse", obs.signals);
       const forward = await target.observe();
-      // If the screen we landed on offers a safe way to move on (e.g. "Keep shopping"
-      // from a confirmation page), take it and check Back restores the screen we left.
+      // If the screen we landed on offers its own way to move on (a link in the page body,
+      // not site navigation), take it and check Back restores the screen we left.
       const forwardActions = await target.actions(forward);
-      // Prefer the page's explicit exit ("Keep shopping") over generic header links; a
-      // brand link matching /shop/ is navigation, but the primary exit is the clearer check.
       const safeClick = (a: Action) => a.kind === "click" && a.risk !== "destructive" && a.risk !== "external";
       const next =
-        forwardActions.find((a) => safeClick(a) && /keep shopping/i.test(a.label)) ??
-        forwardActions.find((a) => safeClick(a) && /continue|back to|return|done|home/i.test(a.label));
+        forwardActions.find((a) => safeClick(a) && !payloadOf(a).inNav && payloadOf(a).elementRole === "link") ??
+        forwardActions.find((a) => safeClick(a) && !payloadOf(a).inNav && payloadOf(a).elementRole === "button");
       let expected = before.id;
       let signalStepId = stepId;
       if (next && inTime()) {
@@ -419,7 +418,7 @@ export async function runChaos(opts: ChaosOptions): Promise<ChaosResult> {
         payload:{key:"reload",[condition]:condition==="zoom"?2:4}});
     }
     const button = steps.all().find(s => s.surfaceId === opts.startSurfaceId && s.action.kind === "click"
-      && s.action.risk === "safe" && /view|open|show/i.test(s.action.label))?.action;
+      && s.action.risk === "safe" && payloadOf(s.action).elementRole === "button" && !payloadOf(s.action).inNav)?.action;
     if (button) await fromStart("click-while-loading", {...button,
       payload:{...(button.payload as object), duringLoad:true}});
     if (inTime()) {

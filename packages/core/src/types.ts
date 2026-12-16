@@ -12,7 +12,8 @@ export type Category =
   | "accessibility"
   | "form"
   | "navigation"
-  | "dead-control";
+  | "dead-control"
+  | "functional";
 
 export type Risk = "safe" | "destructive" | "external" | "unknown";
 
@@ -72,6 +73,14 @@ export interface Observation {
   interactionMs?: number | null;
   /** Set when the action itself failed (timeout, element gone). */
   actionError?: string;
+  /** Same-origin write requests answered during the step (method, public URL, status). */
+  writes?: { method: string; url: string; status: number }[];
+  /**
+   * Observable state for the property checker (PRD v2 §10A.1): full, redacted text
+   * snapshots before and after the step, the URLs, and the visible text of the row, list
+   * item or card that contained the acted-on control (captured before acting).
+   */
+  state?: { before: string; after: string; beforeUrl: string; afterUrl: string; target?: string };
 }
 
 export interface ReproInfo {

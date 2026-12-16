@@ -76,10 +76,13 @@ export function scoreFindings(bugs: PlantedBug[], findings: Finding[]): { rows: 
   return { rows, unexpected };
 }
 
-/** Start buggy-shop on a free port and return a handle. */
-export async function startShop(port = 4399): Promise<{ url: string; stop: () => void }> {
-  const server = spawn(process.execPath, [path.join(process.cwd(), "apps", "buggy-shop", "server.mjs")], {
-    env: { ...process.env, PORT: String(port), BUGS: "on" },
+/**
+ * Start a demo app on a free port and return a handle. `bugs` selects the planted sets:
+ * "b" (detector set), "f" (functional set), "on" (both) or "off" (clean).
+ */
+export async function startShop(port = 4399, bugs: "on" | "off" | "b" | "f" = "b", app = "buggy-shop"): Promise<{ url: string; stop: () => void }> {
+  const server = spawn(process.execPath, [path.join(process.cwd(), "apps", app, "server.mjs")], {
+    env: { ...process.env, PORT: String(port), BUGS: bugs },
     stdio: ["ignore", "pipe", "ignore"],
     windowsHide: true,
   });
@@ -96,6 +99,62 @@ export async function startShop(port = 4399): Promise<{ url: string; stop: () =>
     throw error;
   }
   return { url: `http://127.0.0.1:${port}/`, stop: () => server.kill() };
+}
+
+/** A held-out functional bug (PRD v2 §17.2) and the eval-only rule that matches it. */
+export interface FunctionalBug {
+  id: string;
+  description: string;
+  route: string;
+  match: { route: string; claim: string; kinds?: string[]; notKinds?: string[]; action?: string };
+}
+
+export interface FunctionalRow {
+  bug: FunctionalBug;
+  found: boolean;
+  by: string | null;
+}
+
+export function loadFunctional(app = "buggy-shop"): FunctionalBug[] {
+  const file = path.join("apps", app, "functional.json");
+  return (JSON.parse(fs.readFileSync(file, "utf8")) as { bugs: FunctionalBug[] }).bugs;
+}
+
+/**
+ * Functional recall (PRD v2 §14.3): a confirmed property finding matches a bug when the
+ * failing step's route, the property's claim, its kind and its trigger fit the bug's rule.
+ */
+export function scoreFunctional(bugs: FunctionalBug[], findings: Finding[]): { rows: FunctionalRow[]; confirmed: number } {
+  const property = findings.filter(
+    (f) => f.status === "confirmed" && f.repro?.attempts === 3 && f.repro.reproduced === 3 && f.repro.check?.detector.startsWith("spec."),
+  );
+  const used = new Set<string>();
+  const rows = bugs.map((bug) => {
+    const m = bug.match;
+    const hit = property.find((f) => {
+      if (used.has(f.id)) return false;
+      const check = f.repro!.check!;
+      const data = (check.data ?? {}) as { claim?: string; kind?: string; url?: string };
+      const route = new URL(String(data.url ?? check.route ?? "/"), "http://localhost").pathname;
+      const kind = String(data.kind ?? "");
+      if (route !== m.route && new URL(check.route || "/", "http://localhost").pathname !== m.route) return false;
+      if (!new RegExp(m.claim, "i").test(String(data.claim ?? ""))) return false;
+      if (m.kinds && !m.kinds.includes(kind)) return false;
+      if (m.notKinds?.includes(kind)) return false;
+      if (m.action && !new RegExp(m.action, "i").test(check.action)) return false;
+      return true;
+    });
+    if (hit) used.add(hit.id);
+    return { bug, found: Boolean(hit), by: hit?.id ?? null };
+  });
+  return { rows, confirmed: property.length };
+}
+
+export function formatFunctional(app: string, rows: FunctionalRow[], confirmed: number): string {
+  const found = rows.filter((r) => r.found).length;
+  const lines = ["", `Functional recall (${app}): ${found} of ${rows.length} held-out bugs confirmed by a property (${confirmed} confirmed property findings in all)`];
+  for (const r of rows) lines.push(`  ${r.found ? "found " : "MISSED"}  ${r.bug.id}  ${r.bug.description.slice(0, 80)}${r.by ? ` (${r.by})` : ""}`);
+  return lines.join("\n");
 }
 
 export function loadBugs(file = "apps/buggy-shop/bugs.json"): PlantedBug[] {

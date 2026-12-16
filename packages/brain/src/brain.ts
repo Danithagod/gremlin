@@ -3,7 +3,7 @@
 import type { z } from "zod";
 import type { ModelCall } from "@gremlin/core";
 
-export type PhaseShare = "explore" | "chaos" | "mission" | "triage" | "report";
+export type PhaseShare = "explore" | "chaos" | "mission" | "triage" | "report" | "spec" | "judge" | "adjudicate";
 
 export interface BudgetState {
   total: number;
@@ -29,11 +29,14 @@ export interface BrainTask<T> {
   phase: PhaseShare;
   system: string;
   user: string;
-  schema: z.ZodType<T>;
+  /** Output type T; the input may be looser (lenient enums are mapped by preprocessing). */
+  schema: z.ZodType<T, z.ZodTypeDef, unknown>;
   /** Code-only answer used when the model is off, over budget, or fails twice */
   fallback: () => T;
   /** Bump when a prompt changes so the cache does not serve stale shapes */
   promptVersion: number;
+  /** Completion cap sized to the task's schema (PRD 11.2). Default 900. Doubled once on truncation. */
+  maxTokens?: number;
 }
 
 export interface Brain {
@@ -45,9 +48,11 @@ export interface Brain {
   disable(reason: string): void;
 }
 
-/** Split of the model budget by phase (PRD 11.3). Triage is protected. */
+/** Split of the model budget by use (PRD v2 11.3). Triage and adjudicate are protected. */
 export function defaultShares(total: number): Record<PhaseShare, { total: number; used: number }> {
-  const pct: Record<PhaseShare, number> = { explore: 0.27, chaos: 0.13, mission: 0.2, triage: 0.33, report: 0.07 };
+  const pct: Record<PhaseShare, number> = {
+    spec: 0.25, judge: 0.25, adjudicate: 0.12, explore: 0.1, chaos: 0.03, mission: 0.08, triage: 0.12, report: 0.05,
+  };
   const shares = {} as Record<PhaseShare, { total: number; used: number }>;
   let assigned = 0;
   const keys = Object.keys(pct) as PhaseShare[];

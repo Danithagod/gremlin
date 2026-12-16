@@ -22,6 +22,10 @@ export interface ModelAdapter {
     promptTokens: number | null;
     completionTokens: number | null;
     generationMs: number | null;
+    /** Why generation stopped ("stop", "length", ...), when the provider says */
+    finishReason?: string | null;
+    /** Length of a separate reasoning field, if the served model returned one (never parsed as the answer) */
+    reasoningChars?: number | null;
   }>;
 }
 
@@ -85,7 +89,7 @@ export class GremlinBrain implements Brain {
 
   // Transfer the slot directly to a waiting task, so new arrivals cannot jump the queue.
   private async acquire(): Promise<void> {
-    if (this.inFlight < 4) this.inFlight++;
+    if (this.inFlight < 8) this.inFlight++;
     else await new Promise<void>((resolve) => this.queue.push(resolve));
   }
 
@@ -131,6 +135,8 @@ export class GremlinBrain implements Brain {
     }
 
     let previous: ModelCall | undefined;
+    let maxTokens = task.maxTokens ?? 900;
+    let truncated = false;
     for (let i = 0; i < 2; i++) {
       await this.acquire();
       try {
@@ -141,12 +147,15 @@ export class GremlinBrain implements Brain {
           return fallback(previous ?? { ...newCall(), error: timeoutMs <= 0 ? "deadline reached" : "budget spent" });
         }
         const call = newCall();
-        const user = previous
+        // A truncated answer is a failure of the cap, not of the model: retry the same prompt
+        // with double the cap. Other failures get the validation error appended.
+        const user = previous && !truncated
           ? `${task.user}\n\nYour previous answer was rejected: ${previous.error}. Return valid JSON matching the schema.`
           : task.user;
+        truncated = false;
         try {
           const res = await this.adapter.complete({
-            system: redact(task.system), user: redact(user), maxTokens: 900, timeoutMs,
+            system: redact(task.system), user: redact(user), maxTokens, timeoutMs,
             signal: this.cancellation.signal,
           });
           call.servedModel = res.servedModel ? redact(res.servedModel) : null;
@@ -166,7 +175,13 @@ export class GremlinBrain implements Brain {
             }
             return { ok: true, value: parsed.data, cached: false, call };
           }
-          call.error = redact(parsed.error.issues.map((e) => `${e.path.join(".")}: ${e.message}`).join("; ")).slice(0, 200);
+          if (res.finishReason === "length") {
+            truncated = true;
+            call.error = `answer truncated at ${maxTokens} tokens${res.reasoningChars ? ` (${res.reasoningChars} chars of reasoning)` : ""}`;
+            maxTokens *= 2;
+          } else {
+            call.error = redact(parsed.error.issues.map((e) => `${e.path.join(".")}: ${e.message}`).join("; ")).slice(0, 200);
+          }
         } catch (err) {
           const message = err instanceof Error ? err.message : String(err);
           call.error = /^HTTP \d{3}/.exec(message)?.[0] ?? "Model request failed";

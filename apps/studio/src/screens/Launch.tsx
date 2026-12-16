@@ -83,7 +83,7 @@ export function Launch({ onStarted, onOpenRun }: { onStarted: (run: RunSummary) 
   const [modes, setModes] = useState<string[]>(["explore", "chaos", "soak"]);
   const [steps, setSteps] = useState(250);
   const [minutes, setMinutes] = useState(5);
-  const [modelCalls, setModelCalls] = useState(150);
+  const [modelCalls, setModelCalls] = useState(400);
   const [auth, setAuth] = useState("");
   const [runs, setRuns] = useState<RunSummary[]>([]);
   const [busy, setBusy] = useState(false);

@@ -8,7 +8,8 @@ import path from "node:path";
 import { ignoreRules, reviews } from "./review.js";
 import type { Category, Finding, Severity, Signal, ReproScripts } from "@gremlin/core";
 import { RunStore } from "@gremlin/core";
-import { triageTask, writeStepsTask, type Brain } from "@gremlin/brain";
+import { adjudicateTask, triageTask, writeStepsTask, type Brain } from "@gremlin/brain";
+import type { PropertyChecker } from "./checker.js";
 import { clusterSignals, dedupeKeyFor, type SignalCluster } from "./cluster.js";
 
 import type { StateGraph } from "./graph.js";
@@ -34,6 +35,18 @@ export interface PipelineOptions {
   log(message: string): void;
   /** Weight floor below which a cluster skips the model (PRD 12.2) */
   triageFloor?: number;
+  /** The run's properties, for adjudicating property violations (PRD v2 §10A.7) */
+  checker?: PropertyChecker;
+}
+
+/** Full snapshot of a step from the evidence folder, capped for the model. */
+function stepState(root: string, stepId: string, name: "state.txt" | "state-before.txt"): string | undefined {
+  try {
+    const text = fs.readFileSync(path.join(root, "steps", stepId, name), "utf8");
+    return text.length > 5000 ? `${text.slice(0, text.lastIndexOf("\n", 5000))}\n(... truncated)` : text;
+  } catch {
+    return undefined;
+  }
 }
 
 const SEVERITY_ORDER: Record<Severity, number> = { critical: 0, high: 1, medium: 2, low: 3 };
@@ -114,6 +127,43 @@ export async function runFindingsPipeline(opts: PipelineOptions): Promise<Findin
     prepared.set(cluster, { offending, offendingStep, trail, task });
   }
 
+  // Property violations go to adjudicate instead of triage (PRD v2 §10A.7 step 2). A
+  // wrong-property answer retires the property and drops the cluster.
+  const adjudicate = async (offending: Signal, cluster: SignalCluster): Promise<TriageOut> => {
+    const d = (offending.data ?? {}) as { propertyId?: string; claim?: string; kind?: string; post?: string; values?: { expr: string; value: unknown }[]; actionLabel?: string; target?: string | null };
+    const id = d.propertyId ?? "";
+    const task = adjudicateTask({
+      claim: d.claim ?? offending.message,
+      kind: d.kind ?? "invariant",
+      property: d.post ?? "",
+      actionLabel: d.actionLabel,
+      target: d.target ?? undefined,
+      values: d.values ?? [],
+      before: d.kind === "invariant" ? undefined : stepState(store.root, offending.stepId, "state-before.txt"),
+      after: stepState(store.root, offending.stepId, "state.txt") ?? "",
+      heldBefore: opts.checker?.heldBefore(id) ?? false,
+    });
+    const r = expired() ? { value: task.fallback() } : await brain.run(task);
+    const v = r.value;
+    if (v.verdict === "wrong-property") {
+      opts.checker?.retire(id, `wrong: ${v.reason}`);
+      opts.log(`Adjudicate: property ${id} judged wrong — ${v.reason}`);
+    }
+    return {
+      value: {
+        isBug: v.verdict === "app-bug",
+        confidence: 0.8,
+        severity: v.severity,
+        category: "functional",
+        title: v.title,
+        expected: v.expected,
+        actual: v.actual,
+        // PRD v2 §10A.7 step 5: the property's claim plus its screen.
+        dedupeKey: `spec|${(d.claim ?? "").toLowerCase().replace(/\s+/g, " ").trim()}|${cluster.primaryDetector}`,
+      },
+    };
+  };
+
   // Triage several clusters at once; results are still applied in cluster order so ids
   // and logs stay deterministic.
   const triaged = new Map<SignalCluster, TriageOut>();
@@ -125,9 +175,15 @@ export async function runFindingsPipeline(opts: PipelineOptions): Promise<Findin
         const idx = triageCursor++;
         if (idx >= pending.length) return;
         const [cluster, item] = pending[idx]!;
+        if (item.offending.detector.startsWith("spec.")) {
+          triaged.set(cluster, await adjudicate(item.offending, cluster));
+          continue;
+        }
         const cheap = cluster.weight < triageFloor;
         const result = cheap || expired() ? { value: item.task.fallback() } : await brain.run(item.task);
-        if (cheap) result.value.isBug = true;
+        // PRD v2 12.2: a cluster below the weight floor skips the model and is kept only
+        // if the code-only rule judges it actionable; it is never made a bug unjudged.
+        if (cheap) result.value.severity = "low";
         triaged.set(cluster, result);
       }
     }),
@@ -143,7 +199,9 @@ export async function runFindingsPipeline(opts: PipelineOptions): Promise<Findin
     }
 
     const findingId = `GR-${String(findings.length + 1).padStart(3, "0")}`;
-    const dedupeKey = dedupeKeyFor(result.value.category, result.value.title, cluster.primaryDetector);
+    const dedupeKey = offending.detector.startsWith("spec.")
+      ? result.value.dedupeKey
+      : dedupeKeyFor(result.value.category, result.value.title, cluster.primaryDetector);
 
     if (rules.keys.includes(dedupeKey)) continue;
     const finding: Finding = {
@@ -174,8 +232,8 @@ export async function runFindingsPipeline(opts: PipelineOptions): Promise<Findin
     }
 
     // Reproduction script from the executed trail that led to the signals (PRD 12.4):
-    // surface-to-surface graph paths miss state-building actions like "add to cart",
-    // so the repro replays exactly what the gremlin did since its last reset.
+    // surface-to-surface graph paths miss the clicks that built server state, so the
+    // repro replays exactly what the gremlin did since its last reset.
     const loopInfo = offending.data as {surfaceId?:string} | null;
     const route = (offending.data as {route?:string}|null)?.route ?? graph.node(offendingStep?.surfaceId ?? loopInfo?.surfaceId ?? "")?.url ?? opts.startUrl;
     const check = { detector: offending.detector, action: offendingStep?.action.label ?? "", trail,
@@ -348,6 +406,7 @@ export function reproChain(offendingStep: StepRecord, graph: StateGraph, steps: 
     action: e.action!,
     durationMs: 0,
     settleMs: 0,
+    writes: [],
     interactionMs: null,
     signalIds: [],
     at: 0,

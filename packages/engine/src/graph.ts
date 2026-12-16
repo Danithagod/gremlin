@@ -22,6 +22,8 @@ export interface SurfaceNode {
   visitCount: number;
   url: string;
   summary: string;
+  /** Labels of the actions enumerated on this screen, tried or not (for the mission map) */
+  controls?: string[];
 }
 
 export interface GraphData {

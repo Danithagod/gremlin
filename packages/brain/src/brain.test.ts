@@ -2,7 +2,8 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync, rmdirSync } from "node:
 import path from "node:path";
 import { tmpdir } from "node:os";
 import { describe, expect, it } from "vitest";
-import { checkBrainConnection, createBrain, GremlinBrain, labelSurfaceTask, missionStepTask, triageTask, type ModelAdapter } from "./index.js";
+import { checkBrainConnection, createBrain, GremlinBrain, labelSurfaceTask, missionStepTask, proposeMissionsTask, triageTask, type ModelAdapter } from "./index.js";
+import { categorySchema, severitySchema } from "./tasks.js";
 
 const task = labelSurfaceTask("heading Products", "Fallback");
 const response = (text = '{"label":"Products","purpose":"Browse"}') => ({
@@ -11,20 +12,21 @@ const response = (text = '{"label":"Products","purpose":"Browse"}') => ({
 const adapter = (complete: ModelAdapter["complete"]): ModelAdapter => ({ name: "test", complete });
 
 describe("model call budget", () => {
-  it("reserves attempts up front and never exceeds four simultaneous requests", async () => {
+  it("reserves attempts up front and never exceeds eight simultaneous requests", async () => {
     let active = 0;
     let maximum = 0;
-    const brain = new GremlinBrain({ totalCalls: 20, adapter: adapter(async () => {
+    // 100 calls give the explore share 10 (PRD v2 11.3).
+    const brain = new GremlinBrain({ totalCalls: 100, adapter: adapter(async () => {
       maximum = Math.max(maximum, ++active);
       await new Promise((resolve) => setTimeout(resolve, 10));
       active--;
       return response();
     }) });
     const answers = await Promise.all(Array.from({ length: 24 }, () => brain.run(task)));
-    expect(maximum).toBe(4);
-    expect(answers.filter((r) => r.ok)).toHaveLength(5);
-    expect(brain.budget().used).toBe(5);
-    expect(brain.budget().shares.explore.used).toBe(5);
+    expect(maximum).toBe(8);
+    expect(answers.filter((r) => r.ok)).toHaveLength(10);
+    expect(brain.budget().used).toBe(10);
+    expect(brain.budget().shares.explore.used).toBe(10);
   });
 
   it("rejects retries that would overspend the last call", async () => {
@@ -50,7 +52,7 @@ describe("model call budget", () => {
     const cacheDir = mkdtempSync(path.join(tmpdir(), "gremlin-brain-test-"));
     try {
       const marker = ["fw", "sample"].join("_");
-      const brain = new GremlinBrain({ totalCalls: 5, cacheDir, adapter: adapter(async () =>
+      const brain = new GremlinBrain({ totalCalls: 20, cacheDir, adapter: adapter(async () =>
         response(JSON.stringify({ label: "Catalog", purpose: marker }))) });
       await brain.run(task);
       const cached = await brain.run(task);
@@ -92,15 +94,41 @@ describe("model call budget", () => {
   });
 
   it("cancels in-flight calls on stop without retrying queued tasks", async () => {
-    const brain = new GremlinBrain({ totalCalls: 50, adapter: adapter(({ signal }) =>
+    const brain = new GremlinBrain({ totalCalls: 100, adapter: adapter(({ signal }) =>
       new Promise((_, reject) => signal?.addEventListener("abort", () => reject(new Error("aborted")), { once: true }))) });
     const pending = Promise.all(Array.from({ length: 6 }, () => brain.run(task)));
     await Promise.resolve();
     brain.disable("stop requested");
     expect((await pending).every((answer) => !answer.ok)).toBe(true);
-    expect(brain.budget().used).toBe(4);
-    expect(brain.ledger()).toHaveLength(4);
+    expect(brain.budget().used).toBe(6);
+    expect(brain.ledger()).toHaveLength(6);
   });
+
+  it("retries a truncated answer once with double the cap and the same prompt", async () => {
+    const seen: { maxTokens: number; repaired: boolean }[] = [];
+    const brain = new GremlinBrain({ totalCalls: 100, adapter: adapter(async ({ maxTokens, user }) => {
+      seen.push({ maxTokens, repaired: user.includes("previous answer") });
+      return seen.length === 1
+        ? { ...response('{"label":"Prod'), finishReason: "length", reasoningChars: 4000 }
+        : { ...response(), finishReason: "stop" };
+    }) });
+    const answer = await brain.run({ ...task, maxTokens: 600 });
+    expect(answer.ok).toBe(true);
+    expect(seen).toEqual([{ maxTokens: 600, repaired: false }, { maxTokens: 1200, repaired: false }]);
+    expect(brain.ledger()[0]!.error).toMatch(/truncated at 600 tokens/);
+  });
+});
+
+it("maps enum values outside the schema to the nearest known one", () => {
+  expect(categorySchema.parse("functionality")).toBe("functional");
+  expect(categorySchema.parse("UI")).toBe("layout");
+  expect(categorySchema.parse("data integrity")).toBe("functional");
+  expect(categorySchema.parse("something odd")).toBe("error");
+  expect(categorySchema.parse("dead-control")).toBe("dead-control");
+  expect(severitySchema.parse("major")).toBe("high");
+  expect(severitySchema.parse("blocker")).toBe("critical");
+  expect(severitySchema.parse("minor")).toBe("low");
+  expect(() => categorySchema.parse(3)).toThrow();
 });
 
 it("uses only matching review examples and preserves concrete low-weight issues when offline", () => {
@@ -114,16 +142,14 @@ it("uses only matching review examples and preserves concrete low-weight issues 
   expect(check.user).not.toContain("unrelated");
   expect(check.fallback()).toMatchObject({ isBug: true, category: "accessibility" });
   expect(triage("layout.broken-image").fallback().isBug).toBe(true);
-  expect(triage("control.dead", "Apply price filter").fallback().isBug).toBe(false);
-  expect(triage("control.dead", "Apply coupon").fallback().isBug).toBe(true);
+  expect(triage("control.dead", "Apply the filter").fallback().isBug).toBe(false);
+  expect(triage("control.dead", "Save settings").fallback().isBug).toBe(true);
 });
 
-it("avoids repeating form fields with an observed screen suffix in the history", () => {
-  const result = missionStepTask({ goal: "", success: "", surfaceSummary: "", history: ["Fill name -> s4"],
-    actions: [
-      { id: "1", kind: "fill", label: "Fill name", risk: "safe" },
-      { id: "2", kind: "fill", label: "Fill address", risk: "safe" },
-    ],
+it("has no hardcoded journey: without the model, missions are skipped and a journey is abandoned", () => {
+  expect(proposeMissionsTask({ map: "s1: (no outgoing actions)", startSurfaceId: "s1" }).fallback().missions).toEqual([]);
+  const step = missionStepTask({ goal: "", success: "", surfaceSummary: "", history: [],
+    actions: [{ id: "1", kind: "click", label: "Click \"Next\"", risk: "safe" }],
   }).fallback();
-  expect(result.actionId).toBe("2");
+  expect(step.actionId).toBe("abort");
 });

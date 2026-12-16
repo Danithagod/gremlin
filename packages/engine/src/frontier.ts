@@ -11,9 +11,36 @@ export interface FrontierItem {
   enqueuedAt: number;
 }
 
+/** Same control irrespective of its position in a repeated list: kind + role + name. */
+export function controlKey(action: Action): string {
+  const locator = (action.payload as { locator?: { role?: string; name?: string; css?: string } } | null)?.locator;
+  return `${action.kind}|${locator?.role ?? ""}|${(locator?.name ?? action.label).toLowerCase()}`;
+}
+
 export class Frontier {
   private items: FrontierItem[] = [];
   private queued = new Set<string>();
+  /** Action ids performed anywhere in the run, and how often each control key was tried */
+  private triedIds = new Set<string>();
+  private triedKeys = new Map<string, number>();
+
+  /**
+   * Record a performed action. Global novelty (a crawler rule, not an app rule): an action
+   * already performed on another screen, or a control repeated down a list whose first
+   * two copies were tried, is worth less than something never tried.
+   */
+  markTried(action: Action): void {
+    this.triedIds.add(action.id);
+    const key = controlKey(action);
+    this.triedKeys.set(key, (this.triedKeys.get(key) ?? 0) + 1);
+  }
+
+  private noveltyPenalty(action: Action): number {
+    let p = this.triedIds.has(action.id) ? 40 : 0;
+    const n = this.triedKeys.get(controlKey(action)) ?? 0;
+    if (n >= 2) p += 25 * Math.min(n - 1, 4);
+    return p;
+  }
 
   push(item: FrontierItem): void {
     const key = `${item.surfaceId}|${item.action.id}`;
@@ -29,7 +56,8 @@ export class Frontier {
    */
   pop(currentSurfaceId?: string): FrontierItem | undefined {
     if (!this.items.length) return undefined;
-    const score = (item: FrontierItem) => item.priority + (currentSurfaceId && item.surfaceId === currentSurfaceId ? 1000 : 0);
+    const score = (item: FrontierItem) =>
+      item.priority - this.noveltyPenalty(item.action) + (currentSurfaceId && item.surfaceId === currentSurfaceId ? 1000 : 0);
     let best = 0;
     let bestScore = score(this.items[0]!);
     for (let i = 1; i < this.items.length; i++) {
@@ -75,6 +103,10 @@ export interface PriorityInput {
   risk: Action["risk"];
   kind: Action["kind"];
   label?: string;
+  /** The control submits a form */
+  submit?: boolean;
+  /** The control sits in site navigation, a header or a footer */
+  inNav?: boolean;
 }
 
 /**
@@ -90,8 +122,10 @@ export function priorityFor(input: PriorityInput): number {
   if (input.risk === "external") score -= 40;
   if (input.kind === "navigate") score -= 30;
   if (input.depth >= input.maxDepth) score -= 200;
-  // Controls that move a flow forward reach states a blind crawl rarely finds
-  // (checkout, a confirmation page). Without the model this is the only hint we have.
-  if (input.label && /checkout|place order|submit|add to cart|apply|send message/i.test(input.label)) score += 18;
+  // Form submits move a flow forward and reach states a blind crawl rarely finds.
+  // Decided from the DOM, never from the label, so no app's wording is built in.
+  if (input.submit) score += 18;
+  // Site navigation is on every screen; the screen's own controls come first.
+  if (input.inNav) score -= 15;
   return score;
 }

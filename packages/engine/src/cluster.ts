@@ -31,6 +31,9 @@ export function normalizeMessage(message: string): string {
 }
 
 export function clusterKey(signal: Signal): string {
+  // One property is one claim: its violations form one cluster, never merged with others.
+  const propertyId = (signal.data as { propertyId?: string } | null)?.propertyId;
+  if (signal.detector.startsWith("spec.") && propertyId) return `${signal.detector}|${propertyId}`;
   return `${signal.detector}|${normalizeMessage(signal.message)}`;
 }
 
@@ -66,7 +69,7 @@ export function clusterSignals(signals: Signal[]): SignalCluster[] {
   // several detectors, e.g. perf.slow-interaction + perf.long-task on the same clicks).
   const bySteps = new Map<string, SignalCluster>();
   for (const cluster of [...byKey.values()]) {
-    if (!cluster.stepIds.length) continue;
+    if (!cluster.stepIds.length || cluster.primaryDetector.startsWith("spec.")) continue;
     const key = [...cluster.stepIds].sort().join("|");
     const host = bySteps.get(key);
     if (!host) {

@@ -26,6 +26,10 @@ export interface DomElementFact {
   options?: string[];
   /** True when the element sits inside an open dialog or modal */
   inDialog?: boolean;
+  /** True when activating the element submits a form */
+  submit?: boolean;
+  /** True when the element sits in site navigation, a page header or a page footer */
+  inNav?: boolean;
   x: number;
   y: number;
   w: number;
@@ -173,6 +177,8 @@ const COLLECTOR = `
       max: el.max,
       options: el.tagName === "SELECT" ? Array.from(el.options).map((o) => o.value || o.textContent.trim()).slice(0, 30) : undefined,
       inDialog: !!el.closest("dialog, [role='dialog'], [aria-modal='true']"),
+      submit: !!(el.form && ((el.tagName === "BUTTON" && (el.getAttribute("type") || "submit").toLowerCase() === "submit") || (el.tagName === "INPUT" && el.type === "submit"))) || undefined,
+      inNav: !!el.closest("nav, header, footer, [role='navigation'], [role='banner'], [role='contentinfo']") || undefined,
       x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height),
     };
     if (isInteractive || role === "heading" || role === "listitem") elements.push(fact);

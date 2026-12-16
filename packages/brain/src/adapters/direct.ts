@@ -41,10 +41,13 @@ export function createDirectAdapter(env: NodeJS.ProcessEnv = process.env): Model
         const body = (await res.json()) as {
           model?: string;
           usage?: { prompt_tokens?: number; completion_tokens?: number };
-          choices?: { message?: { content?: string } }[];
+          choices?: { finish_reason?: string; message?: { content?: string; reasoning_content?: string } }[];
         };
+        const choice = body.choices?.[0];
         return {
-          text: (body.choices?.[0]?.message?.content ?? "").replaceAll(key, "[redacted]"),
+          text: (choice?.message?.content ?? "").replaceAll(key, "[redacted]"),
+          finishReason: choice?.finish_reason ?? null,
+          reasoningChars: choice?.message?.reasoning_content?.length ?? null,
           servedModel: body.model?.replaceAll(key, "[redacted]") ?? null,
           promptTokens: body.usage?.prompt_tokens ?? null,
           completionTokens: body.usage?.completion_tokens ?? null,
