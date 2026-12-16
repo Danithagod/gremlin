@@ -21,7 +21,7 @@ describe("contract exercise", () => {
     expect(siblingOf(act("x", "click", "x", { locator: { strategy: "css", css: "b" } }))).toBeNull();
   });
 
-  it("replays the trail to a contract's trigger, then again from a varied state", async () => {
+  it("replays the trail to a contract's trigger from a varied state", async () => {
     const graph = new StateGraph();
     graph.addNode({ id: "s1", fingerprint: "a", summary: "", payload: {} }, 0, "http://app.test/");
     graph.addNode({ id: "s2", fingerprint: "b", summary: "", payload: {} }, 1, "http://app.test/saved");
@@ -54,7 +54,7 @@ describe("contract exercise", () => {
       emit() {}, log() {}, beginTrail() {}, recordStep() {},
     });
     // Without a checking target the contract never gets a result, so it is tried 3 times.
-    expect(performed).toEqual(["reset", "add", "rm", "reset", "add", "add~n", "rm", "reset", "add", "add~n", "rm"]);
+    expect(performed).toEqual(["reset", "add", "add~n", "rm", "reset", "add", "add~n", "rm", "reset", "add", "add~n", "rm"]);
     expect(result).toMatchObject({ contracts: 1, runs: 3 });
   });
 });

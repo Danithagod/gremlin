@@ -138,7 +138,7 @@ export class Engine {
           budgets: config.budgets,
           startedAt: this.startedAt,
           // Leave room in the time budget for mission, chaos, soak, triage and verify.
-          deadlineAt: phaseEnd(config.modes.length === 1 ? 0.68 : 0.30),
+          deadlineAt: phaseEnd(config.modes.length === 1 ? 0.68 : 0.33),
           shouldStop: () => stopped() || (config.modes.length > 1 && this.count >= Math.ceil(config.budgets.steps * 0.53)),
           emit: (e) => this.emit(e),
           log: (m) => this.log(m),
@@ -175,7 +175,7 @@ export class Engine {
           maxStepsPerMission: Number(process.env.GREMLIN_MISSION_STEPS ?? 20),
           // Leave time to verify the discoveries; cold-cache mission steps take a few seconds each.
           shouldStop: () =>
-            stopped() || Date.now() >= phaseEnd(0.42),
+            stopped() || Date.now() >= phaseEnd(0.47),
           emit: (e) => this.emit(e),
           log: (m, level) => this.log(m, level),
           elapsed: () => Date.now() - this.startedAt,
@@ -197,7 +197,7 @@ export class Engine {
           graph: this.graph,
           steps: this.steps,
           oracle,
-          deadlineAt: phaseEnd(0.58),
+          deadlineAt: phaseEnd(0.55),
           shouldStop: () => stopped() || this.count >= Math.ceil(config.budgets.steps * 0.72),
           emit: (e) => this.emit(e),
           log: (m) => this.log(m),
@@ -232,7 +232,7 @@ export class Engine {
           log: (m) => this.log(m),
           elapsed: () => Date.now() - this.startedAt,
           beginTrail: () => this.steps.beginTrail(),
-          deadlineAt: phaseEnd(0.68),
+          deadlineAt: phaseEnd(0.69),
           shouldStop: () => stopped() || (config.modes.includes("soak") && this.count >= Math.ceil(config.budgets.steps * 0.83)),
           recordStep: (obs, action, surfaceId) =>
             this.steps.add({
@@ -265,7 +265,7 @@ export class Engine {
           emit: (e) => this.emit(e),
           log: (m) => this.log(m),
           elapsed: () => Date.now() - this.startedAt,
-          deadlineAt: phaseEnd(0.74),
+          deadlineAt: phaseEnd(0.76),
           shouldStop: stopped,
         });
         soakLoops = soak.loopList;

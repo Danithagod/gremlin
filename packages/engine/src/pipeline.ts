@@ -306,14 +306,21 @@ export async function runFindingsPipeline(opts: PipelineOptions): Promise<Findin
   const toVerify = findings.filter(
     (f) => f.repro && fs.existsSync(path.join(store.root, f.repro.scriptPath)),
   );
-  let verifyCursor = 0;
+  // Findings whose trail wrote to the server are verified one at a time: replays running in
+  // parallel against shared server state (a global cart, stock, counters) corrupt each
+  // other's state and turn real findings into "flaky" ones. The rest run three at a time.
+  const wroteToServer = (f: Finding) =>
+    f.stepIds.slice(0, 1).some((id) => steps.trailTo(id).some((s) => s.writes.some((w) => w.status >= 200 && w.status < 300)));
+  const serial = toVerify.filter(wroteToServer);
+  const parallel = toVerify.filter((f) => !wroteToServer(f));
   if (toVerify.length) opts.emit({ type: "phase.changed", phase: "verify" });
-  await Promise.all(
-    Array.from({ length: Math.min(3, toVerify.length) }, async () => {
+  const lane = (queue: Finding[], width: number) => {
+    let cursor = 0;
+    return Array.from({ length: Math.min(width, queue.length) }, async () => {
       for (;;) {
-        const idx = verifyCursor++;
-        if (idx >= toVerify.length || expired() || opts.stopped?.()) return;
-        const finding = toVerify[idx]!;
+        const idx = cursor++;
+        if (idx >= queue.length || expired() || opts.stopped?.()) return;
+        const finding = queue[idx]!;
         const abs = path.join(store.root, finding.repro!.scriptPath);
         opts.log("Verifying " + finding.id + " in three fresh browser contexts");
         const result = await opts.verify(abs);
@@ -331,8 +338,9 @@ export async function runFindingsPipeline(opts: PipelineOptions): Promise<Findin
         opts.log(`Verify ${finding.id}: reproduced ${result.reproduced} of ${result.attempts} → ${finding.status}`);
         opts.emit({ type: "finding.updated", finding: snapshot(finding) });
       }
-    }),
-  );
+    });
+  };
+  await Promise.all([...lane(serial, 1), ...lane(parallel, 2)]);
 
   // Readable steps for confirmed or flaky findings (PRD 12.7), three at a time.
   const toWrite = findings.filter((f) => f.status === "confirmed" || f.status === "flaky");

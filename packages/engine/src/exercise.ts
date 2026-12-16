@@ -86,7 +86,8 @@ export async function runExercise(opts: ExerciseOptions): Promise<ExerciseResult
       const lead = steps.trailTo(previous.stepId).slice(0, -1);
       // Vary the state on every attempt after the first: a sibling of each state-building
       // action (one more item of the same list), and a different number for numeric fills.
-      const vary = checker.statsOf(p.id).checked + attempt > 0;
+      // The recorded trail already produced one state for this trigger; start varied.
+      const vary = true;
       await restart();
       let ok = true;
       for (const s of lead) {
