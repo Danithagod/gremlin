@@ -1107,3 +1107,12 @@ Notes on the less obvious ones:
 soak 0.76. A full purchase is about 16 mission steps at ~4 s each; the 42 s mission phase
 ended it mid-checkout. Exercise drops to 5% of the run until the repeated measurements
 below decide whether it stays.
+
+## 2026-12-16 — Studio packaging and brand (agreed with Danish)
+
+1. **Packaging: local web app.** `gremlin studio` serves the Studio on localhost and opens
+   the browser. No Electron wrapper (PRD §21 item 4 default kept).
+2. **Brand: new direction**, replacing the §16 "hangar log" language. Three directions
+   were drawn on the same run screen (A Black Box, B Proof Sheet, C Mischief); the
+   chosen one will be implemented through tokens across every Studio component, and
+   §16 updated to match.
