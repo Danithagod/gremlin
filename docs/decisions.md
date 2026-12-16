@@ -1038,3 +1038,38 @@ price followed by "Apply") in the time left after the detector phases.
 3. **Contract-exercise phase**: after explore, each active contract is exercised at least
    twice from different states (PRD §10A.6), with about 25% of run time taken from chaos
    and soak. Detector recall is re-measured afterwards.
+
+## 2026-12-16 — Exercise phase measured; first sealed run on Thimbleoak
+
+**Exercise phase on buggy-shop** (keyed, one run each, so single-run noise is large):
+
+| Config | B (detector) | F (functional) |
+|---|---|---|
+| Before exercise (run 3 / crawler fixes) | 12/14 | 1/8 |
+| Exercise, explore .30 / mission .42 / exercise .58 / chaos .68 / soak .74 | 8/14 | 0/8 (two findings flaky) |
+| + serial verification of server-writing findings, explore .33 / mission .47 / exercise .55 / chaos .69 / soak .76 | 9/14 | **2/8** (F01, F06, both 3/3) |
+
+The flaky property findings passed 3/3 when replayed alone: three repro scripts verified in
+parallel against buggy-shop's single global cart corrupted each other. Findings whose
+trail wrote to the server are now verified one at a time. Exercise itself did little
+(2 contracts, 4 runs): replaying a whole trail costs 20-30 steps. Five property findings
+were left unverified when time ran out, three of them the same F01 event: findings with
+the same screen, kind and triggering control now merge.
+
+**Thimbleoak, first measured run (the held-out number).** `--app market --bugs on`, keyed:
+**0/10**, 5.2 min, 75 steps, 87 calls; 38 properties, 35 active, 4 violated, 17 never
+exercised. Clean run (`--bugs off`): **0 confirmed property findings**. The eval prints
+the bug descriptions, so the M set is no longer sealed after this run.
+
+Why it found nothing, from the run log (not from the app's source):
+- 14 of the 17 screens found were product pages. A variant choice or a quantity change
+  makes a new fingerprint, and explore finishes the current screen before leaving it, so
+  it never reached the cart, checkout, account or saved pages.
+- Product URLs use slugs (`/product/<slug>`), which `scopePathOf` does not treat as a
+  parameter, so each product was a different "screen" and was specified separately.
+- 1.7 s per step (seeded latency, skeletons) against about 0.5 s on buggy-shop.
+- 14 clicks on links with no accessible name ("Click \"link\"").
+
+The detector side reported accessibility findings on the clean app (radios and
+checkboxes without accessible names, confirmed 3/3). They may be real defects of the
+app; not checked against its source.
