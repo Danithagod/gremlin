@@ -3,10 +3,11 @@
  * sequence. Knows nothing about browsers: the target is injected.
  */
 
+import path from "node:path";
 import { randomUUID } from "node:crypto";
 import type { Budgets, Finding, RunConfig, Signal, Target } from "@gremlin/core";
 import { RunStore, redactDeep } from "@gremlin/core";
-import type { Brain, GremlinBrain } from "@gremlin/brain";
+import { summarizeRunTask, type Brain } from "@gremlin/brain";
 import { StateGraph } from "./graph.js";
 import { runExplore, type ExploreResult } from "./explore.js";
 import { runChaos } from "./chaos.js";
@@ -24,12 +25,14 @@ export interface EngineOptions {
   /** Called for every event, so the CLI can print and the server can stream */
   onEvent?: (event: Record<string, unknown>) => void;
   /** Runs a generated repro script; injected so the engine never touches Playwright */
-  verify?: (specPath: string) => Promise<{ attempts: number; reproduced: number }>;
+  verify?: (specPath: string, deadlineAt: number) => Promise<{ attempts: number; reproduced: number }>;
 }
 
 export interface RunResult {
   runId: string;
   stopReason: string;
+  steps: number;
+  summaryText: string;
   explore: ExploreResult | null;
   mission: MissionResult | null;
   signals: Signal[];
@@ -48,7 +51,8 @@ export class Engine {
   private graph = new StateGraph();
   private signals: Signal[] = [];
   private steps = new StepLog();
-  private verify: (specPath: string) => Promise<{ attempts: number; reproduced: number }>;
+  private verify: NonNullable<EngineOptions["verify"]>;
+  private count = 0;
 
   constructor(opts: EngineOptions) {
     this.config = opts.config;
@@ -62,9 +66,17 @@ export class Engine {
 
   requestStop(): void {
     this.stopRequested = true;
+    this.brain.disable("stop requested");
   }
 
   private emit(event: Record<string, unknown> & { type: string }): void {
+    // Replay steps (reset + replay the shortest path to a surface) are navigation overhead,
+    // not exploration actions: they still appear in the log and flight recorder, but must
+    // not spend the run's step budget and starve chaos/soak.
+    if (event.type === "step.completed" && !String(event.stepId ?? "").startsWith("rp_")) this.count++;
+    if (event.type === "budget.updated") event.used = {
+      steps: this.count, timeMs: Date.now() - this.startedAt, modelCalls: this.brain.budget().used,
+    };
     const safe = redactDeep(event);
     this.store.append(safe as never);
     this.onEvent?.(safe);
@@ -75,7 +87,16 @@ export class Engine {
 
   async run(): Promise<RunResult> {
     const { config } = this;
+    this.startedAt = Date.now();
+    const end = this.startedAt + config.budgets.timeMs;
+    const phaseEnd = (share: number) => this.startedAt + Math.floor(config.budgets.timeMs * share);
+    const stopped = () => this.stopRequested || Date.now() >= end || this.count >= config.budgets.steps;
+    const progress = () => this.emit({ type: "budget.updated", budgets: config.budgets });
+    this.brain.setDeadline?.(end);
     this.emit({ type: "run.started", config });
+    const timer = setInterval(progress, 1000);
+    timer.unref();
+    let summaryText = "";
 
     let explore: ExploreResult | null = null;
     let mission: MissionResult | null = null;
@@ -100,11 +121,13 @@ export class Engine {
         explore = await runExplore({
           target: this.target,
           graph: this.graph,
+          brain: this.brain,
+          allowDestructive: config.allowDestructive,
           budgets: config.budgets,
           startedAt: this.startedAt,
           // Leave room in the time budget for mission, chaos, soak, triage and verify.
-          deadlineAt: this.startedAt + Math.floor(config.budgets.timeMs * 0.4),
-          shouldStop: () => this.stopRequested,
+          deadlineAt: phaseEnd(config.modes.length === 1 ? 0.68 : 0.36),
+          shouldStop: () => stopped() || (config.modes.length > 1 && this.count >= Math.ceil(config.budgets.steps * 0.53)),
           emit: (e) => this.emit(e),
           log: (m) => this.log(m),
           onStep: (step) => {
@@ -119,13 +142,13 @@ export class Engine {
           beginTrail: () => this.steps.beginTrail(),
           recordStep: (step) => this.steps.add(step),
         });
-        stopReason = explore.stopReason;
+        if (explore.stopReason === "frontier-empty") stopReason = explore.stopReason;
         this.log(`Explore finished: ${explore.steps} steps, ${explore.surfaces} surfaces, ${explore.signals} signals`);
       }
 
       // Mission: realistic journeys proposed by the Brain (PRD 9.9). Runs before chaos so
       // hostile passes (double-submit, invalid form, history) can build on those journeys.
-      if (config.modes.includes("mission") && !this.stopRequested) {
+      if (config.modes.includes("mission") && !stopped()) {
         this.emit({ type: "phase.changed", phase: "mission" });
         mission = await runMission({
           target: this.target,
@@ -137,9 +160,9 @@ export class Engine {
           // time budget; GREMLIN_MISSIONS=2+ runs more of the proposed journeys.
           maxMissions: Number(process.env.GREMLIN_MISSIONS ?? 1),
           maxStepsPerMission: Number(process.env.GREMLIN_MISSION_STEPS ?? 20),
-          // Give mission at most ~14% of the time budget before chaos and soak.
+          // Leave time to verify the discoveries.
           shouldStop: () =>
-            this.stopRequested || Date.now() - this.startedAt >= Math.floor(config.budgets.timeMs * 0.54),
+            stopped() || Date.now() >= phaseEnd(0.46),
           emit: (e) => this.emit(e),
           log: (m, level) => this.log(m, level),
           elapsed: () => Date.now() - this.startedAt,
@@ -153,7 +176,7 @@ export class Engine {
       }
 
       // Chaos: hostile variations on the screens found (PRD 9.7).
-      if (config.modes.includes("chaos") && !this.stopRequested) {
+      if (config.modes.includes("chaos") && !stopped()) {
         this.emit({ type: "phase.changed", phase: "chaos" });
         const chaos = await runChaos({
           graph: this.graph,
@@ -165,7 +188,8 @@ export class Engine {
           log: (m) => this.log(m),
           elapsed: () => Date.now() - this.startedAt,
           beginTrail: () => this.steps.beginTrail(),
-          deadlineAt: this.startedAt + Math.floor(config.budgets.timeMs * 0.68),
+          deadlineAt: phaseEnd(0.60),
+          shouldStop: () => stopped() || (config.modes.includes("soak") && this.count >= Math.ceil(config.budgets.steps * 0.83)),
           recordStep: (obs, action, surfaceId) =>
             this.steps.add({
               stepId: obs.stepId,
@@ -184,7 +208,7 @@ export class Engine {
 
       // Soak: repeat loops and look for drift (PRD 9.8).
       let soakLoops: import("./soak.js").Loop[] = [];
-      if (config.modes.includes("soak") && !this.stopRequested) {
+      if (config.modes.includes("soak") && !stopped()) {
         this.emit({ type: "phase.changed", phase: "soak" });
         const soak = await runSoak({
           graph: this.graph,
@@ -196,7 +220,8 @@ export class Engine {
           emit: (e) => this.emit(e),
           log: (m) => this.log(m),
           elapsed: () => Date.now() - this.startedAt,
-          deadlineAt: this.startedAt + Math.floor(config.budgets.timeMs * 0.8),
+          deadlineAt: phaseEnd(0.70),
+          shouldStop: stopped,
         });
         soakLoops = soak.loopList;
         this.signals.push(...soak.signals);
@@ -214,7 +239,10 @@ export class Engine {
           startUrl: config.url,
           signals: this.signals,
           soakLoops,
-          verify: (spec) => this.verify(spec),
+          scripts: this.target.scripts,
+          stopped: () => this.stopRequested,
+          deadlineAt: end,
+          verify: (spec) => this.verify(spec, end),
           emit: (e) => this.emit(e),
           log: (m) => this.log(m),
         });
@@ -222,6 +250,12 @@ export class Engine {
       } else {
         this.log("No signals raised, so there is nothing to triage.");
       }
+      const task = summarizeRunTask({
+        findings: findings.length, confirmed: findings.filter(f => f.status === "confirmed").length,
+        steps: this.count, surfaces: this.graph.nodesList().length, durationMs: Date.now() - this.startedAt,
+        top: findings.slice(0, 5).map(f => f.title),
+      });
+      summaryText = this.stopRequested || Date.now() >= end ? task.fallback().summary : (await this.brain.run(task)).value.summary;
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       this.emit({ type: "log", level: "error", message: `Run failed: ${message}` });
@@ -231,27 +265,49 @@ export class Engine {
       try {
         await this.target.close();
       } catch {
-        /* ignore close errors */
+        this.log("Some recording files could not be finalized", "warn");
+      }
+      if (stopReason === "error") {
+        clearInterval(timer);
+        this.store.close();
       }
     }
-
+    try {
+      if (this.target.clip) for (const finding of findings) {
+        if (this.stopRequested || Date.now() + 5000 >= end) break;
+        const step = finding.stepIds[0];
+        const rel = path.join("findings", finding.id, "clip.webm");
+        if (step && await this.target.clip(step, path.join(this.store.root, rel)).catch(() => false)) {
+          finding.evidence.push({kind: "video", path: rel});
+          this.emit({type: "finding.updated", finding});
+        }
+      }
+      progress();
+    } finally {
+      clearInterval(timer);
+    }
+    if (this.stopRequested) stopReason = "stop-requested";
+    else if (Date.now() >= end) stopReason = "time-budget";
+    else if (this.count >= config.budgets.steps) stopReason = "step-budget";
     const durationMs = Date.now() - this.startedAt;
     const totals = {
-      steps: (explore?.steps ?? 0) + (mission?.steps ?? 0),
+      steps: this.count,
       surfaces: this.graph.nodesList().length,
       signals: this.signals.length,
       findings: findings.length,
-      modelCalls: this.brain.ledger().length,
+      modelCalls: this.brain.budget().used,
       durationMs,
     };
 
-    this.store.finalize(config, this.graph.data(), findings, this.brain.ledger(), totals);
-    this.emit({ type: "run.completed", totals });
+    this.store.finalize(config, this.graph.data(), findings, this.brain.ledger(), totals, summaryText, stopReason);
+    this.emit({ type: this.stopRequested ? "run.stopped" : "run.completed", totals, summaryText, reason: stopReason });
     this.store.close();
 
     return {
       runId: this.store.runId,
       stopReason,
+      steps: this.count,
+      summaryText,
       explore,
       mission,
       signals: this.signals,
@@ -263,7 +319,7 @@ export class Engine {
 
 /** Default budgets from the PRD (section 3.3, 9.6, 11.3). */
 export function defaultBudgets(overrides: Partial<Budgets> = {}): Budgets {
-  return {
+  const budgets = {
     steps: 250,
     timeMs: 5 * 60_000,
     modelCalls: 150,
@@ -271,6 +327,8 @@ export function defaultBudgets(overrides: Partial<Budgets> = {}): Budgets {
     perSurfaceActions: 25,
     ...overrides,
   };
+  for (const [key, value] of Object.entries(budgets)) if (!Number.isSafeInteger(value) || value < (key === "modelCalls" ? 0 : 1)) throw new Error("Invalid budget for " + key);
+  return budgets;
 }
 
 export function newRunId(): string {

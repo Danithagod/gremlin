@@ -3,12 +3,14 @@ import { Activity, ArrowLeft, BookOpen, CircleStop, Globe, Layers, ListTree, Loa
 import { toast } from "sonner";
 import { api } from "@/api";
 import { useRun } from "@/useRun";
+import { Degradation } from "@/components/Degradation";
+import { RunMap } from "@/components/RunMap";
 import { FlightRecorder } from "@/components/FlightRecorder";
 import { FindingsRail } from "@/components/FindingsRail";
 import { Inspector } from "@/components/Inspector";
 import { Stage } from "@/components/Stage";
 import { GremlinMark } from "@/components/GremlinMark";
-import type { FindingView, RunSummary } from "@/types";
+import type { FindingView, ReviewDraft, RunSummary } from "@/types";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -91,7 +93,11 @@ export function Run({ runId, summary, missing, onBack, onOpenLedger }: Props) {
   const [selectedStep, setSelectedStep] = useState(-1);
   const [selectedFinding, setSelectedFinding] = useState<string | null>(null);
   const [showBefore, setShowBefore] = useState(false);
-  const [replayState, setReplayState] = useState<string | null>(null);
+  const [replays, setReplays] = useState<Record<string, string>>({});
+  const [visible, setVisible] = useState<FindingView[]>([]);
+  const [drafts, setDrafts] = useState<Record<string, ReviewDraft>>({});
+  const [outboundCalls, setOutboundCalls] = useState<number>();
+  const [panel, setPanel] = useState<"review" | "map" | "degradation">("review");
   const [stopping, setStopping] = useState(false);
   // Verdicts on historical runs come back from the API only; keep them locally so the
   // stamp appears immediately without waiting for a reload.
@@ -119,7 +125,11 @@ export function Run({ runId, summary, missing, onBack, onOpenLedger }: Props) {
       const prev = byId.get(f.id);
       byId.set(f.id, prev?.verdict && !f.verdict ? { ...f, verdict: prev.verdict } : f);
     }
-    return [...byId.values()].map((f) => patches[f.id] ?? f);
+    return [...byId.values()].map((f) => {
+      const saved = patches[f.id]?.verdict;
+      const verdict = saved && (!f.verdict || saved.at >= f.verdict.at) ? saved : f.verdict;
+      return { ...f, severity: verdict?.severityOverride ?? f.severity, verdict };
+    });
   }, [persisted, state.findings, patches]);
 
   const finding = useMemo(() => findings.find((f) => f.id === selectedFinding) ?? null, [findings, selectedFinding]);
@@ -132,15 +142,42 @@ export function Run({ runId, summary, missing, onBack, onOpenLedger }: Props) {
   const runStatus = state.status ?? (summaryFinished ? summary.status : null) ?? (finished ? "completed" : null);
   const runError = state.error ?? summary?.error ?? null;
 
+  useEffect(() => {
+    if (!finished) return;
+    let active = true;
+    api.ledger(runId).then((calls) => {
+      if (active && calls.length) setOutboundCalls(calls.filter((c) => !c.cached).length);
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [runId, finished]);
+
+  const draft = (finding && drafts[finding.id]) ?? {
+    note: finding?.verdict?.note ?? "",
+    severityOverride: finding?.verdict?.severityOverride,
+    ignoreSimilar: finding?.verdict?.ignoreSimilar ?? false,
+  };
+
+  const editDraft = (changes: Partial<ReviewDraft>) => {
+    if (!finding) return;
+    setDrafts((current) => ({ ...current, [finding.id]: { ...draft, ...changes } }));
+  };
+
   const selectFinding = (id: string) => {
+    setPanel("review");
     setSelectedFinding(id);
     setShowBefore(false);
-    setReplayState(null);
     const f = findings.find((x) => x.id === id);
     if (f?.stepIds[0]) {
-      const idx = state.steps.findIndex((s) => s.stepId === f.stepIds[0]);
-      if (idx >= 0) setSelectedStep(idx);
+      const idx = f.stepIds.map((id) => state.steps.findIndex((s) => s.stepId === id)).find((i) => i >= 0);
+      if (idx != null) setSelectedStep(idx);
     }
+  };
+
+  const inspectStep = (index: number) => {
+    setSelectedStep(index);
+    setSelectedFinding(null);
+    setShowBefore(false);
+    setPanel("review");
   };
 
   const stepBy = (delta: number) => {
@@ -154,17 +191,26 @@ export function Run({ runId, summary, missing, onBack, onOpenLedger }: Props) {
   };
 
   const moveFinding = (delta: number) => {
-    if (!findings.length) return;
-    const idx = findings.findIndex((f) => f.id === selectedFinding);
-    const nextIdx = idx < 0 ? (delta > 0 ? 0 : findings.length - 1) : (idx + delta + findings.length) % findings.length;
-    const next = findings[nextIdx];
-    if (next) selectFinding(next.id);
+    if (!visible.length) return;
+    const idx = visible.findIndex((f) => f.id === selectedFinding);
+    const nextIdx = idx < 0 ? (delta > 0 ? 0 : visible.length - 1) : (idx + delta + visible.length) % visible.length;
+    selectFinding(visible[nextIdx].id);
   };
 
   const verdict = async (decision: string) => {
     if (!finding) return;
     try {
-      const updated = await api.verdict(runId, finding.id, { decision });
+      const updated = await api.verdict(runId, finding.id, {
+        decision,
+        note: draft.note.trim(),
+        severityOverride: draft.severityOverride,
+        ignoreSimilar: decision === "not-a-bug" && draft.ignoreSimilar,
+      });
+      setDrafts((d) => {
+        const next = { ...d };
+        delete next[finding.id];
+        return next;
+      });
       setPatches((p) => ({ ...p, [finding.id]: updated }));
       const descriptions: Record<string, string> = {
         bug: "Confirmed as a real bug",
@@ -179,7 +225,8 @@ export function Run({ runId, summary, missing, onBack, onOpenLedger }: Props) {
   };
 
   const replay = async () => {
-    if (!finding) return;
+    if (!finding?.repro || replays[finding.id] === "Replaying three times…") return;
+    const setReplayState = (message: string) => setReplays((all) => ({ ...all, [finding.id]: message }));
     setReplayState("Replaying three times…");
     try {
       const result = await api.replay(runId, finding.id);
@@ -207,7 +254,19 @@ export function Run({ runId, summary, missing, onBack, onOpenLedger }: Props) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement;
-      if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT")) return;
+      if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || el?.closest("input, textarea, select, [contenteditable], [role=combobox], [role=listbox]")) return;
+      if (e.key === " " && el?.closest("button,a") && el.matches(":focus-visible")) return;
+      if (panel !== "review") {
+        if (e.key === "Escape") setPanel("review");
+        return;
+      }
+      if (finding && /^[1-4]$/.test(e.key)) {
+        const levels = ["critical", "high", "medium", "low"] as const;
+        const severityOverride = levels[Number(e.key) - 1];
+        editDraft({ severityOverride });
+        toast.info(`${finding.id} · ${severityOverride}. Stamp a verdict to save.`);
+        return;
+      }
       switch (e.key) {
         case "j":
         case "J":
@@ -279,10 +338,25 @@ export function Run({ runId, summary, missing, onBack, onOpenLedger }: Props) {
   }
 
   const target = summary?.url ?? "";
-  const confirmed = findings.filter((f) => f.status === "confirmed" || f.verdict?.decision === "bug").length;
+  const confirmed = findings.filter((f) => f.status === "confirmed").length;
   const failed = runStatus === "failed";
-  // Live runs count model.call events; historical runs only have the persisted total.
-  const modelCalls = Math.max(state.modelCalls, summary?.modelCalls ?? 0);
+  const reviewed = findings.filter((f) => f.verdict?.decision === "bug" || f.verdict?.decision === "not-a-bug");
+  const precision = reviewed.length ? reviewed.filter((f) => f.verdict?.decision === "bug").length / reviewed.length : undefined;
+  const byDetector = new Map<string, { reviewed: number; bugs: number }>();
+  for (const f of reviewed) {
+    for (const name of new Set(f.detectors ?? [])) {
+      const row = byDetector.get(name) ?? { reviewed: 0, bugs: 0 };
+      row.reviewed++;
+      if (f.verdict?.decision === "bug") row.bugs++;
+      byDetector.set(name, row);
+    }
+  }
+  const modelCalls = outboundCalls ?? Math.max(state.modelCalls, summary?.modelCalls ?? 0);
+  const stopReason = state.stopReason ?? summary?.stopReason;
+  const summaryText = [state.summaryText ?? summary?.summaryText, stopReason && stopReason !== "completed" ? stopReason.replaceAll("-", " ") : ""].filter(Boolean).join(" · ");
+  const budgets = state.budgets;
+  const clock = (ms: number) => Math.floor(ms / 60000) + ":" + String(Math.floor(ms / 1000) % 60).padStart(2, "0");
+  const elapsed = state.elapsedMs || (summary?.endedAt ? summary.endedAt - summary.startedAt : 0);
 
   return (
     <main className="mx-auto flex w-full max-w-[1600px] flex-1 flex-col gap-3 px-4 py-3 sm:px-6">
@@ -308,11 +382,11 @@ export function Run({ runId, summary, missing, onBack, onOpenLedger }: Props) {
 
         <div className="flex w-full flex-wrap items-center gap-2 sm:ml-auto sm:w-auto">
           <div className="flex items-center divide-x divide-dashed divide-foreground/15 rounded-xl border border-foreground/15 bg-card py-0.5">
-            <Stat icon={<ListTree className="size-3.5" />} label="steps" value={state.usedSteps} />
+            <Stat icon={<ListTree className="size-3.5" />} label="steps" value={budgets ? `${state.usedSteps}/${budgets.steps}` : state.usedSteps} />
             <Stat icon={<Layers className="size-3.5" />} label="screens" value={state.surfaces.length} />
             <Stat icon={<Activity className="size-3.5" />} label="confirmed" value={confirmed} />
             <div className="hidden sm:block">
-              <Stat icon={<Square className="size-3.5 fill-current" />} label="calls" value={modelCalls} />
+              <Stat icon={<Square className="size-3.5 fill-current" />} label="calls" value={budgets ? `${modelCalls}/${budgets.modelCalls}` : modelCalls} />
             </div>
           </div>
           <Button
@@ -350,15 +424,72 @@ export function Run({ runId, summary, missing, onBack, onOpenLedger }: Props) {
         </div>
       )}
 
-      {/* workspace */}
+      <div className="flex flex-wrap items-center gap-2">
+        <nav aria-label="Run views" className="flex items-center gap-0.5 rounded-full border bg-card p-0.5">
+          {(["review", "map", "degradation"] as const).map((view) => (
+            <button
+              type="button"
+              key={view}
+              aria-pressed={panel === view}
+              onClick={() => setPanel(view)}
+              className="rounded-full px-3 py-1 text-xs font-medium capitalize hover:bg-muted aria-pressed:bg-foreground aria-pressed:text-background"
+            >
+              {view === "review" && !finished ? "Live run" : view}
+            </button>
+          ))}
+        </nav>
+        <span className="ml-1 font-mono text-xs tabular-nums" aria-label="Elapsed time and time budget">
+          {clock(elapsed)}{budgets && " / " + clock(budgets.timeMs)}
+        </span>
+        {!finished && budgets && (
+          <progress className="h-1.5 w-20 accent-blueprint" aria-label="Run time" max={budgets.timeMs} value={elapsed} />
+        )}
+        <div className="min-w-0 flex-1 truncate text-xs text-muted-foreground" title={finished ? summaryText : state.logs.at(-1)}>
+          {finished ? summaryText : state.logs.at(-1)}
+        </div>
+        {precision != null && (
+          <details className="relative text-xs tabular-nums">
+            <summary className="cursor-pointer rounded-full border bg-card px-3 py-1.5">
+              Precision {Math.round(precision * 100)}% · {reviewed.length} reviewed
+            </summary>
+            <div className="absolute right-0 z-20 mt-1 max-h-72 w-72 space-y-2 overflow-y-auto rounded-xl border-2 bg-card p-3 shadow-sm">
+              <p className="text-muted-foreground">Bugs as a share of bug and clear verdicts. Each finding counts once per detector.</p>
+              {[...byDetector.entries()].map(([name, counts]) => (
+                <div key={name} className="flex justify-between gap-2 border-t pt-2 font-mono text-[11px]">
+                  <span>{name}</span>
+                  <span>{counts.bugs}/{counts.reviewed} · {Math.round(counts.bugs * 100 / counts.reviewed)}%</span>
+                </div>
+              ))}
+            </div>
+          </details>
+        )}
+        {finished && !failed && (
+          <Button variant="outline" size="sm" className="rounded-full bg-card" asChild>
+            <a href={`/api/report/${runId}`} target="_blank" rel="noreferrer">Export report</a>
+          </Button>
+        )}
+      </div>
+      {panel === "map" && (
+        <Card className="overflow-hidden rounded-2xl border-2 border-foreground/15 py-0">
+          <RunMap runId={runId} finished={finished} surfaces={state.surfaces} steps={state.steps} findings={findings}
+            onStep={inspectStep} onFinding={selectFinding} />
+        </Card>
+      )}
+      {panel === "degradation" && (
+        <Card className="overflow-hidden rounded-2xl border-2 border-foreground/15 py-0">
+          <Degradation samples={state.samples} finished={finished} />
+        </Card>
+      )}
+      {/* Keep the inspector and filters mounted when switching views. */}
       <div
         className={cn(
-          "grid grid-cols-1 gap-3 lg:min-h-[340px] lg:flex-none lg:grid-cols-[300px_minmax(0,1fr)_360px] xl:grid-cols-[320px_minmax(0,1fr)_400px]",
-          failed ? "lg:h-[calc(100svh_-_470px)] xl:h-[calc(100svh_-_432px)]" : "lg:h-[calc(100svh_-_412px)] xl:h-[calc(100svh_-_374px)]",
+          panel === "review" ? "grid" : "hidden",
+          "grid-cols-1 gap-3 lg:min-h-[340px] lg:flex-none lg:grid-cols-[300px_minmax(0,1fr)_360px] xl:grid-cols-[320px_minmax(0,1fr)_400px]",
+          failed ? "lg:h-[calc(100svh_-_504px)] xl:h-[calc(100svh_-_468px)]" : "lg:h-[calc(100svh_-_454px)] xl:h-[calc(100svh_-_416px)]",
         )}
       >
         <Card className="h-[320px] gap-0 overflow-hidden rounded-2xl border-2 border-foreground/12 bg-card py-0 shadow-none lg:h-auto">
-          <FindingsRail findings={findings} selectedId={selectedFinding} onSelect={selectFinding} />
+          <FindingsRail onVisible={setVisible} findings={findings} selectedId={selectedFinding} onSelect={selectFinding} />
         </Card>
 
         <Card className="h-[360px] gap-0 overflow-hidden rounded-2xl border-2 border-foreground/15 bg-card py-0 shadow-none lg:h-auto">
@@ -374,13 +505,17 @@ export function Run({ runId, summary, missing, onBack, onOpenLedger }: Props) {
 
         <Card className="flex h-[420px] gap-0 overflow-hidden rounded-2xl border-2 border-foreground/12 bg-card py-0 shadow-none lg:h-auto">
           <Inspector
+            key={finding?.id ?? "step"}
+            runId={runId}
+            draft={draft}
+            onEdit={editDraft}
             step={step}
             finding={finding}
             signals={state.signals}
             logs={state.logs}
             onVerdict={verdict}
             onReplay={replay}
-            replayState={replayState}
+            replayState={finding ? replays[finding.id] ?? null : null}
           />
         </Card>
       </div>
@@ -391,7 +526,13 @@ export function Run({ runId, summary, missing, onBack, onOpenLedger }: Props) {
           <div className="flex items-center gap-2.5">
             <span className="panel-tab">04</span>
             <span className="font-display text-lg leading-none font-semibold">Flight recorder</span>
-            <span className="annotation hidden md:inline">the whole run on one tape</span>
+            {state.samples.length ? (
+              <button type="button" className="hidden gap-1.5 font-mono text-[11px] text-muted-foreground md:inline-flex"
+                onClick={() => setPanel("degradation")} title="View loop details">
+                <span className="text-blueprint">Heap {state.samples.at(-1)?.metrics.heapMB} MB</span>
+                <span>· DOM {state.samples.at(-1)?.metrics.domNodes}</span>
+              </button>
+            ) : <span className="annotation hidden md:inline">the whole run on one tape</span>}
           </div>
           <div className="flex items-center gap-3 text-[11px] text-muted-foreground">
             <span className="hidden items-center gap-1.5 font-mono lg:inline-flex">
@@ -415,11 +556,9 @@ export function Run({ runId, summary, missing, onBack, onOpenLedger }: Props) {
             findings={findings}
             selected={selectedStep}
             emptyText={failed ? "The run failed before any steps were recorded." : undefined}
-            onSelect={(i) => {
-              setSelectedStep(i);
-              setSelectedFinding(null);
-              setShowBefore(false);
-            }}
+            onSelect={inspectStep}
+            onFinding={selectFinding}
+            samples={state.samples}
           />
         </div>
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 border-t border-dashed bg-muted/30 px-4 py-2 text-[11px] text-muted-foreground">
@@ -433,6 +572,7 @@ export function Run({ runId, summary, missing, onBack, onOpenLedger }: Props) {
             <kbd className="keycap ml-1">C</kbd> clear
             <kbd className="keycap ml-1">D</kbd> duplicate
             <kbd className="keycap ml-1">N</kbd> needs info
+            <kbd className="keycap ml-1">1–4</kbd> severity
           </span>
           <span className="inline-flex items-center gap-1">
             <kbd className="keycap">Space</kbd> before/after

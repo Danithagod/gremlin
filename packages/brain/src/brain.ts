@@ -22,6 +22,8 @@ export interface BrainResult<T> {
 }
 
 export interface BrainTask<T> {
+  /** Earlier limit for a task belonging to a time-boxed phase. */
+  deadlineAt?: number;
   /** Task name, used in the ledger and the cache key */
   name: string;
   phase: PhaseShare;
@@ -35,6 +37,7 @@ export interface BrainTask<T> {
 }
 
 export interface Brain {
+  setDeadline?(deadlineAt: number): void;
   run<T>(task: BrainTask<T>): Promise<BrainResult<T>>;
   budget(): BudgetState;
   ledger(): ModelCall[];

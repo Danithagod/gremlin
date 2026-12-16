@@ -17,7 +17,7 @@ export function createDirectAdapter(env: NodeJS.ProcessEnv = process.env): Model
       try {
         const res = await fetch(`${base}/chat/completions`, {
           method: "POST",
-          signal: controller.signal,
+          signal: req.signal ? AbortSignal.any([req.signal, controller.signal]) : controller.signal,
           headers: {
             Authorization: `Bearer ${key}`,
             "Content-Type": "application/json",
@@ -34,8 +34,9 @@ export function createDirectAdapter(env: NodeJS.ProcessEnv = process.env): Model
           }),
         });
         if (!res.ok) {
-          const text = await res.text();
-          throw new Error(`HTTP ${res.status}: ${text.slice(0, 300)}`);
+          // Do not surface provider bodies, which may echo the original request.
+          const paused = /quota|allowance|rate.?limit|insufficient/i.test(await res.text());
+          throw new Error(`HTTP ${res.status}${paused ? " (quota exhausted)" : ""}`);
         }
         const body = (await res.json()) as {
           model?: string;
@@ -43,8 +44,8 @@ export function createDirectAdapter(env: NodeJS.ProcessEnv = process.env): Model
           choices?: { message?: { content?: string } }[];
         };
         return {
-          text: body.choices?.[0]?.message?.content ?? "",
-          servedModel: body.model ?? null,
+          text: (body.choices?.[0]?.message?.content ?? "").replaceAll(key, "[redacted]"),
+          servedModel: body.model?.replaceAll(key, "[redacted]") ?? null,
           promptTokens: body.usage?.prompt_tokens ?? null,
           completionTokens: body.usage?.completion_tokens ?? null,
           generationMs: Date.now() - t0,

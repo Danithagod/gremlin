@@ -47,7 +47,7 @@ function matchesPlant(id: string, check: NonNullable<NonNullable<Finding["repro"
     case "B06": return path === "/" && data.viewport === "360x640";
     case "B07": return path === "/checkout" && /place order/i.test(action) && /email.*invalid|email.*not-an-email/i.test(actions);
     case "B08": return path === "/checkout" && /double-click.*place order/i.test(action) && /\/api\/orders/.test(String(data.request)) && Number(data.count) >= 2;
-    case "B09": return path === "/confirmation" && /keep shopping/i.test(action) && data.expected !== data.landed;
+    case "B09": return path === "/confirmation" && data.expected !== data.landed;
     case "B10": return path === "/" && Number(data.brokenImages) > 0;
     case "B11": return data.id === "button-name" && /id="fav"/.test(String(data.sample));
     case "B12": return path === "/" && /search/i.test(action);

@@ -7,3 +7,5 @@ export * from "./soak.js";
 export * from "./chaos.js";
 export * from "./mission.js";
 export * from "./eval.js";
+export * from "./review.js";
+export * from "./pipeline.js";

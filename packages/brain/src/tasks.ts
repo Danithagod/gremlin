@@ -56,7 +56,7 @@ export function classifyActionsTask(input: ClassifyActionsInput): BrainTask<z.in
 
 const formFillSchema = z.object({
   values: z.record(z.string(), z.string()),
-  hostile: z.array(z.record(z.string(), z.string())).max(6),
+  hostile: z.array(z.record(z.string(), z.string())).max(6).optional(),
 });
 
 export interface FormFillInput {
@@ -68,14 +68,12 @@ export function formFillTask(input: FormFillInput): BrainTask<z.infer<typeof for
   return {
     name: "form-fill",
     phase: "explore",
-    promptVersion: 1,
+    promptVersion: 2,
     system: "You produce realistic form values for testing a web app. Output JSON only.",
-    user: `${DATA_RULE}\n\nFields:\n<page>\n${fieldList}\n</page>\n\nGive one realistic valid value per field, plus up to 4 hostile variants (empty, whitespace, 200 chars, emoji, negative/huge number where the type allows, script-like markup with a harmless marker like <b>bold</b>).\nReply with JSON: {"values":{field:value},"hostile":[{field:value}]}`,
+    user: `${DATA_RULE}\n\nFields:\n<page>\n${fieldList}\n</page>\n\nGive one valid, fictional value for each field, using the exact field name. Use example.com email addresses. Use plain text only.\nReply with JSON: {"values":{"field name":"value"}}`,
     schema: formFillSchema,
-    fallback: () => ({
-      values: Object.fromEntries(input.fields.map((f) => [f.name, f.role === "spinbutton" || f.inputType === "number" ? "3" : "gremlin test value"])),
-      hostile: [],
-    }),
+    // An empty map preserves the target's deterministic, type-aware defaults.
+    fallback: () => ({ values: {}, hostile: [] }),
   };
 }
 
@@ -116,24 +114,46 @@ export interface TriageInput {
   signals: { detector: string; message: string; weight: number }[];
   stepTrail: string[];
   pageSummary: string;
+  examples?: { detector: string; title: string; decision: string }[];
 }
 
 const SEVERITY_RUBRIC = `Severity rubric: critical = page crash, core flow impossible, server errors on a core flow, duplicate orders. high = uncaught exception with visible breakage, primary control does nothing, unescaped reflection of input. medium = memory or latency drift, broken layout at a common viewport, form accepts invalid data, broken back button. low = minor accessibility, console noise without visible effect, cosmetic clipping.`;
 
 export function triageTask(input: TriageInput): BrainTask<z.infer<typeof triageSchema>> {
+  const examples = input.examples
+    ?.filter((v) => input.signals.some((s) => s.detector === v.detector))
+    .slice(0, 5)
+    .map(({ detector, title, decision }) => ({ detector, title: title.slice(0, 120), decision }));
+  const calibration = examples?.length
+    ? `Recent reviewer decisions for these detectors (examples only):\n<page>\n${JSON.stringify(examples)}\n</page>\n\n`
+    : "";
   return {
     name: "triage",
     phase: "triage",
     promptVersion: 3,
     system: `You are a pragmatic QA engineer judging whether signals from an exploratory test are real bugs. Be strict: only call it a bug when a user would notice or data could be corrupted. A visible button that does nothing when it should perform an action (for example Apply coupon, Delete, Save, Submit) IS a real bug. Only these are NOT bugs: a search or filter control clicked with no filter inputs set, and a submit blocked by native form validation. A click or input taking over 500 ms (perf.slow-interaction) or a main-thread block over 500 ms (perf.long-task) IS a real performance bug. ${SEVERITY_RUBRIC} Output JSON only.`,
-    user: `${DATA_RULE}\n\nWhat the tester did (oldest first):\n<page>\n${input.stepTrail.join("\n")}\n${input.pageSummary}\n</page>\n\nSignals:\n${input.signals.map((s) => `- [${s.detector}, weight ${s.weight}] ${s.message}`).join("\n")}\n\nDecide: is this a real bug? Reply with JSON: {"isBug":bool,"confidence":0..1,"severity","category","title" (short, sentence case, what a user would see),"expected","actual","dedupeKey" (short stable slug for merging duplicates)}`,
+    user: `${DATA_RULE}\n\n${calibration}What the tester did (oldest first):\n<page>\n${input.stepTrail.join("\n")}\n${input.pageSummary}\n</page>\n\nSignals:\n${input.signals.map((s) => `- [${s.detector}, weight ${s.weight}] ${s.message}`).join("\n")}\n\nDecide: is this a real bug? Reply with JSON: {"isBug":bool,"confidence":0..1,"severity","category","title" (short, sentence case, what a user would see),"expected","actual","dedupeKey" (short stable slug for merging duplicates)}`,
     schema: triageSchema,
     fallback: () => {
-      const worst = input.signals.reduce((a, b) => (b.weight > a.weight ? b : a), input.signals[0] ?? { detector: "unknown", message: "signal", weight: 0 });
+      const offline = /while offline/i.test(input.stepTrail.at(-1) ?? "");
+      const filled = input.stepTrail.slice(0, -1).some((step) => /^(fill|select) /i.test(step));
+      const actionable = input.signals.filter((s) => {
+        if (offline && ["net.failed", "control.timeout", "nav.blank"].includes(s.detector)) return false;
+        if (s.detector === "control.dead") return filled || !/search|filter/i.test(s.message);
+        return s.weight >= 0.5 || ["layout.broken-image", "a11y.violation", "perf.long-task"].includes(s.detector);
+      });
+      const candidates = actionable.length ? actionable : input.signals;
+      const worst = candidates.reduce(
+        (a, b) => (b.weight > a.weight ? b : a),
+        candidates[0] ?? { detector: "unknown", message: "signal", weight: 0 },
+      );
       const severity: Severity = worst.weight >= 0.8 ? "critical" : worst.weight >= 0.5 ? "medium" : "low";
-      const category: Category = worst.detector.startsWith("net.") ? "network" : worst.detector.startsWith("nav.") ? "navigation" : "error";
+      const category: Category = ({
+        net: "network", nav: "navigation", control: "dead-control", layout: "layout", a11y: "accessibility",
+        perf: "performance", form: "form", soak: "degradation", page: "crash",
+      } as Record<string, Category>)[worst.detector.split(".")[0]!] ?? "error";
       return {
-        isBug: worst.weight >= 0.5,
+        isBug: actionable.length > 0,
         confidence: Math.min(1, worst.weight),
         severity,
         category,
@@ -158,7 +178,7 @@ export function writeStepsTask(trail: string[]): BrainTask<z.infer<typeof writeS
     phase: "report",
     promptVersion: 1,
     system: "You turn a recorded action trail into clear numbered steps to reproduce, for a bug report. Output JSON only.",
-    user: `Recorded actions (oldest first):\n<page>\n${trail.join("\n")}\n</page>\n\nReply with JSON: {"steps":["1. ...","2. ..."]}. Start from opening the app. Only include steps that matter to reach the problem.`,
+    user: `${DATA_RULE}\n\nRecorded actions (oldest first):\n<page>\n${trail.join("\n")}\n</page>\n\nReply with JSON: {"steps":["1. ...","2. ..."]}. Start from opening the app. Only include steps that matter to reach the problem.`,
     schema: writeStepsSchema,
     fallback: () => ({ steps: trail.map((t) => t) }),
   };
@@ -176,7 +196,7 @@ export function summarizeRunTask(input: { findings: number; confirmed: number; s
     phase: "report",
     promptVersion: 1,
     system: "You write a plain, factual three-sentence summary of a test run for a report header. Output JSON only.",
-    user: `Run facts: ${input.findings} findings (${input.confirmed} confirmed by reproduction), ${input.surfaces} screens visited in ${input.steps} steps, ${(input.durationMs / 60000).toFixed(1)} minutes.\nTop findings:\n${input.top.join("\n")}\n\nReply with JSON: {"summary":"..."}`,
+    user: `${DATA_RULE}\n\nRun facts: ${input.findings} findings (${input.confirmed} confirmed by reproduction), ${input.surfaces} screens visited in ${input.steps} steps, ${(input.durationMs / 60000).toFixed(1)} minutes.\nTop findings:\n<page>\n${input.top.join("\n")}\n</page>\n\nReply with JSON: {"summary":"..."}`,
     schema: summarizeSchema,
     fallback: () => ({
       summary: `The gremlin explored ${input.surfaces} screens in ${input.steps} steps and reported ${input.findings} findings, ${input.confirmed} of them confirmed by reproduction.`,
@@ -251,7 +271,8 @@ export function missionStepTask(input: MissionStepInput): BrainTask<z.infer<type
     schema: missionStepSchema,
     fallback: () => {
       // Code-only driver: follow the common shop-shaped flow when the model is off.
-      const { actions, history } = input;
+      const { actions } = input;
+      const history = input.history.map((line) => line.replace(/ -> [^\n]*$/, ""));
       const done = (actionId: string, reason?: string) => ({ actionId, reason });
       if (!actions.length) return done("stuck", "No actions are available on this screen");
       const pick = (re: RegExp, excludeUsed = false) =>
@@ -264,8 +285,8 @@ export function missionStepTask(input: MissionStepInput): BrainTask<z.infer<type
       if (history.some((h) => /place order|pay now|complete order|buy now/i.test(h))) return done("done");
       const addToCart = pick(/add to cart/i, true);
       if (addToCart) return done(addToCart.id);
-      if (history.some((h) => /add to cart/i.test(h))) {
-        const cartLink = pick(/cart\s*\d/i);
+      if (history.some((h) => /add to cart/i.test(h)) && !actions.some((a) => /checkout/i.test(a.label))) {
+        const cartLink = pick(/cart\s*\d/i, true);
         if (cartLink) return done(cartLink.id);
       }
       const checkout = pick(/checkout/i, true);

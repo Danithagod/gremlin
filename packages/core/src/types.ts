@@ -87,6 +87,8 @@ export interface Verdict {
   decision: "bug" | "not-a-bug" | "duplicate" | "needs-info";
   severityOverride?: Severity;
   note?: string;
+  /** Reviewer asked to suppress similar findings on future runs (PRD 14.2.2) */
+  ignoreSimilar?: boolean;
   at: string; // ISO time
 }
 
@@ -196,7 +198,20 @@ export interface TargetConfig {
   perSurfaceActionCap: number;
 }
 
+export interface ReproScripts {
+  generateReproScript(input: {
+    findingId: string; title: string; startUrl: string;
+    steps: { action: Action }[]; signal: Signal; offendingStepIndex: number;
+  }): string;
+  generateSoakRepro(input: {
+    findingId: string; title: string; startUrl: string;
+    pathActions: { kind: string; payload: unknown }[]; loopActions: { kind: string; payload: unknown }[];
+    repetitions: number; metric: string; grewPercent: number;
+  }): string;
+}
+
 export interface Target {
+  readonly scripts?: ReproScripts;
   kind: TargetKind;
   open(config: TargetConfig): Promise<void>;
   observe(): Promise<Surface>;

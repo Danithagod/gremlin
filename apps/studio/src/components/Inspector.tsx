@@ -1,6 +1,7 @@
-import { useState } from "react";
-import { Activity, CheckCircle2, CircleSlash, FileCode2, HelpCircle, History, Image as ImageIcon, ListChecks, RotateCw, ScrollText, SquareStack, TriangleAlert } from "lucide-react";
-import type { FindingView, SignalView, StepView } from "@/types";
+import { useEffect, useState } from "react";
+import { Activity, CheckCircle2, CircleSlash, FileCode2, HelpCircle, Image as ImageIcon, ListChecks, RotateCw, SquareStack, TriangleAlert } from "lucide-react";
+import { artifactUrl } from "@/api";
+import type { ReviewDraft, FindingView, SignalView, StepView } from "@/types";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -11,6 +12,9 @@ import { severityClass, statusLabel } from "./FindingsRail";
 import { cn } from "@/lib/utils";
 
 interface Props {
+  runId: string;
+  draft: ReviewDraft;
+  onEdit: (update: Partial<ReviewDraft>) => void;
   step: StepView | null;
   finding: FindingView | null;
   signals: SignalView[];
@@ -37,7 +41,7 @@ const VERDICT_STAMP: Record<string, { label: string; tone: string }> = {
 };
 
 /** The inspector: the selected finding's full detail, or the selected step's evidence. */
-export function Inspector({ step, finding, signals, logs, onVerdict, onReplay, replayState }: Props) {
+export function Inspector({ runId, draft, onEdit, step, finding, signals, logs, onVerdict, onReplay, replayState }: Props) {
   const [tab, setTab] = useState("signals");
   const stepSignals = step ? signals.filter((s) => s.stepId === step.stepId) : [];
 
@@ -78,7 +82,7 @@ export function Inspector({ step, finding, signals, logs, onVerdict, onReplay, r
                     <RotateCw className="size-3" />
                   </span>
                   <span className="tabular-nums">
-                    Reproduced <b>{finding.repro.reproduced}</b> of <b>{finding.repro.attempts}</b>
+                    {finding.repro.attempts ? <>Reproduced <b>{finding.repro.reproduced}</b> of <b>{finding.repro.attempts}</b></> : "Awaiting verification"}
                   </span>
                   <span className="ml-auto min-w-0 truncate font-mono text-[10.5px] text-muted-foreground" title={finding.repro.scriptPath}>
                     {finding.repro.scriptPath.split(/[\\/]/).pop()}
@@ -141,6 +145,36 @@ export function Inspector({ step, finding, signals, logs, onVerdict, onReplay, r
 
             <div>
               <div className="annotation mb-2">your verdict</div>
+              <div className="mb-3 space-y-2.5 text-xs">
+                <label className="flex items-center justify-between gap-2">
+                  Severity
+                  <select
+                    className="rounded-lg border bg-background px-2 py-1.5"
+                    value={draft.severityOverride ?? ""}
+                    onChange={(e) => onEdit({ severityOverride: (e.target.value || undefined) as ReviewDraft["severityOverride"] })}
+                  >
+                    <option value="">Original severity</option>
+                    <option value="critical">1 · Critical</option>
+                    <option value="high">2 · High</option>
+                    <option value="medium">3 · Medium</option>
+                    <option value="low">4 · Low</option>
+                  </select>
+                </label>
+                <label className="block">
+                  Review note
+                  <textarea
+                    className="mt-1 block w-full resize-y rounded-lg border bg-background p-2 text-sm"
+                    rows={2}
+                    placeholder="Optional · saved with your verdict"
+                    value={draft.note}
+                    onChange={(e) => onEdit({ note: e.target.value })}
+                  />
+                </label>
+                <label className="flex items-center gap-2">
+                  <input type="checkbox" checked={draft.ignoreSimilar} onChange={(e) => onEdit({ ignoreSimilar: e.target.checked })} />
+                  Ignore similar findings when I clear this
+                </label>
+              </div>
               <div className="grid grid-cols-2 gap-2">
                 <Button
                   size="sm"
@@ -201,6 +235,7 @@ export function Inspector({ step, finding, signals, logs, onVerdict, onReplay, r
                   size="sm"
                   variant="secondary"
                   className="h-10 rounded-full px-4 transition-all duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] active:translate-y-px"
+                  disabled={!finding.repro || replayState === "Replaying three times…"}
                   onClick={onReplay}
                 >
                   <RotateCw /> Replay reproduction <kbd className="keycap ml-1.5">R</kbd>
@@ -215,25 +250,40 @@ export function Inspector({ step, finding, signals, logs, onVerdict, onReplay, r
               <div className="annotation mb-2 flex items-center gap-1.5">
                 <FileCode2 className="size-3.5" /> evidence
               </div>
-              {evidence.length === 0 ? (
-                <p className="text-xs text-muted-foreground">No evidence files.</p>
-              ) : (
-                <ul className="space-y-1.5">
-                  {evidence.map((e, i) => (
-                    <li
-                      key={i}
-                      className="flex items-center gap-2 rounded-lg border border-foreground/12 bg-background/60 px-2.5 py-1.5 font-mono text-[10.5px]"
-                    >
-                      {e.kind === "screenshot" ? (
-                        <ImageIcon className="size-3.5 shrink-0 text-muted-foreground" />
-                      ) : (
-                        <FileCode2 className="size-3.5 shrink-0 text-muted-foreground" />
-                      )}
-                      <span className="min-w-0 truncate">{e.path}</span>
-                    </li>
-                  ))}
-                </ul>
-              )}
+              <Tabs defaultValue="files" className="mb-3">
+                <TabsList>
+                  <TabsTrigger value="files">Files</TabsTrigger>
+                  <TabsTrigger disabled={!finding.stepIds[0]} value="console">Console</TabsTrigger>
+                  <TabsTrigger disabled={!finding.stepIds[0]} value="network">Network</TabsTrigger>
+                </TabsList>
+                <EvidenceTabs runId={runId} stepId={finding.stepIds[0]} />
+                <TabsContent value="files">
+                  {evidence.length === 0 ? (
+                    <p className="text-xs text-muted-foreground">No evidence files.</p>
+                  ) : (
+                    <ul className="space-y-1.5">
+                      {evidence.map((e, i) => (
+                        <li
+                          key={i}
+                          className="flex items-center gap-2 rounded-lg border border-foreground/12 bg-background/60 px-2.5 py-1.5 font-mono text-[10.5px]"
+                        >
+                          {e.kind === "screenshot" ? (
+                            <ImageIcon className="size-3.5 shrink-0 text-muted-foreground" />
+                          ) : (
+                            <FileCode2 className="size-3.5 shrink-0 text-muted-foreground" />
+                          )}
+                          <a
+                            className="min-w-0 truncate text-blueprint underline underline-offset-2"
+                            href={artifactUrl(runId, e.path)}
+                            target="_blank"
+                            rel="noreferrer"
+                          >{e.path}</a>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </TabsContent>
+              </Tabs>
             </div>
           </div>
         </ScrollArea>
@@ -265,9 +315,9 @@ export function Inspector({ step, finding, signals, logs, onVerdict, onReplay, r
         </div>
       ) : (
         <>
-          <div className="border-b border-dashed p-4">
+          <div className="max-h-[45%] overflow-y-auto border-b border-dashed p-3">
             <div className="annotation mb-1.5">action</div>
-            <h3 className="text-sm leading-snug font-semibold">{step.actionLabel}</h3>
+            <h3 className="text-sm leading-snug font-semibold [overflow-wrap:anywhere]">{step.actionLabel}</h3>
             <dl className="mt-3 grid grid-cols-[64px_1fr] gap-x-3 gap-y-1.5 text-sm">
               <dt className="annotation self-center">from</dt>
               <dd className="truncate font-mono text-[11px]">{step.surfaceId}</dd>
@@ -280,19 +330,12 @@ export function Inspector({ step, finding, signals, logs, onVerdict, onReplay, r
             </dl>
           </div>
           <Tabs value={tab} onValueChange={setTab} className="flex min-h-0 flex-1 flex-col gap-0">
-            <TabsList className="mx-4 mt-3 w-fit rounded-full border border-foreground/10 bg-muted/60 p-1">
-              <TabsTrigger value="signals" className="gap-1.5 rounded-full px-3 text-xs">
-                <TriangleAlert className="size-3.5" /> Signals
-                <Badge variant="secondary" className="h-4 rounded-full px-1 font-mono text-[10px] tabular-nums">
-                  {stepSignals.length}
-                </Badge>
-              </TabsTrigger>
-              <TabsTrigger value="log" className="gap-1.5 rounded-full px-3 text-xs">
-                <ScrollText className="size-3.5" /> Log
-              </TabsTrigger>
-              <TabsTrigger value="timing" className="gap-1.5 rounded-full px-3 text-xs">
-                <History className="size-3.5" /> Timing
-              </TabsTrigger>
+            <TabsList className="mx-2 mt-2 h-auto! w-auto flex-wrap rounded-lg bg-muted">
+              <TabsTrigger value="signals" className="px-1.5 text-xs">Signals ({stepSignals.length})</TabsTrigger>
+              <TabsTrigger value="console" className="px-1.5 text-xs">Console</TabsTrigger>
+              <TabsTrigger value="network" className="px-1.5 text-xs">Network</TabsTrigger>
+              <TabsTrigger value="timing" className="px-1.5 text-xs">Timing</TabsTrigger>
+              <TabsTrigger value="log" className="px-1.5 text-xs">Log</TabsTrigger>
             </TabsList>
             <ScrollArea className="min-h-0 flex-1">
               <div className="p-4">
@@ -315,6 +358,7 @@ export function Inspector({ step, finding, signals, logs, onVerdict, onReplay, r
                     ))
                   )}
                 </TabsContent>
+                <EvidenceTabs runId={runId} stepId={step.stepId} />
                 <TabsContent value="log" className="mt-0">
                   <pre className="tape max-h-[320px] overflow-auto rounded-xl border border-foreground/20 p-3 font-mono text-[11px] leading-relaxed whitespace-pre-wrap text-[#e4ecd4]">
                     {logs.slice(-60).join("\n") || "No log lines yet."}
@@ -341,5 +385,44 @@ export function Inspector({ step, finding, signals, logs, onVerdict, onReplay, r
         </>
       )}
     </div>
+  );
+}
+
+function EvidenceTabs({ runId, stepId }: { runId: string; stepId: string }) {
+  return (
+    <>
+      {(["console", "network"] as const).map((kind) => (
+        <TabsContent key={kind} value={kind}>
+          <StepFile
+            key={stepId}
+            url={artifactUrl(runId, `steps/${stepId}/${kind === "console" ? "console.txt" : "network.json"}`)}
+            kind={kind}
+          />
+        </TabsContent>
+      ))}
+    </>
+  );
+}
+
+function StepFile({ url, kind }: { url: string; kind: "console" | "network" }) {
+  const [body, setBody] = useState("Loading…");
+  useEffect(() => {
+    const controller = new AbortController();
+    fetch(url, { signal: controller.signal })
+      .then(async (res) => {
+        if (!res.ok) return res.status === 404 ? "No file recorded for this step." : "Unable to read this file.";
+        const content = kind === "network" ? JSON.stringify(await res.json(), null, 2) : await res.text();
+        return !content.trim() || content === "[]" ? "No entries for this step." : content;
+      })
+      .then(setBody)
+      .catch(() => {
+        if (!controller.signal.aborted) setBody("Unable to read this file.");
+      });
+    return () => controller.abort();
+  }, [url, kind]);
+  return (
+    <pre className="tape max-h-[320px] overflow-auto rounded-xl p-3 font-mono text-[11px] leading-relaxed whitespace-pre-wrap text-[#e4ecd4] [overflow-wrap:anywhere]">
+      {body}
+    </pre>
   );
 }

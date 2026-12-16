@@ -581,3 +581,112 @@ and the clean confirmation route restores the last order so Back returns to the 
 - Clean-app keyed run (`?bugs=off`, explore+mission+chaos+soak, `--allow-destructive`, run
   `2026-12-15T22-41-19-680Z-2294dc`): 88 steps, 10 surfaces, mission completed checkout,
   soak 0 signals, **0 findings, 0 confirmed** in 2.2 min.
+
+## 2026-12-16 — Audit follow-ups: eval CLI, verdict loop, Studio wiring
+
+Re-audited every item in the 15 Dec technical audit against the working tree. Most P0/P1
+items were already fixed by the preceding remediation commits and the uncommitted Mission
+work, and are now covered by tests: dead-control validation check uses non-waiting
+`evaluateAll` (no 30 s selector timeouts), eval scores the verified repro `check` (one
+finding per planted bug), invalid-submit state propagates from `settle.ts` to the detector,
+per-detector repro assertions and shortest-trail `reproChain`, phase deadlines for
+explore/mission/chaos/soak/pipeline/verify, Brain budget reserved per attempt with free
+cache hits, all 30 PRD detectors and 12 chaos tactics, all 8 Brain tasks connected
+(`guidance.ts` adds label-surface/classify-actions/form-fill), map screen and degradation
+charts in Studio, HAR + per-finding clips/logs, login fixture, doctor via the Brain,
+redaction of stored artifacts.
+
+Remaining defects found and fixed in this pass:
+
+- `gremlin eval` read `opts.mode` without declaring `--mode`, so the documented command
+  always failed with "Choose supported modes." It now defaults to
+  `explore,mission,chaos,soak`.
+- Verdicts in `.gremlin/evals/verdicts.jsonl` omitted `detectors` and `origin`, so the
+  triage calibration examples, per-detector precision and origin scoping never fired.
+  `recordVerdict` now writes both (origin from the run's start URL) and redacts the row.
+- "Ignore findings like this" was sent by the Studio but dropped by the server. The
+  verdict endpoint now passes `ignoreSimilar`; a `not-a-bug` verdict with it checked
+  merges the finding's dedupe key and up to three detector messages into
+  `.gremlin/ignore.json` via `addIgnoreRules` (PRD 14.2.2). `ignoreRules` tolerates a
+  malformed ignore file instead of failing a run.
+- `POST /api/runs` dropped the Studio's session file; it is now validated (400 if
+  missing) and passed through as `authFile`.
+- Server-launched runs defaulted to Explore only and passed no deadline to verification;
+  defaults now match the CLI (`explore,chaos,soak`) and `verifyRepro` receives the run
+  deadline so Studio runs cannot overrun the time budget during verification.
+- Added `packages/engine/src/review.test.ts` for ignore-rule merging, origin-scoped review
+  history and per-detector precision.
+
+### Follow-up after re-running the honest check-keyed eval
+
+The first eval under the check-keyed scorer (run `2026-12-16T09-51-27-679Z-08590c`,
+`--steps 120 --time 5m`) scored **6/14**, not the 13/14 claimed by the earlier loose
+matcher. Diagnosed and fixed the regressions that caused it:
+
+- The uncommitted CLI rewrite had flipped the eval's `allowDestructive` from `true` to
+  `opts.allowDestructive === true` while dropping the option. PRD 17 says the demo
+  configuration allows "Place order"; with destructive actions off, Checkout and Place
+  order were filtered out of every surface, so mission could never finish checkout and
+  B07/B08/B09 (and cart-dependent B02/B03) were unreachable. Eval restores
+  `allowDestructive: true` for the demo (never for ordinary `gremlin run`).
+- Replay steps (`rp_*` from explore `replayPath` and chaos/soak `goto`) were counted as
+  `step.completed` against the global step budget. In the 120-step run, 46 of 64 explore
+  steps were replays, so chaos stopped after 3 tactics and soak got 0 loops (B04 missed).
+  `Engine.emit` no longer counts `rp_` steps against the budget/totals; they stay in the
+  event log and flight recorder as navigation ticks. Because time-boxing now bounds each
+  phase, the documented eval command no longer needs `--steps 120`; the default 250 steps
+  with `--time 5m` lets explore use its 36% time share instead of stopping at 64 actions.
+- `reproChain` shortened a trail to the graph path and dropped same-surface `fill`/`select`
+  steps (they do not change the screen fingerprint). B05's 800 ms price-filter repro then
+  replayed the click with an empty max-price field and failed 0/3. `reproChain` now keeps
+  the recorded fills/selects on the offending screen from the same trail.
+- Removed the bare `"clear"` pattern from `DESTRUCTIVE_PATTERNS`: PRD 9.4 lists "clear
+  all", and the substring was marking the benign "Clear filters" button destructive.
+- Tests added: `pipeline.test.ts` (same-surface inputs kept, long trails still shortened),
+  `risk.test.ts` (denylist boundaries), plus the earlier `review.test.ts`.
+
+### Follow-up after the 11/14 check-keyed run
+
+Run `2026-12-16T09-56-15-539Z-6dbccf` (`eval --time 5m`, defaults) scored **11/14** in
+4.9 min with 44 model calls, 17 findings (16 confirmed). The three misses had concrete
+causes, fixed here:
+
+- **B04 (soak loop selection).** `findLoops` allowed the same edge twice and did not
+  require a loop to change screens, so `Apply price filter` clicked twice on the same
+  screen won the only soak slot and filled the candidate cap before the dialog loop was
+  visited. `findLoops` now skips self-loop edges and repeated actions in one cycle, so the
+  preferred loop is `View details → Close` and the listener leak is measured.
+- **B09 (back from confirmation).** Chaos history-abuse picked the header "Buggy Shop"
+  brand link (matched `/shop/i`) instead of "Keep shopping", and the eval matcher required
+  `/keep shopping/i` even though the confirmed check already proves a back failure on
+  `/confirmation`. The tactic now prefers "Keep shopping" then explicit exit labels
+  (`continue`, `back to`, `return`, `done`, `home`), and the B09 matcher accepts any
+  confirmed `nav.back-broken` check whose route is `/confirmation` and whose landed
+  surface differs from the expected one. Tested in `eval.test.ts`.
+- **B02 (cart quantity zero → 500).** No tactic tried hostile numbers, and explore did not
+  pop the cart quantity fill before its phase deadline. Added a `hostile-number` chaos
+  tactic (PRD 9.7 hostile input: negative and huge numbers): it finds surfaces with
+  numeric fills, restores state via the recorded trail if needed, and fills `0`, `-1`,
+  `999999`, labelling each step `Fill "<field>" with <value>` so findings stay readable.
+- The `a11y.violation` reproduction assertion now checks the specific violation for
+  `html-has-lang` instead of always asserting an unnamed control, so the 404 page's
+  missing `lang` finding reproduces honestly.
+- Tests added: `soak.test.ts` (dialog loop beats repeated self-loop), extra `eval.test.ts`
+  cases (B09 matching, one credit per planted bug).
+
+### Follow-up after the 12/14 run (B04 fixed, B02 mis-routed)
+
+Run `2026-12-16T10-02-29-705Z-4db4d0` scored 12/14 in 5.1 min with 20 calls; the soak
+loop rewrite made B04 confirm (listeners +22.4%, R² 1.0, repro 3/3). The next run
+(`2026-12-16T10-08-23-664Z-422e71`) scored 13/14 (B04 credited, 21 findings, 5.2 min,
+15 calls). B02 was detected three times (quantity set to 0 → PATCH /api/cart 500) but
+not credited, and the duplicate console findings pushed the unexpected share up:
+
+- The `hostile-number` tactic's check carried `route: "/"` because the cart screen it
+  reached after replaying a trail was not in the state graph, so the pipeline fell back
+  to the start URL. The tactic now adds the observed surface to the graph, so the check
+  records `/cart` and B02 matches.
+- The browser's own `Failed to load resource` console error duplicated the `net.5xx` /
+  `net.4xx` / `layout.broken-image` findings for the same response. `DetectorHost` now
+  keeps those lines in `console.txt` but does not raise a separate `console.error`
+  signal for them; the network/layout detectors carry the URL and status.

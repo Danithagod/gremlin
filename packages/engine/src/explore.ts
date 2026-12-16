@@ -1,11 +1,16 @@
 /** Explore mode (PRD 9.6): walk the frontier, act, record, map. */
 
+import { recordAction } from "./record-action.js";
 import { randomUUID } from "node:crypto";
+import type { Brain } from "@gremlin/brain";
 import type { Action, Budgets, Observation, Signal, Surface, Target } from "@gremlin/core";
 import type { StateGraph } from "./graph.js";
 import { Frontier, priorityFor } from "./frontier.js";
+import { guideSurface, guidedAction, type Guidance } from "./guidance.js";
 
 export interface ExploreContext {
+  brain?: Brain;
+  allowDestructive?: boolean;
   target: Target;
   graph: StateGraph;
   budgets: Budgets;
@@ -58,10 +63,24 @@ export async function runExplore(ctx: ExploreContext): Promise<ExploreResult> {
   let currentSurface: Surface = await target.observe();
   graph.addNode(currentSurface, 0, urlOf(currentSurface));
   const startId = currentSurface.id;
+  const deadline = ctx.deadlineAt ?? ctx.startedAt + budgets.timeMs;
+  const guidance = new Map<string, Guidance>();
 
-  const enqueueFor = async (surface: Surface, depth: number) => {
+  const enqueueFor = async (surface: Surface, depth: number): Promise<Action[]> => {
+    if (ctx.shouldStop() || steps >= budgets.steps || Date.now() >= deadline) return [];
     const node = graph.node(surface.id);
-    const actions = await target.actions(surface);
+    const candidates = await target.actions(surface);
+    const fresh = !guidance.has(surface.id);
+    // Bound the synchronous cost of optional guidance independent of the full phase budget.
+    const advice = guidance.get(surface.id) ??
+      await guideSurface(surface, candidates, ctx.brain, Math.min(deadline, Date.now() + 5000));
+    guidance.set(surface.id, advice);
+    if (node) node.label = advice.label;
+    const actions = candidates.map((action) => guidedAction(action, advice)).filter((action) => {
+      if (action.risk === "safe" || (action.risk === "destructive" && ctx.allowDestructive)) return true;
+      if (fresh) ctx.emit({ type: "action.skipped", surfaceId: surface.id, label: action.label, reason: action.risk });
+      return false;
+    });
     for (const action of actions) {
       if (graph.hasEdge(surface.id, action.id)) continue;
       frontier.push({
@@ -74,6 +93,7 @@ export async function runExplore(ctx: ExploreContext): Promise<ExploreResult> {
           depth,
           maxDepth: budgets.maxDepth,
           risk: action.risk,
+          brainBoost: ((advice.choices.get(action.id)?.interest ?? 50) - 50) / 2,
           kind: action.kind,
           label: action.label,
         }),
@@ -84,6 +104,7 @@ export async function runExplore(ctx: ExploreContext): Promise<ExploreResult> {
       level: "info",
       message: `Surface ${surface.id}: ${actions.length} actions, ${frontier.size()} in the frontier`,
     });
+    return actions;
   };
 
   await enqueueFor(currentSurface, 0);
@@ -100,7 +121,7 @@ export async function runExplore(ctx: ExploreContext): Promise<ExploreResult> {
       stopReason = "step-budget";
       break;
     }
-    if (Date.now() >= (ctx.deadlineAt ?? ctx.startedAt + budgets.timeMs)) {
+    if (Date.now() >= deadline) {
       stopReason = "time-budget";
       break;
     }
@@ -123,6 +144,10 @@ export async function runExplore(ctx: ExploreContext): Promise<ExploreResult> {
         continue;
       }
       currentSurface = await replayPath(ctx, path, currentSurface);
+      if (ctx.shouldStop() || Date.now() >= deadline) {
+        stopReason = ctx.shouldStop() ? "stop-requested" : "time-budget";
+        break;
+      }
       if (currentSurface.id !== item.surfaceId) {
         ctx.log(`Replay to ${item.surfaceId} landed on ${currentSurface.id}; path marked stale`);
         ctx.emit({
@@ -212,16 +237,16 @@ export async function runExplore(ctx: ExploreContext): Promise<ExploreResult> {
     ctx.emit({
       type: "budget.updated",
       budgets,
-      used: { steps, timeMs: Date.now() - ctx.startedAt, modelCalls: 0 },
+      used: { steps, timeMs: Date.now() - ctx.startedAt, modelCalls: ctx.brain?.budget().used ?? 0 },
     });
 
-    await enqueueFor(afterSurface, node.depth);
+    const available = await enqueueFor(afterSurface, node.depth);
 
     // Filling a field often leaves the screen fingerprint unchanged, so the button that
     // consumes it (Apply, Submit, Search) looks "already tried". Re-queue those follow-up
     // controls with a boost so a filled filter or form actually gets submitted.
     if ((item.action.kind === "fill" || item.action.kind === "select") && observation.after === item.surfaceId) {
-      const followUps = (await target.actions(afterSurface)).filter(
+      const followUps = available.filter(
         (a) =>
           a.kind === "click" &&
           /apply|submit|save|update|filter|search|send|place order|add to cart|checkout|remove|clear/i.test(a.label),
@@ -240,6 +265,9 @@ export async function runExplore(ctx: ExploreContext): Promise<ExploreResult> {
     }
   }
 
+  if (ctx.shouldStop()) stopReason = "stop-requested";
+  else if (steps >= budgets.steps) stopReason = "step-budget";
+  else if (Date.now() >= deadline) stopReason = "time-budget";
   return { steps, surfaces: graph.nodesList().length, signals, stopReason };
 }
 
@@ -250,11 +278,12 @@ async function replayPath(ctx: ExploreContext, path: import("./graph.js").GraphE
   await target.reset();
   let current = await target.observe();
   for (const edge of path) {
+    if (ctx.shouldStop() || Date.now() >= (ctx.deadlineAt ?? ctx.startedAt + ctx.budgets.timeMs)) break;
     if (!edge.action) {
       edge.stale = true;
       break;
     }
-    const obs = await target.perform(edge.action, `rp_${randomUUID().slice(0, 6)}`);
+    const obs = await recordAction(ctx, edge.action, edge.from);
     ctx.recordStep({
       stepId: obs.stepId,
       surfaceId: edge.from,

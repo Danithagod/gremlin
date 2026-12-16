@@ -7,12 +7,14 @@ import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
+import { pathToFileURL } from "node:url";
 import {
   capSnapshot,
   fingerprint,
+  redact,
+  redactDeep,
   type Action,
   type Observation,
-  type RunEvent,
   type Signal,
   type Surface,
   type Target,
@@ -21,7 +23,10 @@ import {
   type WebSurfacePayload,
 } from "@gremlin/core";
 import { chromium, type Browser, type BrowserContext, type Page } from "playwright";
-import { enumerateActions, type EnumerateOptions } from "./actions.js";
+import { enumerateActions, skippedActions, type EnumerateOptions } from "./actions.js";
+import { inspectLayout } from "./layout.js";
+import { Recording, publicUrl } from "./evidence.js";
+import { webScripts } from "./repro.js";
 import { DetectorHost } from "./detectors.js";
 import { collectDomFacts, type DomFacts } from "./domfacts.js";
 import { recipeToCode, resolveLocator } from "./locator.js";
@@ -37,6 +42,7 @@ export interface WebTargetOptions {
 }
 
 export class WebTarget implements Target {
+  readonly scripts = webScripts;
   readonly kind = "web" as const;
   private opts: WebTargetOptions;
   private browser: Browser | null = null;
@@ -50,10 +56,8 @@ export class WebTarget implements Target {
   private byFingerprint = new Map<string, string>();
   private factsBySurface = new Map<string, DomFacts>();
   private currentSurfaceId = "";
-  private lastUrl = "";
-  private lastDomNodes = -1;
-  private lastTextLength = -1;
-  private axeInjected = false;
+  private recording = new Recording();
+  private skipped = new Set<string>();
   private a11yChecked = new Set<string>();
   private cdp: import("playwright").CDPSession | null = null;
 
@@ -62,7 +66,21 @@ export class WebTarget implements Target {
   }
 
   private log(message: string): void {
-    this.opts.emit({ type: "log", level: "info", message });
+    this.opts.emit({ type: "log", level: "info", message: redact(message) });
+  }
+
+  private skip(label: string, reason: string): void {
+    const key = reason + "/" + label;
+    if (this.skipped.has(key)) return;
+    this.skipped.add(key);
+    this.opts.emit({ type: "action.skipped", label: redact(label), reason });
+  }
+
+  private watchDownloads(page: Page): void {
+    page.on("download", (download) => {
+      this.skip("Download from " + publicUrl(download.url()), "download cancelled");
+      void download.cancel().catch(() => undefined);
+    });
   }
 
   async open(config: TargetConfig): Promise<void> {
@@ -74,32 +92,81 @@ export class WebTarget implements Target {
     this.browser = await chromium.launch({ headless: !config.headed });
     this.context = await this.browser.newContext({
       viewport: { width: 1280, height: 800 },
-      recordVideo: { dir: path.join(this.opts.storeDir, "video"), size: { width: 1280, height: 800 } },
+      acceptDownloads: false,
+      serviceWorkers: "block",
+      ...(!config.authFile && !config.loginFile ? {
+        recordVideo: { dir: path.join(this.opts.storeDir, "video"), size: { width: 1280, height: 800 } },
+      } : {}),
       ignoreHTTPSErrors: true,
       ...(config.authFile ? { storageState: config.authFile } : {}),
     });
     await this.context.addInitScript(SETTLE_INIT_SCRIPT);
-    await this.context.tracing.start({ screenshots: true, snapshots: true, sources: false });
+    // Keep call timings but exclude raw network payloads and unmasked page snapshots.
+    this.recording.sensitive = Boolean(config.authFile || config.loginFile);
+    if (!this.recording.sensitive) {
+      await this.context.tracing.start({ screenshots: false, snapshots: false, sources: false });
+    }
+    // Context routes also see the first request of a popup.
+    await this.context.route("**/*", async (route, request) => {
+      if (request.isNavigationRequest() && !config.allowedOrigins.includes(new URL(request.url()).origin)) {
+        this.skip("Navigate to " + publicUrl(request.url()), "leaves the allowed origins");
+        await route.abort("blockedbyclient");
+        return;
+      }
+      await route.continue();
+    });
 
     this.page = await this.context.newPage();
+    this.recording.watch(this.page);
+    this.watchDownloads(this.page);
+    // Playwright route callbacks only see the first hop of a redirect chain.
+    const cdp = await this.context.newCDPSession(this.page);
+    this.cdp = cdp;
+    cdp.on("Fetch.requestPaused", ({ requestId, request }) => {
+      if (!config.allowedOrigins.includes(new URL(request.url).origin)) {
+        this.skip("Navigate to " + publicUrl(request.url), "leaves the allowed origins");
+        void cdp.send("Fetch.failRequest", { requestId, errorReason: "BlockedByClient" }).catch(() => undefined);
+      } else {
+        void cdp.send("Fetch.continueRequest", { requestId }).catch(() => undefined);
+      }
+    });
+    await cdp.send("Fetch.enable", { patterns: [{ resourceType: "Document" }] });
     this.detectors.attach(this.page, (m) => this.log(m));
 
     // New tabs are captured and closed after observation (PRD 7.1).
     this.context.on("page", (page) => {
+      this.watchDownloads(page);
       void this.handleNewTab(page);
     });
 
     await this.page.goto(config.url, { waitUntil: "load", timeout: 30_000 });
+    if (config.loginFile) {
+      // Trusted, user-supplied CLI fixture. Never evaluate page-provided scripts
+      // or save its output. A fixture can put private data in an exception.
+      const filename = path.resolve(config.loginFile);
+      if (!/\.(?:c|m)?js$/i.test(filename) || !fs.statSync(filename, { throwIfNoEntry: false })?.isFile()) {
+        throw new Error("The setup module must be a local .js, .mjs or .cjs file.");
+      }
+      try {
+        const fixture = await import(pathToFileURL(filename).href);
+        if (typeof fixture.default !== "function") throw new Error();
+        await fixture.default(this.page);
+      } catch {
+        throw new Error("Page setup failed. Check the supplied module and its default export.");
+      }
+    }
     await this.settle();
   }
 
   private async handleNewTab(page: Page): Promise<void> {
-    this.log("A new tab opened; it was observed and closed");
     try {
       await page.waitForLoadState("load", { timeout: 5000 });
-      await page.close();
     } catch {
       /* ignore */
+    } finally {
+      this.log("Closing new tab at " + publicUrl(page.url()));
+      await page.close().catch(() => undefined);
+      await page.video()?.delete().catch(() => undefined);
     }
   }
 
@@ -151,14 +218,16 @@ export class WebTarget implements Target {
 
   async observe(): Promise<Surface> {
     const page = this.page!;
-    const facts = await collectDomFacts(page);
+    const facts = redactDeep(await collectDomFacts(page));
     let snapshotText: string;
     try {
-      snapshotText = await page.locator("body").ariaSnapshot();
+      snapshotText = await page.locator("body").ariaSnapshot({ timeout: 1000 });
     } catch {
       snapshotText = "(aria snapshot unavailable)";
     }
-    const capped = capSnapshot(snapshotText, 6000);
+    if (facts.elements.some((element) => element.inputType === "password")) this.recording.sensitive = true;
+    this.recording.check(snapshotText);
+    const capped = redact(capSnapshot(snapshotText, 6000));
 
     const entries = facts.elements
       .filter((e) => e.role === "heading" || e.role === "listitem" || !["generic", "option"].includes(e.role))
@@ -205,20 +274,27 @@ export class WebTarget implements Target {
       cap: cfg.perSurfaceActionCap,
       hasDialog: facts.hasDialog,
     };
-    return enumerateActions(facts, opts);
+    for (const item of skippedActions(facts, opts)) this.skip(item.label, item.reason);
+    return redactDeep(enumerateActions(facts, opts));
   }
 
   async perform(action: Action, stepId = `st_${randomUUID().slice(0, 8)}`): Promise<Observation> {
     const page = this.page!;
+    if (action.risk === "external" || (action.risk === "destructive" && !this.config?.allowDestructive)) {
+      throw new Error("Action outside this run's allowed scope");
+    }
     const beforeSurfaceId = this.currentSurfaceId;
     this.detectors.beginStep(stepId);
 
     const stepDir = path.join(this.opts.storeDir, "steps", stepId);
     fs.mkdirSync(stepDir, { recursive: true });
-    await page.screenshot({ path: path.join(stepDir, "before.png") });
-    await page.evaluate(() => {
-      const g = window as unknown as { __gremlinResetStep?: () => void };
+    await this.recording.screenshot(page, this.cdp!, path.join(stepDir, "before.png"), stepId);
+    const before = await page.evaluate(() => {
+      const g = window as unknown as { __gremlinResetStep?: () => void; __gremlinText?: string };
       g.__gremlinResetStep?.();
+      g.__gremlinText = document.body?.innerText ?? "";
+      const elements = Array.from(document.querySelectorAll("*"));
+      return { url: location.href, dom: elements.length, focus: elements.indexOf(document.activeElement!) };
     });
 
     const payload = action.payload as WebActionPayload;
@@ -227,7 +303,7 @@ export class WebTarget implements Target {
     try {
       await this.dispatch(action, payload);
     } catch (err) {
-      actError = err instanceof Error ? err.message : String(err);
+      actError = redact(err instanceof Error ? err.message : String(err));
       this.detectors.push(
         "control.timeout",
         "dead-control",
@@ -238,7 +314,9 @@ export class WebTarget implements Target {
     }
 
     const { settleMs, capped, state } = await this.settle();
-    await page.screenshot({ path: path.join(stepDir, "after.png") });
+    await this.recording.screenshot(page, this.cdp!, path.join(stepDir, "after.png"), stepId);
+    const sameText = await page.evaluate(() =>
+      (document.body?.innerText ?? "") === (window as unknown as { __gremlinText?: string }).__gremlinText);
 
     if (state.textLength < 40 && !state.inflight) {
       this.detectors.push("nav.blank", "navigation", 0.7, "The page has almost no content after settling", {
@@ -280,7 +358,18 @@ export class WebTarget implements Target {
         brokenImages: afterFacts.brokenImages,
       });
     }
-    if (state.invalidSubmit) {
+    if (state.layoutShift > 0.1) {
+      this.detectors.push("perf.layout-shift", "layout", 0.3, "The layout shifted unexpectedly", { layoutShift: state.layoutShift });
+    }
+    const { clipped, overlaps, small } = await page.evaluate(inspectLayout);
+    if (clipped.length) this.detectors.push("layout.clipped-text", "layout", 0.3, "Text is clipped without scrolling or an ellipsis", { clipped });
+    if (overlaps.length) this.detectors.push("layout.overlap", "layout", 0.4, "Interactive controls overlap", { overlaps });
+    if (small.length) this.detectors.push("layout.small-target", "accessibility", 0.2, "Mobile targets are smaller than 24 CSS pixels", { small });
+    const failed = this.detectors.failedSubmission;
+    if (state.submitCount && failed && sameText) {
+      this.detectors.push("form.silent-failure", "form", 0.5, "The form submission failed without visible feedback", failed);
+    }
+    if (state.invalidSubmit && this.detectors.acceptedWrite) {
       this.detectors.push("form.accepts-invalid", "form", 0.5, "The form was submitted while a field was invalid", {
         action: action.label,
       });
@@ -296,6 +385,17 @@ export class WebTarget implements Target {
       /* page may be navigating */
     }
     this.detectors.checkDuplicateWrites();
+    if (action.kind === "press" && payload.key === "Tab") {
+      const focusIssue = await page.evaluate((previous) => {
+        const el = document.activeElement;
+        if (!el || el === document.body) return null;
+        if (Array.from(document.querySelectorAll("*")).indexOf(el) === previous) return "Tab did not move focus";
+        const style = getComputedStyle(el);
+        if (style.visibility === "hidden" || !el.getClientRects().length || style.opacity === "0") return "Focus moved to a hidden element";
+        return null;
+      }, before.focus);
+      if (focusIssue) this.detectors.push("a11y.violation", "accessibility", 0.3, focusIssue, { id: "keyboard-focus" });
+    }
 
     // Dead control: an enabled clickable produced no change at all. Links are excluded:
     // clicking a link to the page you are already on is navigation, not a dead control.
@@ -303,44 +403,23 @@ export class WebTarget implements Target {
     if (action.kind === "click" && !actError && (clickRole === "button" || clickRole === "switch" || clickRole === "checkbox" || clickRole === "tab" || clickRole === "menuitem")) {
       // A submit button whose form fails native constraint validation is not a dead
       // control: the browser blocked submission on purpose and showed a validation hint.
-      let blockedByValidation = false;
-      if (payload.locator) {
-        try {
-          // Short timeout: after a click the element may be gone (dialog closed, navigated),
-          // and the default 30 s wait here would stall every such step.
-          blockedByValidation = await resolveLocator(page, payload.locator)
-            .evaluate(
-              (el) => {
-                const button = el as HTMLButtonElement;
-                return Boolean(button.form && typeof button.form.checkValidity === "function" && !button.form.checkValidity());
-              },
-              undefined,
-              { timeout: 500 },
-            )
-            .catch(() => false);
-        } catch {
-          /* element gone or not a form control */
-        }
-      }
-      const urlNow = page.url();
-      const beforeText = this.lastTextLength ?? -1;
-      const beforeDom = this.lastDomNodes ?? -1;
+      // evaluateAll resolves immediately for a vanished control. Checking :invalid
+      // avoids dispatching an additional invalid event into the application.
+      const blockedByValidation = payload.locator && await resolveLocator(page, payload.locator)
+        .evaluateAll(([el]) => Boolean(el && (el as HTMLButtonElement).type === "submit" && (el as HTMLButtonElement).form?.matches(":invalid")));
       const noChange =
         !blockedByValidation &&
-        urlNow === this.lastUrl &&
-        state.domNodes === beforeDom &&
-        state.textLength === beforeText &&
+        page.url() === before.url &&
+        state.domNodes === before.dom &&
+        sameText && !this.detectors.requested &&
         state.inflight === 0 &&
-        this.detectors.pendingCount === 0;
+        !state.mutated;
       if (noChange && settleMs < 1200) {
         this.detectors.push("control.dead", "dead-control", 0.3, `Clicking "${action.label.replace(/^Click "|"$/g, "")}" did nothing`, {
           action: action.label,
         });
       }
     }
-    this.lastUrl = page.url();
-    this.lastDomNodes = state.domNodes;
-    this.lastTextLength = state.textLength;
 
     // Loading indicators that persist after settling (B13-style).
     try {
@@ -367,6 +446,7 @@ export class WebTarget implements Target {
     await this.runA11yChecks();
 
     const signals: Signal[] = this.detectors.drain(Date.now() - this.startAt);
+    this.detectors.saveStep(stepDir);
     for (const s of signals) this.opts.emit({ type: "signal.raised", signal: s });
 
     return {
@@ -380,6 +460,8 @@ export class WebTarget implements Target {
       evidence: [
         { kind: "screenshot", path: path.join("steps", stepId, "before.png"), note: "before" },
         { kind: "screenshot", path: path.join("steps", stepId, "after.png"), note: "after" },
+        { kind: "network", path: path.join("steps", stepId, "network.json") },
+        { kind: "log", path: path.join("steps", stepId, "console.txt") },
       ],
       interactionMs,
       actionError: actError ?? undefined,
@@ -391,18 +473,20 @@ export class WebTarget implements Target {
     switch (action.kind) {
       case "click": {
         if (payload.href) return; // external: recorded, never followed
+        if (payload.duringLoad) await page.reload({ waitUntil: "commit", timeout: 5000 });
         const loc = resolveLocator(page, payload.locator);
         if (payload.doubleClick) {
           // Chaos double-submit: a real double-click fires two click events back to back.
           await loc.dblclick({ timeout: 5000 });
           return;
         }
-        await loc.click({ timeout: 5000 });
+        await loc.click({ timeout: 5000, clickCount: Math.max(1, Math.min(10, payload.repeat ?? 1)) });
         return;
       }
       case "fill": {
         const loc = resolveLocator(page, payload.locator);
         await loc.fill(payload.value ?? "", { timeout: 5000 });
+        if (payload.elementRole === "spinbutton") await loc.blur({ timeout: 500 });
         return;
       }
       case "select": {
@@ -424,7 +508,22 @@ export class WebTarget implements Target {
         if (payload.key === "reload") {
           const vp = (payload as { viewport?: { width: number; height: number } }).viewport;
           if (vp) await page.setViewportSize(vp);
-          await page.reload({ waitUntil: "load", timeout: 15_000 });
+          try {
+            if (payload.throttle) {
+              await this.setCPUThrottle(payload.throttle);
+              await this.cdp!.send("Network.enable");
+              await this.cdp!.send("Network.emulateNetworkConditions", {
+                offline: false, latency: 150, downloadThroughput: 200_000, uploadThroughput: 100_000,
+              });
+            }
+            await page.reload({ waitUntil: "load", timeout: 15_000 });
+            if (payload.zoom) await page.evaluate((scale) => { document.documentElement.style.zoom = String(scale); }, payload.zoom);
+          } finally {
+            if (payload.throttle) {
+              await this.setCPUThrottle(1);
+              await this.setOffline(false);
+            }
+          }
         }
         return;
       }
@@ -445,15 +544,20 @@ export class WebTarget implements Target {
   }
 
   async close(): Promise<void> {
-    try {
-      if (this.context) {
-        await this.context.tracing.stop({ path: path.join(this.opts.storeDir, "trace", "trace.zip") });
-        await this.context.close();
+    if (this.context) {
+      const file = path.join(this.opts.storeDir, "trace", "trace.zip");
+      if (!this.config?.authFile && !this.config?.loginFile) {
+        await this.context.tracing.stop(this.recording.sensitive ? {} : { path: file }).catch(() => this.log("Trace unavailable"));
       }
-      await this.browser?.close();
-    } catch {
-      /* closing a crashed browser is fine */
+      await this.context.close().catch(() => undefined);
+      if (this.page) await this.recording.finish(this.page).catch(() => this.log("Recording unavailable"));
     }
+    await this.browser?.close().catch(() => undefined);
+    this.detectors.saveHar(this.opts.storeDir);
+  }
+
+  async clip(stepId: string, outFile: string): Promise<boolean> {
+    return this.recording.clip(stepId, outFile);
   }
 
   factsFor(surfaceId: string): DomFacts | undefined {
@@ -514,7 +618,7 @@ export class WebTarget implements Target {
     try {
       const result = await Promise.race([
         this.cdp.send("Performance.getMetrics").then((r) => r as { metrics: { name: string; value: number }[] }),
-        new Promise<null>((resolve) => setTimeout(() => resolve(null), 3000)),
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), 3000).unref()),
       ]);
       if (result) metrics = result.metrics;
     } catch {
@@ -537,11 +641,10 @@ export class WebTarget implements Target {
     if (this.a11yChecked.has(surface)) return;
     this.a11yChecked.add(surface);
     try {
-      if (!this.axeInjected) {
+      if (!(await page.evaluate(() => "axe" in window))) {
         const source = readAxeSource();
         if (!source) return;
         await page.addScriptTag({ content: source });
-        this.axeInjected = true;
       }
       const violations = (await page.evaluate(async () => {
         const axe = (window as unknown as { axe?: { run: (ctx: Document, opts: unknown) => Promise<{ violations: unknown[] }> } }).axe;

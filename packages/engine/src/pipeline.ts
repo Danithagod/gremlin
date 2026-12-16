@@ -5,18 +5,21 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { randomUUID } from "node:crypto";
-import type { Category, Finding, Severity, Signal } from "@gremlin/core";
+import { ignoreRules, reviews } from "./review.js";
+import type { Category, Finding, Severity, Signal, ReproScripts } from "@gremlin/core";
 import { RunStore } from "@gremlin/core";
 import { triageTask, writeStepsTask, type Brain } from "@gremlin/brain";
 import { clusterSignals, dedupeKeyFor, type SignalCluster } from "./cluster.js";
-import { generateReproScript, generateSoakRepro } from "./repro.js";
+
 import type { StateGraph } from "./graph.js";
 import type { StepLog, StepRecord } from "./steps.js";
 import type { Loop } from "./soak.js";
 
 export interface PipelineOptions {
   store: RunStore;
+  scripts?: ReproScripts;
+  deadlineAt?: number;
+  stopped?: () => boolean;
   brain: Brain;
   graph: StateGraph;
   steps: StepLog;
@@ -49,7 +52,10 @@ export async function runFindingsPipeline(opts: PipelineOptions): Promise<Findin
   const looseSignals = opts.signals.filter((s) => !referenced.has(s.id));
   const allSignals = [...stepSignals, ...looseSignals];
 
-  const clusters = clusterSignals(allSignals);
+  const rules = ignoreRules(store.baseDir);
+  const history = reviews(store.baseDir, new URL(opts.startUrl).origin);
+  const expired = () => Date.now() >= (opts.deadlineAt ?? Infinity);
+  const clusters = clusterSignals(allSignals.filter(s => !rules.messages.some(m => s.message.includes(m))));
   opts.log(`Triage: ${allSignals.length} signals in ${clusters.length} clusters`);
 
   const findings: Finding[] = [];
@@ -79,11 +85,13 @@ export async function runFindingsPipeline(opts: PipelineOptions): Promise<Findin
     }
   >();
   for (const cluster of clusters) {
-    if (cluster.weight < triageFloor) continue;
+
     // Prefer a chaos/mission step for stateful detectors: its trail rebuilds the cart or
     // form state that a bare explore replay lacks.
     const offending =
-      cluster.signals.find((s) => statefulDetectors.has(s.detector) && !s.stepId.startsWith("st_")) ?? cluster.signals[0]!;
+      cluster.signals.find((s) => statefulDetectors.has(s.detector) && !s.stepId.startsWith("st_")) ??
+      cluster.signals.find(s => s.detector === "perf.slow-interaction") ??
+      cluster.signals.reduce((best,s) => s.weight > best.weight ? s : best);
     const offendingStep = steps.get(offending.stepId);
     const soakLoopId = (offending.data as { loop?: string } | null)?.loop;
     const soakLoopForTrail = offending.detector.startsWith("soak.")
@@ -94,12 +102,14 @@ export async function runFindingsPipeline(opts: PipelineOptions): Promise<Findin
           ...(graph.pathTo(soakLoopForTrail.surfaceId) ?? []).map((e) => e.actionLabel),
           ...soakLoopForTrail.edges.map((e) => e.actionLabel),
         ]
-      : trailFor(cluster, graph, steps);
+      : offendingStep ? reproChain(offendingStep, graph, steps).map(s => s.action.label) : [];
     const pageSummary = offendingStep ? (graph.node(offendingStep.surfaceId)?.summary ?? "") : "";
     const task = triageTask({
       signals: cluster.signals.map((s) => ({ detector: s.detector, message: s.message, weight: s.weight })),
       stepTrail: trail,
       pageSummary,
+      examples: history.filter(v => v.detectors?.includes(offending.detector) && v.brainJudgment)
+        .slice(-5).map(v => ({detector: offending.detector, title: v.brainJudgment!.title, decision: v.decision})),
     });
     prepared.set(cluster, { offending, offendingStep, trail, task });
   }
@@ -115,16 +125,15 @@ export async function runFindingsPipeline(opts: PipelineOptions): Promise<Findin
         const idx = triageCursor++;
         if (idx >= pending.length) return;
         const [cluster, item] = pending[idx]!;
-        triaged.set(cluster, (await brain.run(item.task)) as unknown as TriageOut);
+        const cheap = cluster.weight < triageFloor;
+        const result = cheap || expired() ? { value: item.task.fallback() } : await brain.run(item.task);
+        if (cheap) result.value.isBug = true;
+        triaged.set(cluster, result);
       }
     }),
   );
 
   for (const cluster of clusters) {
-    if (cluster.weight < triageFloor) {
-      findings.push(fallbackFinding(cluster, graph, steps));
-      continue;
-    }
     const item = prepared.get(cluster)!;
     const { offending, offendingStep, trail } = item;
     const result = triaged.get(cluster)!;
@@ -136,6 +145,7 @@ export async function runFindingsPipeline(opts: PipelineOptions): Promise<Findin
     const findingId = `GR-${String(findings.length + 1).padStart(3, "0")}`;
     const dedupeKey = dedupeKeyFor(result.value.category, result.value.title, cluster.primaryDetector);
 
+    if (rules.keys.includes(dedupeKey)) continue;
     const finding: Finding = {
       id: findingId,
       title: result.value.title,
@@ -146,7 +156,7 @@ export async function runFindingsPipeline(opts: PipelineOptions): Promise<Findin
       expected: result.value.expected,
       actual: result.value.actual,
       steps: trail,
-      stepIds: cluster.stepIds,
+      stepIds: [...new Set([offending.stepId, ...cluster.stepIds].filter(Boolean))],
       signalIds: cluster.signals.map((s) => s.id),
       detectors: [...new Set(cluster.signals.map((s) => s.detector))],
       evidence: [],
@@ -166,14 +176,18 @@ export async function runFindingsPipeline(opts: PipelineOptions): Promise<Findin
     // Reproduction script from the executed trail that led to the signals (PRD 12.4):
     // surface-to-surface graph paths miss state-building actions like "add to cart",
     // so the repro replays exactly what the gremlin did since its last reset.
-    if (offending.detector.startsWith("soak.")) {
+    const loopInfo = offending.data as {surfaceId?:string} | null;
+    const route = (offending.data as {route?:string}|null)?.route ?? graph.node(offendingStep?.surfaceId ?? loopInfo?.surfaceId ?? "")?.url ?? opts.startUrl;
+    const check = { detector: offending.detector, action: offendingStep?.action.label ?? "", trail,
+      message: offending.message, data: offending.data, route };
+    if (opts.scripts && offending.detector.startsWith("soak.")) {
       const loopId = (offending.data as { loop?: string } | null)?.loop;
       const loop = opts.soakLoops?.find((l) => l.id === loopId);
       const metric = (offending.data as { metric?: string } | null)?.metric ?? "domNodes";
       const grew = Number((offending.data as { grewPercent?: number } | null)?.grewPercent ?? 0);
       if (loop) {
         const pathEdges = graph.pathTo(loop.surfaceId) ?? [];
-        const spec = generateSoakRepro({
+        const spec = opts.scripts.generateSoakRepro({
           findingId,
           title: finding.title,
           startUrl: opts.startUrl,
@@ -188,9 +202,9 @@ export async function runFindingsPipeline(opts: PipelineOptions): Promise<Findin
         finding.repro = { scriptPath: rel, attempts: 0, reproduced: 0 };
         finding.evidence.push({ kind: "script", path: rel });
       }
-    } else if (offendingStep) {
+    } else if (opts.scripts && offendingStep) {
       const chain = reproChain(offendingStep, graph, steps);
-      const spec = generateReproScript({
+      const spec = opts.scripts.generateReproScript({
         findingId,
         title: finding.title,
         startUrl: opts.startUrl,
@@ -204,8 +218,18 @@ export async function runFindingsPipeline(opts: PipelineOptions): Promise<Findin
       finding.evidence.push({ kind: "script", path: rel });
     }
 
+    if (finding.repro) finding.repro.check = check;
+    const source = finding.stepIds[0];
+    if (source) for (const name of ["console.txt", "network.json"]) {
+      const file = path.join(store.root, "steps", source, name);
+      if (!fs.existsSync(file)) continue;
+      const rel = path.join("findings", findingId, name);
+      store.writeText(rel, fs.readFileSync(file, "utf8"));
+      finding.evidence.push({kind: name === "console.txt" ? "log" : "network", path: rel});
+    }
     // Evidence: screenshots from the steps behind the finding.
     for (const stepId of finding.stepIds.slice(0, 3)) {
+      if (!fs.existsSync(path.join(store.root, "steps", stepId, "after.png"))) continue;
       finding.evidence.push({ kind: "screenshot", path: path.join("steps", stepId, "after.png") });
     }
 
@@ -216,15 +240,17 @@ export async function runFindingsPipeline(opts: PipelineOptions): Promise<Findin
 
   // Verify (PRD 12.5): three fresh contexts per finding.
   for (const finding of findings) {
+    if (expired() || opts.stopped?.()) break;
     if (!finding.repro) continue;
     const abs = path.join(store.root, finding.repro.scriptPath);
     if (!fs.existsSync(abs)) continue;
     opts.emit({ type: "phase.changed", phase: "verify" });
+    opts.log("Verifying " + finding.id + " in three fresh browser contexts");
     const result = await opts.verify(abs);
     finding.repro.attempts = result.attempts;
     finding.repro.reproduced = result.reproduced;
     finding.status =
-      result.attempts === 0
+      result.attempts !== 3
         ? "candidate"
         : result.reproduced >= result.attempts
           ? "confirmed"
@@ -243,7 +269,7 @@ export async function runFindingsPipeline(opts: PipelineOptions): Promise<Findin
     Array.from({ length: Math.min(3, toWrite.length) }, async () => {
       for (;;) {
         const idx = writeCursor++;
-        if (idx >= toWrite.length) return;
+        if (idx >= toWrite.length || expired() || opts.stopped?.()) return;
         const finding = toWrite[idx]!;
         const result = await brain.run(writeStepsTask(finding.steps));
         finding.steps = result.value.steps;
@@ -271,7 +297,7 @@ function statusRank(status: Finding["status"]): number {
  * steps leaves dozens of unrelated actions in the trail, which made repro scripts slow
  * and flaky. Mission/chaos steps keep their recorded trail because it rebuilds state.
  */
-function reproChain(offendingStep: StepRecord, graph: StateGraph, steps: StepLog): StepRecord[] {
+export function reproChain(offendingStep: StepRecord, graph: StateGraph, steps: StepLog): StepRecord[] {
   const trail = steps.trailTo(offendingStep.stepId);
   if (!offendingStep.stepId.startsWith("st_")) return trail;
   const path = graph.pathTo(offendingStep.surfaceId);
@@ -293,7 +319,19 @@ function reproChain(offendingStep: StepRecord, graph: StateGraph, steps: StepLog
     return trail;
   }
   const lead = path.filter((e) => e.action && e.action.id !== offendingStep.action.id);
-  if (lead.length + 1 >= trail.length) return trail;
+  // Fills and selects on the offending screen leave its fingerprint unchanged, so the
+  // shortest graph path to the screen omits them. Replay the recorded ones from the same
+  // trail, or state-dependent findings (e.g. a price filter that only blocks when a value
+  // is set) would be verified without the state that produced them.
+  const leadIds = new Set(lead.map((e) => e.action!.id));
+  const inputs = trail.filter(
+    (s) =>
+      s.stepId !== offendingStep.stepId &&
+      s.surfaceId === offendingStep.surfaceId &&
+      (s.action.kind === "fill" || s.action.kind === "select") &&
+      !leadIds.has(s.action.id),
+  );
+  if (lead.length + 1 + inputs.length >= trail.length) return trail;
   const synthetic: StepRecord[] = lead.map((e) => ({
     stepId: e.stepId,
     surfaceId: e.from,
@@ -305,37 +343,7 @@ function reproChain(offendingStep: StepRecord, graph: StateGraph, steps: StepLog
     signalIds: [],
     at: 0,
   }));
-  return [...synthetic, offendingStep];
-}
-
-function trailFor(cluster: SignalCluster, graph: StateGraph, steps: StepLog): string[] {
-  const step = steps.get(cluster.signals[0]?.stepId ?? "");
-  if (!step) return [];
-  const path = graph.pathTo(step.surfaceId) ?? [];
-  const labels = path.map((e) => e.actionLabel);
-  labels.push(step.action.label);
-  return labels;
-}
-
-function fallbackFinding(cluster: SignalCluster, graph: StateGraph, steps: StepLog): Finding {
-  const first = cluster.signals[0]!;
-  return {
-    id: `GR-${randomUUID().slice(0, 3)}`,
-    title: first.message.slice(0, 100),
-    category: first.category,
-    severity: first.weight >= 0.8 ? "high" : "low",
-    confidence: first.weight,
-    status: "candidate",
-    expected: "The action completes without that signal.",
-    actual: first.message,
-    steps: trailFor(cluster, graph, steps),
-    stepIds: cluster.stepIds,
-    signalIds: cluster.signals.map((s) => s.id),
-    detectors: [...new Set(cluster.signals.map((s) => s.detector))],
-    evidence: [],
-    repro: null,
-    dedupeKey: cluster.key,
-  };
+  return [...synthetic, ...inputs, offendingStep];
 }
 
 function snapshot(f: Finding) {

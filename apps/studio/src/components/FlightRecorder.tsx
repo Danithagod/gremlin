@@ -1,11 +1,13 @@
 import { useMemo } from "react";
-import type { FindingView, SignalView, StepView } from "@/types";
+import type { FindingView, MetricSample, SignalView, StepView } from "@/types";
 import { cn } from "@/lib/utils";
 
 interface Props {
   steps: StepView[];
   signals: SignalView[];
   findings: FindingView[];
+  samples: MetricSample[];
+  onFinding: (id: string) => void;
   selected: number; // selected step index, -1 = latest
   onSelect: (index: number) => void;
   emptyText?: string;
@@ -17,6 +19,7 @@ const TAPE_RED = "#ff6b5e";
 interface TagLayout {
   f: FindingView;
   fx: number;
+  anchor: number;
   row: number;
 }
 
@@ -25,7 +28,7 @@ interface TagLayout {
  * line is interaction latency, red ticks are steps that raised signals, and findings
  * hang below as parts tags.
  */
-export function FlightRecorder({ steps, signals, findings, selected, onSelect, emptyText }: Props) {
+export function FlightRecorder({ steps, signals, findings, samples, onFinding, selected, onSelect, emptyText }: Props) {
   const W = 1000;
   const H = 148;
   const padL = 14;
@@ -54,12 +57,11 @@ export function FlightRecorder({ steps, signals, findings, selected, onSelect, e
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [steps, signals, n]);
 
-  // Place findings on the strip. Chaos and soak findings carry step ids that never emit a
-  // step.completed event, so they happen "after" the recorded steps: park them at the right
-  // edge. Then nudge colliding tags into a second row (or left) so none hide each other.
+  // Tie each displaced tag back to its actual step. Older recordings can lack a
+  // matching step, so only those tags use the last position as a fallback.
   const tagLayout = useMemo<TagLayout[]>(() => {
     const baseX = (f: FindingView) => {
-      const idx = steps.findIndex((s) => s.stepId === f.stepIds[0]);
+      const idx = f.stepIds.map((id) => steps.findIndex((s) => s.stepId === id)).find((i) => i >= 0) ?? -1;
       return idx >= 0 ? x(idx) : W - padR - 16;
     };
     const ordered = findings.map((f) => ({ f, bx: baseX(f) })).sort((a, b) => a.bx - b.bx || a.f.id.localeCompare(b.f.id));
@@ -83,11 +85,28 @@ export function FlightRecorder({ steps, signals, findings, selected, onSelect, e
         chosen = { x: Math.max(padL + 13, leftMost - 30), row: 0 };
       }
       placed.push(chosen);
-      out.push({ f: item.f, fx: chosen.x, row: chosen.row });
+      out.push({ f: item.f, fx: chosen.x, anchor: item.bx, row: chosen.row });
     }
     return out;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [findings, steps, n]);
+
+  const traces = useMemo(() => {
+    // Draw each loop independently so a reset never appears as a sudden drop.
+    const paths: { id: string; color: string; points: string; label: string }[] = [];
+    for (const loop of new Set(samples.map((s) => s.loopId))) {
+      const series = samples.filter((s) => s.loopId === loop && s.stepIndex >= 0);
+      if (series.length < 2 || series[0].stepIndex === series.at(-1)?.stepIndex) continue;
+      for (const [field, label, color] of [["heapMB", "Heap", "#88baff"], ["domNodes", "DOM nodes", "#ffbe82"]]) {
+        const values = series.map((s) => s.metrics[field]);
+        if (!values.every(Number.isFinite)) continue;
+        const peak = Math.max(1, ...values);
+        const points = series.map((sample, i) => x(sample.stepIndex) + "," + (bottom - (bottom - top) * values[i] / peak)).join(" ");
+        paths.push({ id: loop + field, label: loop + " · " + label + " · peak " + peak, color, points });
+      }
+    }
+    return paths;
+  }, [samples, n]);
 
   const sel = selected < 0 || selected >= steps.length ? steps.length - 1 : selected;
 
@@ -160,6 +179,12 @@ export function FlightRecorder({ steps, signals, findings, selected, onSelect, e
         </>
       )}
 
+      {traces.map((line) => (
+        <polyline key={line.id} fill="none" stroke={line.color} strokeWidth="1.6" vectorEffect="non-scaling-stroke" points={line.points}>
+          <title>{line.label}</title>
+        </polyline>
+      ))}
+
       {/* step ticks */}
       {steps.map((s, i) => {
         const err = errorSteps.has(s.stepId);
@@ -180,7 +205,7 @@ export function FlightRecorder({ steps, signals, findings, selected, onSelect, e
       })}
 
       {/* finding tags hanging from the strip */}
-      {tagLayout.map(({ f, fx, row }) => {
+      {tagLayout.map(({ f, fx, anchor, row }) => {
         const ty = findingsY + row * 18;
         const cleared = f.verdict?.decision === "not-a-bug";
         const confirmed = f.verdict?.decision === "bug" || f.status === "confirmed";
@@ -189,8 +214,10 @@ export function FlightRecorder({ steps, signals, findings, selected, onSelect, e
         const ink = !cleared && !confirmed && !dead;
         const short = f.id.replace("GR-", "");
         return (
-          <g key={f.id} className="hidden sm:inline">
-            <line x1={fx} x2={fx} y1={axisY + 4} y2={ty} stroke="rgba(255,255,255,0.22)" strokeWidth={1} vectorEffect="non-scaling-stroke" />
+          <g key={f.id} className="hidden cursor-pointer sm:inline"
+            onPointerDown={(event) => event.stopPropagation()} onClick={() => onFinding(f.id)}>
+            <title>{`${f.id} · ${f.title}`}</title>
+            <line x1={anchor} x2={fx} y1={axisY + 4} y2={ty} stroke="rgba(255,255,255,0.22)" strokeWidth={1} vectorEffect="non-scaling-stroke" />
             <rect x={fx - 13} y={ty} width={26} height={17} rx={4} className={tone} stroke="#101625" strokeWidth={1.5} />
             <circle cx={fx - 8.5} cy={ty + 8.5} r={1.4} fill={ink ? "rgba(20,27,46,0.45)" : "rgba(16,22,37,0.55)"} />
             <text
@@ -206,18 +233,27 @@ export function FlightRecorder({ steps, signals, findings, selected, onSelect, e
         );
       })}
 
-      {/* playhead */}
-      <line
-        x1={x(sel)}
-        x2={x(sel)}
-        y1={2}
-        y2={H - 2}
-        stroke={TAPE_PRIMER}
-        strokeWidth={1.5}
-        vectorEffect="non-scaling-stroke"
-        style={{ transition: "all 120ms linear" }}
-      />
-      <rect x={x(sel) - 4} y={0} width={8} height={6} rx={1.5} fill={TAPE_PRIMER} />
+      {traces.length > 0 && (
+        <g fontSize={9} className="font-mono">
+          <text x={W / 2 - 50} y={top - 5} fill="#88baff">— Heap</text>
+          <text x={W / 2 + 4} y={top - 5} fill="#ffbe82">— DOM nodes</text>
+        </g>
+      )}
+
+      {/* Keep the playhead from intercepting clicks on the selected tag. */}
+      <g pointerEvents="none">
+        <line
+          x1={x(sel)}
+          x2={x(sel)}
+          y1={2}
+          y2={H - 2}
+          stroke={TAPE_PRIMER}
+          strokeWidth={1.5}
+          vectorEffect="non-scaling-stroke"
+          style={{ transition: "all 120ms linear" }}
+        />
+        <rect x={x(sel) - 4} y={0} width={8} height={6} rx={1.5} fill={TAPE_PRIMER} />
+      </g>
     </svg>
   );
 }

@@ -1,14 +1,9 @@
-/**
- * Brain implementation with budget, cache and ledger (PRD 11.3).
- *
- * M1 ships the `off` adapter and the machinery around it. The `direct` and `opencode`
- * adapters plug in behind `ModelAdapter` in M2, once spike S1 says which one is default.
- */
+/** Budget, cache and ledger shared by all model tasks (PRD 11.3). */
 
 import fs from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
-import { stableHash, type ModelCall } from "@gremlin/core";
+import { redact, stableHash, type ModelCall } from "@gremlin/core";
 import { emptyBudgetState, type Brain, type BrainResult, type BrainTask, type BudgetState, type PhaseShare } from "./brain.js";
 
 /** One adapter call. Kept separate from the Brain so the Brain owns budget, cache and ledger. */
@@ -20,6 +15,7 @@ export interface ModelAdapter {
     user: string;
     maxTokens: number;
     timeoutMs: number;
+    signal?: AbortSignal;
   }): Promise<{
     text: string;
     servedModel: string | null;
@@ -45,9 +41,12 @@ export class GremlinBrain implements Brain {
   private onCall?: (call: ModelCall) => void;
   private log: (level: "info" | "warn" | "error", message: string) => void;
   private inFlight = 0;
+  private readonly queue: (() => void)[] = [];
+  private readonly cancellation = new AbortController();
+  private deadlineAt = Infinity;
 
   constructor(opts: BrainOptions) {
-    this.state = emptyBudgetState(opts.totalCalls);
+    this.state = emptyBudgetState(Number.isFinite(opts.totalCalls) ? Math.max(0, Math.floor(opts.totalCalls)) : 0);
     this.adapter = opts.adapter ?? null;
     this.cacheDir = opts.cacheDir ?? null;
     this.onCall = opts.onCall;
@@ -70,6 +69,8 @@ export class GremlinBrain implements Brain {
   disable(reason: string): void {
     if (this.state.off) return;
     this.state.off = true;
+    this.cancellation.abort();
+    reason = redact(reason);
     this.state.offReason = reason;
     this.log("warn", `Model turned off for the rest of the run: ${reason}. Continuing code-only.`);
   }
@@ -78,140 +79,119 @@ export class GremlinBrain implements Brain {
     return stableHash(`${task.name}|v${task.promptVersion}|${task.system}|${task.user}`);
   }
 
-  private canSpend(phase: PhaseShare): boolean {
-    if (this.state.off) return false;
-    if (this.state.used >= this.state.total) return false;
+  setDeadline(deadlineAt: number): void {
+    this.deadlineAt = deadlineAt;
+  }
+
+  // Transfer the slot directly to a waiting task, so new arrivals cannot jump the queue.
+  private async acquire(): Promise<void> {
+    if (this.inFlight < 4) this.inFlight++;
+    else await new Promise<void>((resolve) => this.queue.push(resolve));
+  }
+
+  private release(): void {
+    const next = this.queue.shift();
+    if (next) next();
+    else this.inFlight--;
+  }
+
+  private reserve(phase: PhaseShare): boolean {
     const share = this.state.shares[phase];
-    if (share && share.used >= share.total) return false;
+    if (this.state.off || this.state.remaining <= 0 || share.used >= share.total) return false;
+    this.state.used++;
+    this.state.remaining--;
+    share.used++;
     return true;
   }
 
   async run<T>(task: BrainTask<T>): Promise<BrainResult<T>> {
     const started = Date.now();
-    const key = this.cacheKey(task as BrainTask<unknown>);
+    const newCall = (): ModelCall => ({
+      id: `mc_${randomUUID().slice(0, 8)}`, task: task.name, servedModel: null,
+      promptTokens: null, completionTokens: null, latencyMs: 0, tokensPerSec: null, cached: false, ok: false,
+    });
+    const fallback = (call: ModelCall): BrainResult<T> => ({
+      ok: false, value: task.fallback(), cached: false, call,
+    });
+    if (!this.adapter || this.state.off) return fallback({ ...newCall(), error: "model off" });
 
-    // Cache first: a cached answer costs nothing and is allowed even when the model is off.
-    if (this.cacheDir) {
-      const file = path.join(this.cacheDir, `${key}.json`);
-      if (fs.existsSync(file)) {
-        try {
-          const cached = JSON.parse(fs.readFileSync(file, "utf8")) as { value: T };
-          const parsed = task.schema.safeParse(cached.value);
-          if (parsed.success) {
-            const call: ModelCall = {
-              id: `mc_${randomUUID().slice(0, 8)}`,
-              task: task.name,
-              servedModel: null,
-              promptTokens: 0,
-              completionTokens: 0,
-              latencyMs: Date.now() - started,
-              tokensPerSec: null,
-              cached: true,
-              ok: true,
-            };
-            this.record(call);
-            return { ok: true, value: parsed.data, cached: true, call };
-          }
-        } catch {
-          /* corrupt cache entry: fall through and call the model */
-        }
-      }
-    }
-
-    if (!this.canSpend(task.phase)) {
-      const call: ModelCall = {
-        id: `mc_${randomUUID().slice(0, 8)}`,
-        task: task.name,
-        servedModel: null,
-        promptTokens: null,
-        completionTokens: null,
-        latencyMs: Date.now() - started,
-        tokensPerSec: null,
-        cached: false,
-        ok: true,
-        error: this.state.off ? "model off" : "budget spent",
-      };
-      return { ok: false, value: task.fallback(), cached: false, call };
-    }
-
-    const attempt = async (user: string) => {
-      const res = await this.adapter!.complete({ system: task.system, user, maxTokens: 900, timeoutMs: 20_000 });
-      return res;
-    };
-
-    let lastError = "";
-    for (let i = 0; i < 2; i++) {
-      this.inFlight++;
+    const file = this.cacheDir ? path.join(this.cacheDir, `${this.cacheKey(task)}.json`) : null;
+    if (file && fs.existsSync(file)) {
       try {
-        const user = i === 0 ? task.user : `${task.user}\n\nYour previous answer was rejected: ${lastError}\nReturn only valid JSON matching the schema.`;
-        const res = await attempt(user);
-        const cleaned = extractJson(res.text);
-        const parsed = task.schema.safeParse(cleaned);
-        const latencyMs = Date.now() - started;
-        const call: ModelCall = {
-          id: `mc_${randomUUID().slice(0, 8)}`,
-          task: task.name,
-          servedModel: res.servedModel,
-          promptTokens: res.promptTokens,
-          completionTokens: res.completionTokens,
-          latencyMs,
-          tokensPerSec:
-            res.completionTokens && res.generationMs ? Number((res.completionTokens / (res.generationMs / 1000)).toFixed(1)) : null,
-          cached: false,
-          ok: parsed.success,
-        };
-        this.record(call, task.phase);
+        const cached = JSON.parse(redact(fs.readFileSync(file, "utf8"))) as { value: unknown };
+        const parsed = task.schema.safeParse(cached.value);
         if (parsed.success) {
-          if (this.cacheDir) {
-            fs.writeFileSync(path.join(this.cacheDir, `${key}.json`), JSON.stringify({ value: parsed.data }));
-          }
-          return { ok: true, value: parsed.data, cached: false, call };
+          const call = { ...newCall(), promptTokens: 0, completionTokens: 0, cached: true, ok: true, latencyMs: Date.now() - started };
+          this.record(call);
+          return { ok: true, value: parsed.data, cached: true, call };
         }
-        lastError = parsed.error.issues.map((e) => `${e.path.join(".")}: ${e.message}`).join("; ");
-      } catch (err) {
-        lastError = err instanceof Error ? err.message : String(err);
-        const call: ModelCall = {
-          id: `mc_${randomUUID().slice(0, 8)}`,
-          task: task.name,
-          servedModel: null,
-          promptTokens: null,
-          completionTokens: null,
-          latencyMs: Date.now() - started,
-          tokensPerSec: null,
-          cached: false,
-          ok: false,
-          error: lastError.slice(0, 200),
-        };
-        this.record(call, task.phase);
-        if (/429|quota|allowance|rate.?limit|insufficient/i.test(lastError)) {
-          this.disable("allowance exhausted or rate limited");
-          break;
-        }
-      } finally {
-        this.inFlight--;
+      } catch {
+        // Ignore unreadable or partially written cache entries.
       }
     }
 
-    const call: ModelCall = {
-      id: `mc_${randomUUID().slice(0, 8)}`,
-      task: task.name,
-      servedModel: null,
-      promptTokens: null,
-      completionTokens: null,
-      latencyMs: Date.now() - started,
-      tokensPerSec: null,
-      cached: false,
-      ok: false,
-      error: lastError.slice(0, 200),
-    };
-    return { ok: false, value: task.fallback(), cached: false, call };
+    let previous: ModelCall | undefined;
+    for (let i = 0; i < 2; i++) {
+      await this.acquire();
+      try {
+        const t0 = Date.now();
+        const timeoutMs = Math.min(20_000, Math.min(this.deadlineAt, task.deadlineAt ?? Infinity) - t0);
+        // Reserve synchronously before *each* outbound call, including the repair attempt.
+        if (timeoutMs <= 0 || !this.reserve(task.phase)) {
+          return fallback(previous ?? { ...newCall(), error: timeoutMs <= 0 ? "deadline reached" : "budget spent" });
+        }
+        const call = newCall();
+        const user = previous
+          ? `${task.user}\n\nYour previous answer was rejected: ${previous.error}. Return valid JSON matching the schema.`
+          : task.user;
+        try {
+          const res = await this.adapter.complete({
+            system: redact(task.system), user: redact(user), maxTokens: 900, timeoutMs,
+            signal: this.cancellation.signal,
+          });
+          call.servedModel = res.servedModel ? redact(res.servedModel) : null;
+          call.promptTokens = res.promptTokens;
+          call.completionTokens = res.completionTokens;
+          call.tokensPerSec = res.completionTokens && res.generationMs
+            ? Number((res.completionTokens / (res.generationMs / 1000)).toFixed(1)) : null;
+          const parsed = task.schema.safeParse(extractJson(redact(res.text)));
+          call.ok = parsed.success;
+          if (parsed.success) {
+            if (file) {
+              try {
+                fs.writeFileSync(file, redact(JSON.stringify({ value: parsed.data })));
+              } catch {
+                this.log("warn", "Could not write model cache. Continuing with the validated answer.");
+              }
+            }
+            return { ok: true, value: parsed.data, cached: false, call };
+          }
+          call.error = redact(parsed.error.issues.map((e) => `${e.path.join(".")}: ${e.message}`).join("; ")).slice(0, 200);
+        } catch (err) {
+          const message = err instanceof Error ? err.message : String(err);
+          call.error = /^HTTP \d{3}/.exec(message)?.[0] ?? "Model request failed";
+          if (this.state.off) {
+            call.error = "Model request cancelled";
+            return fallback(call);
+          }
+          if (/429|quota|allowance|rate.?limit|insufficient/i.test(message)) {
+            this.disable("allowance exhausted or rate limited");
+            return fallback(call);
+          }
+        } finally {
+          call.latencyMs = Date.now() - t0;
+          this.record(call);
+        }
+        previous = call;
+      } finally {
+        this.release();
+      }
+    }
+    return fallback(previous!);
   }
 
-  private record(call: ModelCall, phase?: PhaseShare): void {
+  private record(call: ModelCall): void {
     this.calls.push(call);
-    this.state.used += 1;
-    this.state.remaining = Math.max(0, this.state.total - this.state.used);
-    if (phase && this.state.shares[phase]) this.state.shares[phase]!.used += 1;
     this.onCall?.(call);
   }
 }

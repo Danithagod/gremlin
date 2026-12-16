@@ -13,6 +13,7 @@ export interface DomElementFact {
   cssPath: string;
   testId?: string;
   href?: string;
+  download?: boolean;
   disabled: boolean;
   checked?: boolean;
   expanded?: boolean;
@@ -160,11 +161,12 @@ const COLLECTOR = `
       cssPath: cssPath(el),
       testId: el.getAttribute("data-testid") || el.getAttribute("data-test") || undefined,
       href: el.tagName === "A" ? el.href : undefined,
+      download: el.tagName === "A" && el.hasAttribute("download"),
       disabled: el.disabled === true || el.getAttribute("aria-disabled") === "true",
       checked: "checked" in el ? el.checked === true : undefined,
       expanded: el.getAttribute("aria-expanded") === "true" ? true : el.getAttribute("aria-expanded") === "false" ? false : undefined,
       required: el.required === true || el.getAttribute("aria-required") === "true",
-      invalid: el.getAttribute("aria-invalid") === "true" || !el.checkValidity?.() ? true : undefined,
+      invalid: el.getAttribute("aria-invalid") === "true" || el.validity?.valid === false ? true : undefined,
       value: "value" in el && el.type !== "password" ? String(el.value).slice(0, 80) : undefined,
       inputType: el.tagName === "INPUT" || el.tagName === "TEXTAREA" ? (el.type || "text") : undefined,
       min: el.min,

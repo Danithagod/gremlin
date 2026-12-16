@@ -80,7 +80,7 @@ function Gauge({
 
 export function Launch({ onStarted, onOpenRun }: { onStarted: (run: RunSummary) => void; onOpenRun: (runId: string) => void }) {
   const [url, setUrl] = useState("http://127.0.0.1:4319/");
-  const [modes, setModes] = useState<string[]>(["explore"]);
+  const [modes, setModes] = useState<string[]>(["explore", "chaos", "soak"]);
   const [steps, setSteps] = useState(250);
   const [minutes, setMinutes] = useState(5);
   const [modelCalls, setModelCalls] = useState(150);
@@ -162,7 +162,7 @@ export function Launch({ onStarted, onOpenRun }: { onStarted: (run: RunSummary) 
               <div className="launch-card-head flex items-center justify-between gap-3 border-b border-dashed border-foreground/15 px-5 pt-3.5 pb-2.5">
                 <div>
                   <CardTitle className="font-display text-2xl leading-none font-semibold">New run</CardTitle>
-                  <p className="mt-1 text-xs text-muted-foreground">Point it at an app you own or are allowed to test.</p>
+                  <p className="mt-1 text-xs text-muted-foreground">Enter the URL of an app you own.</p>
                 </div>
                 <span className="panel-tab hidden sm:inline-flex">release order</span>
               </div>

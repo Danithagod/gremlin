@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { CheckCircle2, CircleDashed, Clock, ListFilter, ShieldAlert, SlidersHorizontal, TriangleAlert } from "lucide-react";
 import type { FindingView } from "@/types";
 import { Badge } from "@/components/ui/badge";
@@ -10,6 +10,7 @@ import { cn } from "@/lib/utils";
 interface Props {
   findings: FindingView[];
   selectedId: string | null;
+  onVisible: (rows: FindingView[]) => void;
   onSelect: (id: string) => void;
 }
 
@@ -82,7 +83,7 @@ function verdictStamp(f: FindingView): { text: string; tone: string } | null {
   }
 }
 
-export function FindingsRail({ findings, selectedId, onSelect }: Props) {
+export function FindingsRail({ findings, selectedId, onSelect, onVisible }: Props) {
   const [state, setState] = useState("all");
   const [severity, setSeverity] = useState("all");
 
@@ -91,12 +92,18 @@ export function FindingsRail({ findings, selectedId, onSelect }: Props) {
       .filter((f) => {
         if (state === "all") return true;
         if (state === "bug" || state === "not-a-bug" || state === "duplicate" || state === "needs-info") return f.verdict?.decision === state;
+        if (state === "unreviewed") return !f.verdict;
         if (state === "stamped") return Boolean(f.verdict);
         return f.status === state;
       })
       .filter((f) => (severity === "all" ? true : f.severity === severity))
       .sort((a, b) => (SEVERITY_ORDER[a.severity] ?? 9) - (SEVERITY_ORDER[b.severity] ?? 9));
   }, [findings, state, severity]);
+  useEffect(() => onVisible(shown), [onVisible, shown]);
+  const selectedRow = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    selectedRow.current?.scrollIntoView({ block: "nearest" });
+  }, [selectedId]);
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -116,7 +123,7 @@ export function FindingsRail({ findings, selectedId, onSelect }: Props) {
       <div className="flex items-center gap-2 border-b border-dashed bg-muted/30 px-4 py-2">
         <SlidersHorizontal className="size-3.5 shrink-0 text-muted-foreground" />
         <Select value={state} onValueChange={setState}>
-          <SelectTrigger size="sm" className="h-8 flex-1 rounded-lg border-foreground/15 bg-background/60 text-xs shadow-none" aria-label="Filter by state">
+          <SelectTrigger size="sm" className="h-8 min-w-0 flex-1 rounded-lg border-foreground/15 bg-background/60 text-xs shadow-none" aria-label="Filter by state">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -125,6 +132,7 @@ export function FindingsRail({ findings, selectedId, onSelect }: Props) {
             <SelectItem value="flaky">Flaky</SelectItem>
             <SelectItem value="not-reproduced">Not reproduced</SelectItem>
             <SelectItem value="candidate">Unverified</SelectItem>
+            <SelectItem value="unreviewed">Unreviewed</SelectItem>
             <SelectItem value="stamped">Stamped (any verdict)</SelectItem>
             <SelectItem value="bug">Stamped bug</SelectItem>
             <SelectItem value="not-a-bug">Cleared</SelectItem>
@@ -133,7 +141,7 @@ export function FindingsRail({ findings, selectedId, onSelect }: Props) {
           </SelectContent>
         </Select>
         <Select value={severity} onValueChange={setSeverity}>
-          <SelectTrigger size="sm" className="h-8 flex-1 rounded-lg border-foreground/15 bg-background/60 text-xs shadow-none" aria-label="Filter by severity">
+          <SelectTrigger size="sm" className="h-8 min-w-0 flex-1 rounded-lg border-foreground/15 bg-background/60 text-xs shadow-none" aria-label="Filter by severity">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -166,6 +174,7 @@ export function FindingsRail({ findings, selectedId, onSelect }: Props) {
             return (
               <button
                 key={f.id}
+                ref={selected ? selectedRow : null}
                 onClick={() => onSelect(f.id)}
                 aria-pressed={selected}
                 className={cn(

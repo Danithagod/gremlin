@@ -13,8 +13,8 @@ import {
   type ModeName,
   type RunConfig,
 } from "@gremlin/core";
-import { createBrain } from "@gremlin/brain";
-import { Engine, defaultBudgets } from "@gremlin/engine";
+import { createBrain, checkBrainConnection } from "@gremlin/brain";
+import { Engine, defaultBudgets, precision, reviews } from "@gremlin/engine";
 import { createWebTarget, verifyRepro } from "@gremlin/target-web";
 import { RunManager, serveStudio } from "@gremlin/server";
 import { startMcpServer } from "@gremlin/mcp";
@@ -47,15 +47,15 @@ program
   .command("run")
   .description("Run against a URL and write a run folder")
   .argument("<url>", "the app to test (you should own it)")
-  .option("--mode <list>", "comma-separated modes: explore,chaos,soak,mission", "explore")
-  .option("--steps <n>", "step budget", "250")
-  .option("--time <duration>", "time budget, e.g. 90s or 5m", "5m")
-  .option("--llm-calls <n>", "model call budget", "150")
+  .option("--mode <list>", "comma-separated modes (default explore,chaos,soak). Mission is optional")
+  .option("--steps <n>", "step budget")
+  .option("--time <duration>", "time budget, e.g. 90s or 5m")
+  .option("--llm-calls <n>", "model call budget")
   .option("--auth <file>", "Playwright storage-state file")
   .option("--login <file>", "login script to run first")
   .option("--allow-origin <origin>", "additional allowed origin (repeatable)", (v, prev: string[]) => [...prev, v], [])
-  .option("--allow-destructive", "exercise destructive-looking actions", false)
-  .option("--headed", "show the browser window", false)
+  .option("--allow-destructive", "exercise destructive-looking actions")
+  .option("--headed", "show the browser window")
   .option("--config <file>", "load options from a JSON config file")
   .action(async (url: string, opts: Record<string, unknown>) => {
     let fileOpts: Partial<Record<string, unknown>> = {};
@@ -65,7 +65,7 @@ program
     const pick = <T>(cli: T, file: T | undefined, fallback: T): T =>
       cli !== undefined && cli !== null ? cli : (file ?? fallback);
 
-    const modes = String(pick(opts.mode, fileOpts.mode as string, "explore"))
+    const modes = String(pick(opts.mode, fileOpts.mode as string, "explore,chaos,soak"))
       .split(",")
       .map((m) => m.trim())
       .filter((m): m is ModeName => VALID_MODES.includes(m as ModeName));
@@ -76,6 +76,7 @@ program
       modelCalls: Number(pick(opts.llmCalls, fileOpts.llmCalls as number, 150)),
     });
 
+    if (!modes.length) throw new Error("Choose a supported test mode.");
     const startUrl = new URL(url);
     const allowedOrigins = [startUrl.origin, ...((opts.allowOrigin as string[]) ?? [])];
 
@@ -83,7 +84,7 @@ program
       url,
       modes,
       budgets,
-      allowDestructive: Boolean(pick(opts.allowDestructive, fileOpts.allowDestructive as boolean, false)),
+      allowDestructive: opts.allowDestructive === true,
       allowedOrigins,
       headed: Boolean(pick(opts.headed, fileOpts.headed as boolean, false)),
       authFile: (opts.auth as string) ?? (fileOpts.auth as string | undefined),
@@ -129,7 +130,7 @@ program
       config,
       store,
       brain,
-      verify: (spec) => verifyRepro(spec, 3),
+      verify: (spec, end) => verifyRepro(spec, 3, end),
       target: (emit) =>
         createWebTarget({
           storeDir: store.root,
@@ -145,7 +146,7 @@ program
         redact(
           `\nRun ${result.runId} finished (${result.stopReason}) in ${(result.durationMs / 1000).toFixed(1)}s.\n` +
             `  Surfaces: ${result.explore?.surfaces ?? 0}\n` +
-            `  Steps: ${(result.explore?.steps ?? 0) + (result.mission?.steps ?? 0)}${result.mission ? ` (mission ${result.mission.steps})` : ""}\n` +
+            `  Steps: ${result.steps}${result.mission ? ` (mission ${result.mission.steps})` : ""}\n` +
             `  Signals: ${result.signals.length}\n` +
             `  Findings: ${result.findings.length} (${result.findings.filter((f) => f.status === "confirmed").length} confirmed). Run folder: ${store.root}`,
         ),
@@ -233,24 +234,32 @@ program
 program
   .command("eval")
   .description("Run against buggy-shop and score against the planted bugs")
-  .option("--steps <n>", "step budget", "140")
-  .option("--time <duration>", "time budget", "6m")
-  .option("--llm-calls <n>", "model call budget", "150")
-  .option("--headed", "show the browser window", false)
+  .option("--mode <list>", "comma-separated modes (default explore,mission,chaos,soak)")
+  .option("--steps <n>", "step budget")
+  .option("--time <duration>", "time budget")
+  .option("--llm-calls <n>", "model call budget")
+  .option("--headed", "show the browser window")
   .action(async (opts: Record<string, unknown>) => {
     const { loadBugs, scoreFindings, formatEval, startShop } = await import("@gremlin/engine");
+    const modes = String(opts.mode ?? "explore,mission,chaos,soak")
+      .split(",")
+      .map((m) => m.trim())
+      .filter((m): m is ModeName => VALID_MODES.includes(m as ModeName));
+    if (!modes.length) throw new Error("Choose supported modes.");
     const shop = await startShop(4399);
     console.log(`buggy-shop started at ${shop.url}`);
     try {
       const config: RunConfig = {
         url: shop.url,
-        modes: ["explore", "mission", "chaos", "soak"],
+        modes,
         budgets: defaultBudgets({
-          steps: Number(opts.steps ?? 140),
-          timeMs: parseDuration(String(opts.time ?? "6m")),
+          steps: Number(opts.steps ?? 250),
+          timeMs: parseDuration(String(opts.time ?? "5m")),
           modelCalls: Number(opts.llmCalls ?? 150),
         }),
-        allowDestructive: true, // the demo app allows "Place order" (PRD 17)
+        // The demo app allows "Place order" (PRD 17); this is the one place the safety
+        // default is lifted on purpose, and it is called out in the demo.
+        allowDestructive: true,
         allowedOrigins: [new URL(shop.url).origin],
         headed: Boolean(opts.headed),
         vision: process.env.GREMLIN_VISION === "on",
@@ -264,7 +273,7 @@ program
         config,
         store,
         brain,
-        verify: (spec) => verifyRepro(spec, 3),
+        verify: (spec, end) => verifyRepro(spec, 3, end),
         target: (emit) =>
           createWebTarget({
             storeDir: store.root,
@@ -287,10 +296,14 @@ program
           rows,
           unexpected,
           durationMs: result.durationMs,
-          modelCalls: brain.ledger().length,
-          steps: (result.explore?.steps ?? 0) + (result.mission?.steps ?? 0),
+          modelCalls: brain.budget().used,
+          steps: result.steps,
         }),
       );
+      const stats = precision(reviews(baseDir, new URL(shop.url).origin));
+      console.log(stats.precision == null ? "No binary verdicts yet for this app." :
+        "Reviewed precision: " + Math.round(stats.precision * 100) + "% across " + stats.reviewed + " verdicts");
+      for (const [name, score] of Object.entries(stats.byDetector)) console.log(name, Math.round((score ?? 0)*100) + "%");
       console.log(`\nRun folder: ${store.root}`);
     } finally {
       shop.stop();
@@ -318,29 +331,10 @@ program
     const hasChromium = fs.existsSync(msPlaywright) && fs.readdirSync(msPlaywright).some((d) => d.startsWith("chromium"));
     console.log(`Chromium: ${hasChromium ? "installed" : "missing — run: npx playwright install chromium"}`);
 
-    const key = process.env.GREMLIN_LLM_API_KEY;
-    const kind = process.env.GREMLIN_BRAIN || (key ? "direct" : "off");
-    console.log(`Brain adapter: ${kind}`);
-    console.log(`GREMLIN_LLM_API_KEY: ${key ? `set (${key.length} chars, never printed)` : "not set — the run will be code-only"}`);
-    if (key && kind === "direct") {
-      try {
-        const base = process.env.GREMLIN_LLM_BASE_URL || "https://api.fireworks.ai/inference/v1";
-        const res = await fetch(`${base}/chat/completions`, {
-          method: "POST",
-          headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
-          body: JSON.stringify({ model: process.env.GREMLIN_LLM_MODEL || "auto", messages: [{ role: "user", content: "Say ok." }], max_tokens: 5 }),
-        });
-        if (res.ok) {
-          const body = (await res.json()) as { model?: string };
-          console.log(`Brain connection: ok. Served by: ${body.model ?? "unknown"}`);
-        } else {
-          const text = await res.text();
-          console.log(`Brain connection: FAILED (HTTP ${res.status}) ${redact(text).slice(0, 200)}`);
-        }
-      } catch (err) {
-        console.log(`Brain connection: FAILED (${redact(err instanceof Error ? err.message : String(err)).slice(0, 200)})`);
-      }
-    }
+    const probe = await checkBrainConnection();
+    console.log("Brain adapter: " + probe.kind);
+    console.log("GREMLIN_LLM_API_KEY: " + (probe.keySet ? "set" : "not set"));
+    console.log(probe.ok ? "Brain connection: ok. Served by " + (probe.servedModel ?? "unknown") : probe.error);
     console.log(`Budgets: 250 steps, 5m, 150 model calls (defaults)`);
   });
 

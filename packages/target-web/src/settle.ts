@@ -35,9 +35,12 @@ export const SETTLE_INIT_SCRIPT = `
   };
 
   const mo = new MutationObserver((muts) => {
-    if (muts.length) g.lastMutation = Date.now();
+    if (muts.length) { g.lastMutation = Date.now(); g.mutated = true; }
   });
-  const startObserving = () => mo.observe(document.documentElement || document, { childList: true, subtree: true, characterData: true });
+  const startObserving = () => mo.observe(document.documentElement || document, {
+    childList: true, subtree: true, characterData: true,
+    attributeFilter: ["aria-expanded", "aria-checked", "aria-pressed", "aria-selected", "hidden", "open", "class"],
+  });
   if (document.documentElement) startObserving();
   else document.addEventListener("DOMContentLoaded", startObserving, { once: true });
 
@@ -67,6 +70,7 @@ export const SETTLE_INIT_SCRIPT = `
     g.lastMutation = Date.now();
     g.invalidSubmit = false;
     g.submitCount = 0;
+    g.mutated = false;
   };
 
   // A submit event firing while the form is invalid means the app skipped validation.
@@ -75,7 +79,7 @@ export const SETTLE_INIT_SCRIPT = `
     "submit",
     (e) => {
       const form = e.target;
-      if (form && typeof form.checkValidity === "function" && !form.checkValidity()) {
+      if (form?.matches?.(":invalid")) {
         g.invalidSubmit = true;
       }
       g.submitCount = (g.submitCount || 0) + 1;
@@ -93,6 +97,7 @@ export const SETTLE_INIT_SCRIPT = `
     textLength: (document.body && (document.body.innerText || document.body.textContent) || "").replace(/\\s+/g, " ").trim().length,
     invalidSubmit: Boolean(g.invalidSubmit),
     submitCount: g.submitCount || 0,
+    mutated: !!g.mutated,
   });
 })();
 `;
@@ -107,6 +112,7 @@ export interface SettleState {
   textLength: number;
   invalidSubmit?: boolean;
   submitCount?: number;
+  mutated?: boolean;
 }
 
 export const SETTLE_RULES = { quietRequestsMs: 300, quietDomMs: 200, capMs: 5000, pollMs: 100 };

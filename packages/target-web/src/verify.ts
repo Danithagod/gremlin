@@ -7,6 +7,8 @@
 import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
 import path from "node:path";
+import fs from "node:fs";
+import { redact } from "@gremlin/core";
 
 export interface VerifyResult {
   attempts: number;
@@ -16,28 +18,43 @@ export interface VerifyResult {
 
 const require = createRequire(import.meta.url);
 
-export async function verifyRepro(specPath: string, attempts = 3): Promise<VerifyResult> {
-  const cliJs = require.resolve("@playwright/test/cli");
-  const specDir = path.dirname(specPath);
+/** Count only explicit runner results. A process failure or deadline is not a failed assertion. */
+export function parseVerification(output: string, attempts: number): VerifyResult {
+  try {
+    const { stats, errors } = JSON.parse(output);
+    const { expected, unexpected, skipped, flaky } = stats;
+    if (!errors?.length && !skipped && !flaky && Number.isInteger(expected) && expected >= 0 &&
+        Number.isInteger(unexpected) && unexpected >= 0 && expected + unexpected === attempts) {
+      return { attempts, reproduced: expected, output: expected === attempts ? "" : unexpected + " replay attempts failed" };
+    }
+  } catch { /* a partial reporter stream is inconclusive */ }
+  return { attempts: 0, reproduced: 0, output: "Verification interrupted, skipped or incomplete" };
+}
 
+export async function verifyRepro(specPath: string, attempts = 3, deadlineAt = Infinity): Promise<VerifyResult> {
+  const cliJs = require.resolve("@playwright/test/cli");
+  const remaining = Math.floor(deadlineAt - Date.now());
+  if (remaining < 1500) return parseVerification("", attempts);
+  // New scripts register one test per attempt so a single worker can reuse Chromium.
+  // Playwright gives each test a fresh context. Retain support for previous exports.
+  const batched = fs.readFileSync(specPath, "utf8").includes("process.env.GREMLIN_REPEATS");
+  const args = [cliJs, "test", path.basename(specPath), "--workers=1", "--reporter=json"];
+  if (!batched) args.push("--repeat-each", String(attempts));
+  if (Number.isFinite(remaining)) args.push("--global-timeout", String(Math.max(1, remaining - 1200)));
   return new Promise((resolve) => {
-    const child = spawn(
-      process.execPath,
-      [cliJs, "test", path.basename(specPath), "--repeat-each", String(attempts), "--workers=1", "--reporter=line"],
-      { cwd: specDir, windowsHide: true },
-    );
+    const child = spawn(process.execPath, args, {
+      cwd: path.dirname(specPath), windowsHide: true,
+      env: { ...process.env, GREMLIN_REPEATS: String(attempts), GREMLIN_LLM_API_KEY: undefined },
+      timeout: Number.isFinite(remaining) ? remaining : undefined,
+    });
     let out = "";
     child.stdout?.on("data", (c) => (out += c));
-    child.stderr?.on("data", (c) => (out += c));
-    child.on("error", (e) => resolve({ attempts, reproduced: 0, output: String(e) }));
+    child.stderr?.resume();
+    child.on("error", (e) => resolve({ attempts: 0, reproduced: 0, output: redact(String(e)) }));
     child.on("close", (code) => {
-      const passed = /(\d+) passed/.exec(out);
-      const failed = /(\d+) failed/.exec(out);
-      let reproduced = 0;
-      if (passed) reproduced = Number(passed[1]);
-      else if (code === 0) reproduced = attempts;
-      else if (failed) reproduced = Math.max(0, attempts - Number(failed[1]));
-      resolve({ attempts, reproduced, output: out.slice(-4000) });
+      const result = parseVerification(out, attempts);
+      if (code !== 0 && result.reproduced === attempts) return resolve(parseVerification("", attempts));
+      resolve(result);
     });
   });
 }

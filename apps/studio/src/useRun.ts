@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { FindingView, SignalView, StepView, SurfaceView } from "./types";
+import type { BudgetView, MetricSample, FindingView, SignalView, StepView, SurfaceView } from "./types";
 
 export interface RunState {
   steps: StepView[];
@@ -9,7 +9,12 @@ export interface RunState {
   phase: string;
   logs: string[];
   modelCalls: number;
+  providerEvents: number;
   usedSteps: number;
+  elapsedMs: number;
+  budgets?: BudgetView;
+  samples: MetricSample[];
+  summaryText?: string;
   connected: boolean;
   finished: boolean;
   /** Set by the run.finished event (live runs) or inferred from the run summary. */
@@ -18,7 +23,7 @@ export interface RunState {
   stopReason: string | null;
 }
 
-const EMPTY: RunState = {
+export const EMPTY: RunState = {
   steps: [],
   signals: [],
   findings: [],
@@ -26,7 +31,10 @@ const EMPTY: RunState = {
   phase: "launch",
   logs: [],
   modelCalls: 0,
+  providerEvents: 0,
   usedSteps: 0,
+  elapsedMs: 0,
+  samples: [],
   connected: false,
   finished: false,
   status: null,
@@ -68,14 +76,45 @@ export function useRun(runId: string | null): RunState {
   return state;
 }
 
-function reduce(s: RunState, evt: Record<string, unknown>): RunState {
+export function reduce(s: RunState, evt: Record<string, unknown>): RunState {
   switch (evt.type) {
-    case "run.started":
-      return { ...s, finished: false, status: null, error: null, stopReason: null };
-    case "run.completed":
-      return { ...s, finished: true, phase: s.phase === "verify" || s.phase === "triage" ? "report" : s.phase };
+    case "run.started": {
+      // Reconnecting replays the event log from its start. Reset accumulated counts.
+      const config = evt.config as { budgets?: BudgetView };
+      return { ...EMPTY, connected: s.connected, budgets: config?.budgets };
+    }
+    case "budget.updated": {
+      const used = evt.used as BudgetView;
+      return {
+        ...s,
+        budgets: (evt.budgets as BudgetView) ?? s.budgets,
+        usedSteps: Math.max(s.steps.length, used.steps),
+        elapsedMs: used.timeMs,
+        modelCalls: Math.max(s.modelCalls, used.modelCalls),
+      };
+    }
+    case "metric.sampled":
+      return {
+        ...s,
+        samples: [...s.samples, {
+          loopId: String(evt.loopId),
+          iteration: Number(evt.iteration),
+          metrics: evt.metrics as Record<string, number>,
+          stepIndex: s.steps.length - 1,
+        }],
+      };
+    case "run.completed": {
+      const totals = evt.totals as { durationMs?: number; summaryText?: string };
+      return {
+        ...s,
+        elapsedMs: totals?.durationMs ?? s.elapsedMs,
+        summaryText: totals?.summaryText,
+        finished: true,
+        phase: "report",
+      };
+    }
     case "run.finished": {
-      const summary = (evt.summary ?? {}) as { status?: string; error?: string; stopReason?: string };
+      const summary = (evt.summary ?? {}) as { status?: string; error?: string; stopReason?: string; summaryText?: string };
       const status = summary.status === "stopped" || summary.status === "failed" || summary.status === "completed" ? summary.status : "completed";
       return {
         ...s,
@@ -83,6 +122,7 @@ function reduce(s: RunState, evt: Record<string, unknown>): RunState {
         status,
         error: summary.error ?? null,
         stopReason: summary.stopReason ?? null,
+        summaryText: summary.summaryText ?? s.summaryText,
         phase: s.phase === "verify" || s.phase === "triage" ? "report" : s.phase,
       };
     }
@@ -106,7 +146,7 @@ function reduce(s: RunState, evt: Record<string, unknown>): RunState {
     case "step.completed":
       return {
         ...s,
-        usedSteps: s.usedSteps + 1,
+        usedSteps: Math.max(s.usedSteps, s.steps.length + 1),
         steps: [
           ...s.steps,
           {
@@ -147,8 +187,12 @@ function reduce(s: RunState, evt: Record<string, unknown>): RunState {
       const others = s.findings.filter((x) => x.id !== f.id);
       return { ...s, findings: [...others, f] };
     }
-    case "model.call":
-      return { ...s, modelCalls: s.modelCalls + 1 };
+    case "model.call": {
+      if ((evt.call as { cached: boolean })?.cached) return s;
+      // The budget heartbeat may reserve an in-flight request before its event arrives.
+      const providerEvents = s.providerEvents + 1;
+      return { ...s, providerEvents, modelCalls: Math.max(s.modelCalls, providerEvents) };
+    }
     case "log":
       return { ...s, logs: [...s.logs.slice(-400), String(evt.message)] };
     default:

@@ -4,6 +4,7 @@
  * submit, hostile input, invalid form fill, history abuse, rapid fire, offline blip.
  */
 
+import { recordAction } from "./record-action.js";
 import { randomUUID } from "node:crypto";
 import type { Action, Signal, Surface, Target } from "@gremlin/core";
 import type { StateGraph } from "./graph.js";
@@ -33,6 +34,7 @@ export interface ChaosOptions {
   beginTrail(): void;
   /** Wall-clock deadline (ms since epoch) so chaos cannot starve soak, triage and verify */
   deadlineAt?: number;
+  shouldStop?: () => boolean;
 }
 
 export interface ChaosResult {
@@ -57,37 +59,45 @@ export async function runChaos(opts: ChaosOptions): Promise<ChaosResult> {
   const record = (tactic: string, observationSignals: Signal[]) => {
     signals.push(...observationSignals);
   };
-  const inTime = () => !opts.deadlineAt || Date.now() < opts.deadlineAt;
+  const inTime = () => !opts.shouldStop?.() && (!opts.deadlineAt || Date.now() < opts.deadlineAt);
 
   const goto = async (surfaceId: string): Promise<boolean> => {
+    if (!inTime()) return false;
     const path = graph.pathTo(surfaceId);
     if (!path) return false;
     opts.beginTrail();
     await target.reset();
     for (const edge of path) {
       if (!edge.action) continue;
-      const obs = await target.perform(edge.action);
+      if (!inTime()) return false;
+      const obs = await recordAction(opts, edge.action, edge.from);
       opts.recordStep(obs, edge.action, edge.from);
     }
     const now = await target.observe();
     return now.id === surfaceId;
   };
 
-  /** Replay the recorded trail that led to a step (minus the step itself) to restore state. */
-  const gotoViaTrail = async (stepId: string): Promise<boolean> => {
+  /** Replay the recorded trail that led to a step, optionally including the step itself. */
+  const gotoTrail = async (stepId: string, includeLast: boolean): Promise<boolean> => {
+    if (!inTime()) return false;
     const trail = steps.trailTo(stepId);
     if (!trail.length) return false;
     opts.beginTrail();
     await target.reset();
-    for (const s of trail.slice(0, -1)) {
-      const obs = await target.perform(s.action);
+    const list = includeLast ? trail : trail.slice(0, -1);
+    for (const s of list) {
+      if (!inTime()) return false;
+      const obs = await recordAction(opts, s.action, s.surfaceId);
       opts.recordStep(obs, s.action, s.surfaceId);
     }
     return true;
   };
 
+  /** Replay the recorded trail that led to a step (minus the step itself) to restore state. */
+  const gotoViaTrail = (stepId: string) => gotoTrail(stepId, false);
+
   const perform = async (action: Action, stepId: string, surfaceId: string) => {
-    const obs = await target.perform(action, stepId);
+    const obs = await recordAction(opts, action, surfaceId, stepId);
     opts.recordStep(obs, action, surfaceId);
     return obs;
   };
@@ -109,7 +119,8 @@ export async function runChaos(opts: ChaosOptions): Promise<ChaosResult> {
     if (startSurface) {
       opts.beginTrail();
       await target.reset();
-      for (const vp of VIEWPORTS) {
+      try { for (const vp of VIEWPORTS) {
+        if (!inTime()) break;
         await target.setViewport(vp.width, vp.height);
         const obs = await perform(
           {
@@ -127,7 +138,7 @@ export async function runChaos(opts: ChaosOptions): Promise<ChaosResult> {
           opts.log(`Chaos: horizontal overflow at ${vp.name} (${vp.width}px)`);
         }
       }
-      await target.setViewport(1280, 800);
+      } finally { await target.setViewport(1280, 800); }
       tacticsRun.push("viewport-swings");
     }
   }
@@ -141,7 +152,7 @@ export async function runChaos(opts: ChaosOptions): Promise<ChaosResult> {
     clickSteps.find((s) => /checkout|apply/i.test(s.action.label));
   if (submitStep) {
     const reached = (await gotoViaTrail(submitStep.stepId)) || (await goto(submitStep.surfaceId));
-    if (reached) {
+    if (reached && inTime()) {
       const stepId = `chaos_double_${randomUUID().slice(0, 4)}`;
       // Two clicks in one recorded step, the way a double-clicking user behaves.
       const doubleAction: Action = {
@@ -161,7 +172,7 @@ export async function runChaos(opts: ChaosOptions): Promise<ChaosResult> {
   const fillStep = steps.all().find((s) => s.action.kind === "fill" && /search|query/i.test(s.action.label));
   if (fillStep && inTime()) {
     const reached = (await goto(fillStep.surfaceId)) || (await gotoViaTrail(fillStep.stepId));
-    if (reached) {
+    if (reached && inTime()) {
       const hostile: Action = {
         ...fillStep.action,
         id: `${fillStep.action.id}_hostile`,
@@ -174,6 +185,61 @@ export async function runChaos(opts: ChaosOptions): Promise<ChaosResult> {
     }
   }
 
+  // ---- 3b. Hostile numbers: numeric fields get 0, negative and huge values ----
+  // PRD 9.7 hostile input includes negative and huge numbers. Quantity-style fields with a
+  // zero minimum are where off-by-one and zero-handling server bugs live.
+  if (inTime()) {
+    const isNumericFill = (a: Action) => {
+      const field = (a.payload as { field?: { inputType?: string; role?: string } } | null)?.field;
+      return a.kind === "fill" && (field?.inputType === "number" || field?.role === "spinbutton");
+    };
+    const allSteps = steps.all();
+    const candidates: { nodeId: string; landing?: string; priority: number }[] = [];
+    for (const node of graph.nodesList().reverse()) {
+      const stub: Surface = { id: node.id, fingerprint: node.fingerprint, summary: node.summary, payload: { url: node.url } };
+      let numeric: Action[] = [];
+      try { numeric = (await target.actions(stub)).filter(isNumericFill); } catch { continue; }
+      if (!numeric.length) continue;
+      const landing = [...allSteps].reverse().find((s) => s.afterSurfaceId === node.id);
+      // Prefer surfaces reached through a recorded action trail (stateful screens such as
+      // a filled cart) over plain ones; replaying the trail rebuilds that state.
+      candidates.push({
+        nodeId: node.id,
+        landing: landing?.stepId,
+        priority: landing ? (landing.stepId.startsWith("rp_") ? 1 : 2) : 0,
+      });
+    }
+    candidates.sort((a, b) => b.priority - a.priority);
+    let tried = 0;
+    for (const candidate of candidates) {
+      if (tried >= 2 || !inTime()) break;
+      const replayed = candidate.landing ? await gotoTrail(candidate.landing, true) : false;
+      if (!replayed && !(await goto(candidate.nodeId))) continue;
+      if (!inTime()) break;
+      // The cart is server-side state that grows as the run repeats actions, so the
+      // screen may fingerprint differently after replay; enumerate what is on screen now.
+      const current = await target.observe();
+      graph.addNode(current, 1, (current.payload as { url?: string } | null)?.url ?? "");
+      const fresh = (await target.actions(current)).filter(isNumericFill);
+      if (!fresh.length) continue;
+      for (const action of fresh) {
+        const name = (action.payload as { field?: { name?: string } } | null)?.field?.name;
+        for (const value of ["0", "-1", "999999"]) {
+          if (!inTime()) break;
+          const label = name ? `Fill "${name}" with ${value}` : action.label;
+          const obs = await perform(
+            { ...action, label, payload: { ...(action.payload as object), value } },
+            `chaos_number_${randomUUID().slice(0, 4)}`,
+            current.id,
+          );
+          record("hostile-number", obs.signals);
+        }
+      }
+      tacticsRun.push("hostile-number");
+      tried++;
+    }
+  }
+
   // ---- 4. Invalid form fill: an invalid email must not be accepted ----
   const emailFills = steps.all().filter((s) => s.action.kind === "fill" && /email/i.test(s.action.label));
   const allSteps = steps.all();
@@ -182,7 +248,7 @@ export async function runChaos(opts: ChaosOptions): Promise<ChaosResult> {
   const emailFill = [...emailFills].reverse().find((s) => hasOrderSubmit(s.surfaceId)) ?? emailFills[emailFills.length - 1];
   if (emailFill && inTime()) {
     const reached = (await gotoViaTrail(emailFill.stepId)) || (await goto(emailFill.surfaceId));
-    if (reached) {
+    if (reached && inTime()) {
       const invalid: Action = {
         ...emailFill.action,
         id: `${emailFill.action.id}_invalid`,
@@ -197,7 +263,7 @@ export async function runChaos(opts: ChaosOptions): Promise<ChaosResult> {
         steps
           .all()
           .find((s) => s.surfaceId === emailFill.surfaceId && s.action.kind === "click" && /order|submit|send/i.test(s.action.label));
-      if (submit) {
+      if (submit && inTime()) {
         const obs = await perform(submit.action, `chaos_invalid_submit_${randomUUID().slice(0, 4)}`, submit.surfaceId);
         record("invalid-form", obs.signals);
         tacticsRun.push("invalid-form");
@@ -233,7 +299,7 @@ export async function runChaos(opts: ChaosOptions): Promise<ChaosResult> {
     for (const navStep of navSteps) {
       if (!inTime()) break;
       const reached = (await gotoViaTrail(navStep.stepId)) || (await goto(navStep.surfaceId));
-      if (!reached) continue;
+      if (!reached || !inTime()) continue;
       const stepId = `chaos_history_${randomUUID().slice(0, 4)}`;
       const obs = await perform(navStep.action, stepId, navStep.surfaceId);
       record("history-abuse", obs.signals);
@@ -241,22 +307,22 @@ export async function runChaos(opts: ChaosOptions): Promise<ChaosResult> {
       // If the screen we landed on offers a safe way to move on (e.g. "Keep shopping"
       // from a confirmation page), take it and check Back restores the screen we left.
       const forwardActions = await target.actions(forward);
-      const next = forwardActions.find(
-        (a) =>
-          a.kind === "click" &&
-          a.risk !== "destructive" &&
-          a.risk !== "external" &&
-          /keep shopping|continue|back to|home|return|done|shop/i.test(a.label),
-      );
+      // Prefer the page's explicit exit ("Keep shopping") over generic header links; a
+      // brand link matching /shop/ is navigation, but the primary exit is the clearer check.
+      const safeClick = (a: Action) => a.kind === "click" && a.risk !== "destructive" && a.risk !== "external";
+      const next =
+        forwardActions.find((a) => safeClick(a) && /keep shopping/i.test(a.label)) ??
+        forwardActions.find((a) => safeClick(a) && /continue|back to|return|done|home/i.test(a.label));
       let expected = navStep.surfaceId;
       let signalStepId = stepId;
-      if (next) {
+      if (next && inTime()) {
         const stepId2 = `chaos_history2_${randomUUID().slice(0, 4)}`;
         const obs2 = await perform(next, stepId2, forward.id);
         record("history-abuse", obs2.signals);
         expected = forward.id;
         signalStepId = stepId2;
       }
+      if (!inTime()) break;
       await target.goBack();
       const back = await target.observe();
       if (back.id !== expected) {
@@ -265,7 +331,7 @@ export async function runChaos(opts: ChaosOptions): Promise<ChaosResult> {
           "navigation",
           0.5,
           `Going back did not restore the previous screen (${expected} → ${back.id})`,
-          { expected, landed: back.id },
+          { expected, landed: back.id, route: (forward.payload as {url?:string})?.url },
           signalStepId,
         );
         signals.push(s);
@@ -280,22 +346,61 @@ export async function runChaos(opts: ChaosOptions): Promise<ChaosResult> {
   const clickStep = steps.all().find((s) => s.action.kind === "click" && s.surfaceId === s.afterSurfaceId);
   if (clickStep && inTime()) {
     const reached = (await goto(clickStep.surfaceId)) || (await gotoViaTrail(clickStep.stepId));
-    if (reached) {
+    if (reached && inTime()) {
       const stepId = `chaos_rapid_${randomUUID().slice(0, 4)}`;
-      for (let i = 0; i < 10; i++) {
-        if (!inTime()) break;
-        const obs = await perform(clickStep.action, `${stepId}_${i}`, clickStep.surfaceId);
-        record("rapid-fire", obs.signals);
-      }
+      const obs = await perform({...clickStep.action, label:"Rapid " + clickStep.action.label,
+        payload: { ...(clickStep.action.payload as object), repeat: 10 }}, stepId, clickStep.surfaceId);
+      record("rapid-fire", obs.signals);
       tacticsRun.push("rapid-fire");
+    }
+  }
+
+  // Restart between presentation changes so the next tactic gets a clean viewport.
+  if (inTime() && graph.node(opts.startSurfaceId)) {
+    const fromStart = async (name: string, action: Action) => {
+      if (!inTime()) return;
+      opts.beginTrail();
+      await target.reset();
+      if (!inTime()) return;
+      const obs = await perform(action, "chaos_" + name, opts.startSurfaceId);
+      record(name, obs.signals);
+      tacticsRun.push(name);
+    };
+    for (const condition of ["zoom","throttle"]) {
+      if (condition === "throttle" && !target.setCPUThrottle) continue;
+      await fromStart(condition, {id:condition,kind:"navigate",risk:"safe",label:"Reload with "+condition,
+        payload:{key:"reload",[condition]:condition==="zoom"?2:4}});
+    }
+    const button = steps.all().find(s => s.surfaceId === opts.startSurfaceId && s.action.kind === "click"
+      && s.action.risk === "safe" && /view|open|show/i.test(s.action.label))?.action;
+    if (button) await fromStart("click-while-loading", {...button,
+      payload:{...(button.payload as object), duringLoad:true}});
+    if (inTime()) {
+      opts.beginTrail();
+      await target.reset();
+      for (let i=0; i<6 && inTime(); i++) {
+        const obs = await perform({id:"tab",kind:"press",risk:"safe",label:"Press Tab",payload:{key:"Tab"}},
+          "chaos_tab_" + i, opts.startSurfaceId);
+        record("keyboard-only", obs.signals);
+      }
+      tacticsRun.push("keyboard-only");
+    }
+    if (fillStep && inTime() && await goto(fillStep.surfaceId)) {
+      for (const [i,value] of ["", "   ", "  padded  ", "שלום", "🎉", "x".repeat(10000)].entries()) {
+        if (!inTime()) break;
+        const obs = await perform({...fillStep.action, label: "Text boundary " + i,
+          payload:{...(fillStep.action.payload as object), value}}, "chaos_text_" + i, fillStep.surfaceId);
+        record("text-boundaries", obs.signals);
+      }
+      tacticsRun.push("text-boundaries");
     }
   }
 
   // ---- 7. Offline blip: go offline during an action ----
   if (target.setOffline && target.currentUrl && inTime()) {
     const reached = await goto(opts.startSurfaceId);
-    if (reached) {
-      await target.setOffline(true);
+    if (reached && inTime()) {
+      try { await target.setOffline(true);
       const obs = await perform(
         {
           id: "chaos_offline_reload",
@@ -307,8 +412,8 @@ export async function runChaos(opts: ChaosOptions): Promise<ChaosResult> {
         `chaos_offline_${randomUUID().slice(0, 4)}`,
         opts.startSurfaceId,
       );
-      await target.setOffline(false);
-      record("offline-blip", obs.signals);
+      } finally { await target.setOffline(false); }
+      if (inTime()) await target.reset();
       tacticsRun.push("offline-blip");
     }
   }

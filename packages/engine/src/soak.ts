@@ -4,6 +4,7 @@
  * they can be unit tested.
  */
 
+import { recordAction } from "./record-action.js";
 import { randomUUID } from "node:crypto";
 import type { Signal, Surface, Target } from "@gremlin/core";
 import type { StateGraph } from "./graph.js";
@@ -77,6 +78,7 @@ export interface SoakOptions {
   elapsed(): number;
   /** Wall-clock deadline (ms since epoch) so soak cannot starve triage and verify */
   deadlineAt?: number;
+  shouldStop?: () => boolean;
 }
 
 export interface SoakResult {
@@ -91,33 +93,45 @@ export interface SoakResult {
 export function findLoops(graph: StateGraph, maxLoops: number): Loop[] {
   const loops: Loop[] = [];
   const seen = new Set<string>();
-  const nodes = graph.nodesList();
+  type EdgeStep = { from: string; actionId: string; actionLabel: string; to: string };
+  // Explore every surface-changing edge as a loop root, so navigation cycles cannot fill
+  // a discovery cap before a dialog open/close loop is seen. Graphs are small and the
+  // depth is capped at four actions.
+  const maxCandidates = Math.max(maxLoops * 50, 2000);
 
-  const walk = (startId: string, current: string, path: { from: string; actionId: string; actionLabel: string; to: string }[], actions: unknown[]) => {
-    if (path.length > 4) return;
+  const walk = (startId: string, current: string, path: EdgeStep[], actions: unknown[], visited: Set<string>): void => {
+    if (path.length >= 4 || loops.length >= maxCandidates) return;
     for (const edge of graph.edgesFrom(current)) {
-      if (!edge.action) continue;
-      if (edge.to === startId && path.length >= 1) {
-        const full = [...path, { from: edge.from, actionId: edge.actionId, actionLabel: edge.actionLabel, to: edge.to }];
-        const acts = [...actions, edge.action];
-        if (full.length < 2) continue;
+      if (!edge.action || edge.stale || edge.action.risk !== "safe") continue;
+      // A click that stays on the same screen cannot be part of a loop that exercises state.
+      if (edge.to === current) continue;
+      // Repeating one action twice is not a loop (e.g. "Apply price filter" twice on the
+      // same screen used to win a slot and hide the dialog open/close loop).
+      if (path.some((p) => p.actionId === edge.actionId)) continue;
+      const step: EdgeStep = { from: edge.from, actionId: edge.actionId, actionLabel: edge.actionLabel, to: edge.to };
+      if (edge.to === startId) {
+        const full = [...path, step];
+        if (full.length < 2 || !full.some((e) => e.from !== e.to)) continue;
         const key = full.map((e) => `${e.from}>${e.actionId}`).join("|");
         if (!seen.has(key)) {
           seen.add(key);
-          loops.push({ id: `loop${loops.length + 1}`, surfaceId: startId, edges: full, actions: acts, length: full.length });
+          loops.push({ id: `loop${loops.length + 1}`, surfaceId: startId, edges: full, actions: [...actions, edge.action], length: full.length });
         }
         continue;
       }
-      if (fullVisited(path, edge.to)) continue;
-      walk(startId, edge.to, [...path, { from: edge.from, actionId: edge.actionId, actionLabel: edge.actionLabel, to: edge.to }], [...actions, edge.action]);
+      if (visited.has(edge.to)) continue;
+      walk(startId, edge.to, [...path, step], [...actions, edge.action], new Set([...visited, edge.to]));
     }
   };
 
-  const fullVisited = (path: { to: string }[], next: string) => path.some((e) => e.to === next);
-
-  for (const node of nodes) {
-    walk(node.id, node.id, [], []);
-    if (loops.length >= maxLoops * 4) break;
+  for (const node of graph.nodesList()) {
+    for (const edge of graph.edgesFrom(node.id)) {
+      if (!edge.action || edge.stale || edge.action.risk !== "safe") continue;
+      if (edge.to === node.id) continue;
+      const step: EdgeStep = { from: edge.from, actionId: edge.actionId, actionLabel: edge.actionLabel, to: edge.to };
+      walk(node.id, edge.to, [step], [edge.action], new Set([node.id, edge.to]));
+    }
+    if (loops.length >= maxCandidates) break;
   }
   // Prefer loops that open and close something (dialogs, menus): that is where leaks
   // live, and the PRD's examples are exactly "open and close a dialog".
@@ -145,10 +159,11 @@ export async function runSoak(opts: SoakOptions): Promise<SoakResult> {
 
   opts.log(`Soak: ${candidates.length} loop candidate(s), repeating up to ${opts.maxLoops} ${opts.repetitions} times`);
 
+  const stopped = () => opts.shouldStop?.() || (opts.deadlineAt !== undefined && Date.now() >= opts.deadlineAt);
   const iterationCapMs = Number(process.env.GREMLIN_SOAK_ITER_MS ?? 8000);
   for (const loop of candidates) {
     if (loopList.length >= opts.maxLoops) break;
-    if (opts.deadlineAt && Date.now() >= opts.deadlineAt) {
+    if (stopped()) {
       opts.log("Soak: time budget reached; stopping");
       break;
     }
@@ -156,7 +171,8 @@ export async function runSoak(opts: SoakOptions): Promise<SoakResult> {
     if (!path) continue;
     await target.reset();
     for (const edge of path) {
-      if (edge.action) await target.perform(edge.action);
+      if (stopped()) break;
+      if (edge.action) await recordAction(opts, edge.action, edge.from);
     }
     let current: Surface = await target.observe();
     if (current.id !== loop.surfaceId) {
@@ -166,15 +182,19 @@ export async function runSoak(opts: SoakOptions): Promise<SoakResult> {
 
     const series: Record<string, number[]> = { heapMB: [], domNodes: [], listeners: [], latencyMs: [] };
     let loopBroken = false;
+    let lastStep = "";
     for (let i = 0; i < opts.repetitions; i++) {
-      if (opts.deadlineAt && Date.now() >= opts.deadlineAt) {
+      if (stopped()) {
         opts.log(`Soak: time budget reached during ${loop.id}`);
         loopBroken = true;
         break;
       }
       const t0 = Date.now();
       for (const action of loop.actions) {
-        const obs = await target.perform(action as never);
+        if (stopped()) { loopBroken = true; break; }
+        const obs = await recordAction(opts, action as import("@gremlin/core").Action, current.id);
+        current = { ...current, id: obs.after };
+        lastStep = obs.stepId;
         if (obs.actionError) {
           // The loop no longer replays cleanly (e.g. an action throws or the dialog never
           // opens). Repeating it would just burn time on timeouts, so skip this loop.
@@ -221,7 +241,7 @@ export async function runSoak(opts: SoakOptions): Promise<SoakResult> {
         weight: 0.7,
         message: `${metric} grew ${verdict.grewPercent}% over ${values.length} repetitions of a ${loop.length}-step loop`,
         data: { loop: loop.id, ...verdict, surfaceId: loop.surfaceId },
-        stepId: `soak_${loop.id}`,
+        stepId: lastStep,
         at: opts.elapsed(),
       };
       signals.push(signal);

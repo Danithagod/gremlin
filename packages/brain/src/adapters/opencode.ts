@@ -20,10 +20,13 @@ export function createOpencodeAdapter(env: NodeJS.ProcessEnv = process.env): Mod
       const scratch = mkdtempSync(path.join(tmpdir(), "gremlin-brain-"));
       const prompt = `${req.system}\n\n---\n\n${req.user}\n\nOutput only the JSON.`;
       const t0 = Date.now();
+      const childEnv = { ...env };
+      delete childEnv.GREMLIN_LLM_API_KEY;
       return new Promise((resolve, reject) => {
         const child = spawn("opencode", ["run", "-m", model, "--format", "json", prompt], {
           cwd: scratch,
-          env: { ...env, GREMLIN_DISABLE_TOOLS: "1" },
+          env: { ...childEnv, GREMLIN_DISABLE_TOOLS: "1" },
+          signal: req.signal,
           windowsHide: true,
         });
         let out = "";
@@ -47,7 +50,10 @@ export function createOpencodeAdapter(env: NodeJS.ProcessEnv = process.env): Mod
               /* non-JSON line */
             }
           }
-          if (!text && err) return reject(new Error(err.slice(0, 300)));
+          if (!text && err) {
+            const paused = /429|quota|allowance|rate.?limit|insufficient/i.test(err);
+            return reject(new Error(paused ? "OpenCode quota exhausted" : "OpenCode request failed"));
+          }
           resolve({
             text,
             servedModel: null, // not observable through the CLI

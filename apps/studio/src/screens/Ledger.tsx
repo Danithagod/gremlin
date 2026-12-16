@@ -55,30 +55,56 @@ function StatCard({
   );
 }
 
-export function Ledger({ runId, missing, onBack, onHome }: { runId: string; missing: boolean; onBack: () => void; onHome: () => void }) {
+export function Ledger({ runId, running, missing, onBack, onHome }: { runId: string; running: boolean; missing: boolean; onBack: () => void; onHome: () => void }) {
+  const [live, setLive] = useState(running);
   const [calls, setCalls] = useState<ModelCallView[]>([]);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    api
-      .ledger(runId)
-      .then(setCalls)
-      .catch((err: unknown) => setError(err instanceof Error ? err.message : String(err)));
-  }, [runId]);
+    let active = true;
+    setLive(running);
+    let timer: number | undefined;
+    async function refresh() {
+      try {
+        const entries = await api.ledger(runId);
+        if (active) {
+          setCalls(entries);
+          setError(null);
+        }
+        if (running && active) {
+          const stillLive = (await api.run(runId)).status === "running";
+          if (!active) return;
+          setLive(stillLive);
+          if (stillLive) timer = window.setTimeout(refresh, 2000);
+        }
+      } catch (err) {
+        if (active) setError(err instanceof Error ? err.message : String(err));
+      }
+    }
+    void refresh();
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [runId, running]);
 
   const stats = useMemo(() => {
     const byModel = new Map<string, number>();
     let cached = 0;
     const speeds: number[] = [];
     for (const c of calls) {
-      const key = c.servedModel ?? (c.cached ? "cache" : "unknown");
+      if (c.cached) {
+        cached += 1;
+        continue;
+      }
+      const key = c.servedModel ?? "unknown";
       byModel.set(key, (byModel.get(key) ?? 0) + 1);
-      if (c.cached) cached += 1;
       if (c.tokensPerSec != null) speeds.push(c.tokensPerSec);
     }
     speeds.sort((a, b) => a - b);
-    const median = speeds.length ? speeds[Math.floor(speeds.length / 2)] : null;
-    return { byModel: [...byModel.entries()].sort((a, b) => b[1] - a[1]), cached, median, total: calls.length };
+    const middle = Math.floor(speeds.length / 2);
+    const median = speeds.length ? (speeds[middle] + speeds[Math.floor((speeds.length - 1) / 2)]) / 2 : null;
+    return { byModel: [...byModel.entries()].sort((a, b) => b[1] - a[1]), cached, median, total: calls.length - cached };
   }, [calls]);
 
   const top = stats.byModel[0];
@@ -139,7 +165,7 @@ export function Ledger({ runId, missing, onBack, onHome }: { runId: string; miss
       )}
 
       <div className="rise-in grid gap-3 sm:grid-cols-2 lg:grid-cols-4" style={stagger(2)}>
-        <StatCard icon={<Sparkles className="size-3.5" />} value={String(stats.total)} label="model calls" sub="Brain requests this run" accent />
+        <StatCard icon={<Sparkles className="size-3.5" />} value={String(stats.total)} label="model calls" sub="Requests sent to providers" accent />
         <StatCard
           icon={<Gauge className="size-3.5" />}
           value={stats.median == null ? "—" : `${Math.round(stats.median)}`}
@@ -148,9 +174,9 @@ export function Ledger({ runId, missing, onBack, onHome }: { runId: string; miss
         />
         <StatCard
           icon={<Percent className="size-3.5" />}
-          value={stats.total ? `${Math.round((stats.cached / stats.total) * 100)}%` : "—"}
+          value={calls.length ? `${Math.round((stats.cached / calls.length) * 100)}%` : "—"}
           label="cache hit rate"
-          sub={`${stats.cached} of ${stats.total} served from cache`}
+          sub={`${stats.cached} of ${calls.length} served from cache`}
         />
         <StatCard
           icon={<Layers className="size-3.5" />}
@@ -160,7 +186,7 @@ export function Ledger({ runId, missing, onBack, onHome }: { runId: string; miss
         />
       </div>
 
-      {calls.length === 0 ? (
+      {calls.length === 0 && live ? <p role="status">Waiting for model calls…</p> : calls.length === 0 ? (
         <Card className="rise-in rounded-2xl border-2 border-dashed border-foreground/20 bg-card/70 py-0 shadow-none" style={stagger(3)}>
           <div className="flex flex-col gap-5 p-6 sm:flex-row sm:items-start">
             <GremlinMark mood="sleep" className="mark-shadow size-16 shrink-0 -rotate-3" />
@@ -170,7 +196,7 @@ export function Ledger({ runId, missing, onBack, onHome }: { runId: string; miss
                   <Database className="size-5 text-muted-foreground" /> No model calls in this run
                 </CardTitle>
                 <CardDescription className="max-w-[62ch] leading-relaxed">
-                  The Brain was off, so every judgment used the code-only fallback. Set{" "}
+                  No model activity was recorded. For model-assisted runs, set{" "}
                   <span className="font-mono text-[12px] text-foreground">GREMLIN_LLM_API_KEY</span> and run again to see which open models served
                   each call, how many tokens it took, and how fast it came back.
                 </CardDescription>
@@ -189,7 +215,7 @@ export function Ledger({ runId, missing, onBack, onHome }: { runId: string; miss
         </Card>
       ) : (
         <>
-          {stats.byModel.length > 1 && (
+          {stats.byModel.length > 0 && (
             <div className="rise-in rounded-2xl border-2 border-foreground/12 bg-card p-4" style={stagger(3)}>
               <div className="annotation mb-2 flex items-center justify-between gap-3">
                 <span>which model served the calls</span>

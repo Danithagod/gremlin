@@ -6,9 +6,9 @@
 import fs from "node:fs";
 import path from "node:path";
 import type { Finding, RunConfig, Verdict } from "@gremlin/core";
-import { RunStore, defaultBaseDir } from "@gremlin/core";
+import { RunStore, defaultBaseDir, redactDeep } from "@gremlin/core";
 import { createBrain } from "@gremlin/brain";
-import { Engine, defaultBudgets, writeReport } from "@gremlin/engine";
+import { Engine, defaultBudgets, addIgnoreRules, writeReport } from "@gremlin/engine";
 import { createWebTarget, verifyRepro } from "@gremlin/target-web";
 
 export interface RunSummary {
@@ -130,11 +130,13 @@ export class RunManager {
     modelCalls?: number;
     allowDestructive?: boolean;
     headed?: boolean;
+    authFile?: string;
   }): Promise<RunSummary> {
     const startUrl = new URL(input.url);
     const config: RunConfig = {
       url: input.url,
-      modes: input.modes?.length ? input.modes : ["explore"],
+      // Same default as the CLI (PRD 15.1): explore, chaos and soak; mission is opt-in.
+      modes: input.modes?.length ? input.modes : ["explore", "chaos", "soak"],
       budgets: defaultBudgets({
         steps: input.steps ?? 250,
         timeMs: input.timeMs ?? 5 * 60_000,
@@ -143,6 +145,7 @@ export class RunManager {
       allowDestructive: input.allowDestructive ?? false,
       allowedOrigins: [startUrl.origin],
       headed: input.headed ?? false,
+      authFile: input.authFile,
       vision: process.env.GREMLIN_VISION === "on",
     };
 
@@ -175,7 +178,7 @@ export class RunManager {
       config,
       store,
       brain,
-      verify: (spec) => verifyRepro(spec, 3),
+      verify: (spec, end) => verifyRepro(spec, 3, end),
       target: (emit) =>
         createWebTarget({
           storeDir: store.root,
@@ -280,16 +283,18 @@ export class RunManager {
   /** Record a verdict: append to the eval log and patch the run's findings.json. */
   recordVerdict(
     findingId: string,
-    input: { decision: Verdict["decision"]; note?: string; severityOverride?: Verdict["severityOverride"] },
+    input: { decision: Verdict["decision"]; note?: string; severityOverride?: Verdict["severityOverride"]; ignoreSimilar?: boolean },
     runId?: string,
   ): Finding | null {
     const found = this.findFinding(findingId, runId);
     if (!found) return null;
+    const ignoreSimilar = input.ignoreSimilar === true;
     const verdict: Verdict = {
       findingId,
       decision: input.decision,
       note: input.note,
       severityOverride: input.severityOverride,
+      ...(ignoreSimilar ? { ignoreSimilar } : {}),
       at: new Date().toISOString(),
     };
     const live = this.live.get(found.runId);
@@ -303,22 +308,48 @@ export class RunManager {
     const all = this.findings(found.runId).map((f) => (f.id === findingId ? finding : f));
     fs.writeFileSync(findingsFile, JSON.stringify({ findings: all }, null, 2));
 
+    // Origin and detectors make the verdict usable as a triage calibration example and
+    // for per-detector precision (PRD 14.2.1, 14.2.3). Only verdicts for this app count.
     const evalFile = path.join(this.baseDir, "evals", "verdicts.jsonl");
-    fs.appendFileSync(
-      evalFile,
-      `${JSON.stringify({
-        ...verdict,
-        runId: found.runId,
-        category: found.finding.category,
-        dedupeKey: found.finding.dedupeKey,
-        status: found.finding.status,
-        brainJudgment: { severity: found.finding.severity, confidence: found.finding.confidence, title: found.finding.title },
-      })}\n`,
-    );
+    const record = redactDeep({
+      ...verdict,
+      runId: found.runId,
+      origin: this.runOrigin(found.runId),
+      category: found.finding.category,
+      dedupeKey: found.finding.dedupeKey,
+      status: found.finding.status,
+      detectors: found.finding.detectors,
+      brainJudgment: { severity: found.finding.severity, confidence: found.finding.confidence, title: found.finding.title },
+    });
+    fs.appendFileSync(evalFile, `${JSON.stringify(record)}\n`);
+
+    // "Ignore findings like this" (PRD 14.2.2): suppress the finding's dedupe key and the
+    // detector messages behind it on future runs against the same project.
+    if (ignoreSimilar && input.decision === "not-a-bug") {
+      const messages = this.events(found.runId)
+        .filter((e) => {
+          if (e.type !== "signal.raised" || !e.signal) return false;
+          return found.finding.signalIds.includes(String((e.signal as { id?: string }).id ?? ""));
+        })
+        .map((e) => String((e.signal as { message?: string }).message ?? ""))
+        .filter(Boolean)
+        .slice(0, 3);
+      addIgnoreRules(this.baseDir, { keys: [found.finding.dedupeKey], messages });
+    }
 
     const existing = this.live.get(found.runId);
     if (existing) this.broadcast(existing, { type: "finding.updated", finding });
     return finding;
+  }
+
+  private runOrigin(runId: string): string | undefined {
+    try {
+      const file = path.join(this.runsDir(), runId, "run.json");
+      const url = (JSON.parse(fs.readFileSync(file, "utf8")) as { config?: { url?: string } }).config?.url;
+      return url ? new URL(url).origin : undefined;
+    } catch {
+      return undefined;
+    }
   }
 
   async replayFinding(findingId: string, runId?: string): Promise<{ attempts: number; reproduced: number } | null> {

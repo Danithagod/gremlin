@@ -6,7 +6,6 @@ export const DESTRUCTIVE_PATTERNS = [
   "destroy",
   "reset",
   "clear all",
-  "clear",
   "pay",
   "purchase",
   "place order",

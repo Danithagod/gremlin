@@ -24,7 +24,6 @@ export function defaultValueFor(fact: DomElementFact): string {
     return "3";
   }
   if (t === "url") return "https://example.com";
-  if (t === "password") return "gremlin-test-pass";
   if (t === "date") return "2026-12-15";
   if (t === "search" || n.includes("search") || n.includes("query")) return "shoe";
   if (n.includes("name")) return "Ada Lovelace";
@@ -75,24 +74,14 @@ export function enumerateActions(facts: DomFacts, opts: EnumerateOptions): Actio
   };
 
   facts.elements.forEach((el, i) => {
-    if (el.disabled) return;
+    if (el.disabled || el.inputType === "password" || el.inputType === "file") return;
     // A user cannot reach controls behind an open modal; neither should the gremlin.
     if (opts.hasDialog && !el.inDialog) return;
     const recipe = recipeFor(facts, i, el);
 
     if (CLICKABLE.has(el.role)) {
       const risk = classifyRisk({ name: el.name, href: el.href, allowedOrigins: opts.allowedOrigins });
-      if (risk === "external") {
-        // Recorded but never followed (PRD 9.4)
-        add({
-          id: actionId("click", recipe, el.name),
-          kind: "click",
-          label: `Follow external link "${el.name || el.href}"`,
-          risk,
-          payload: { locator: recipe, href: el.href },
-        });
-        return;
-      }
+      if (risk === "external" || el.download) return;
       add({
         id: actionId("click", recipe, el.name),
         kind: "click",
@@ -110,7 +99,10 @@ export function enumerateActions(facts: DomFacts, opts: EnumerateOptions): Actio
         kind: "fill",
         label: `Fill "${el.name || el.role}" with ${value}`,
         risk: "safe",
-        payload: { locator: recipe, value, elementRole: el.role },
+        payload: {
+          locator: recipe, value, elementRole: el.role,
+          field: { name: el.name, inputType: el.inputType, role: el.role, required: el.required, min: el.min, max: el.max },
+        },
       });
       return;
     }
@@ -154,7 +146,15 @@ export function enumerateActions(facts: DomFacts, opts: EnumerateOptions): Actio
 export function skippedActions(facts: DomFacts, opts: EnumerateOptions): { label: string; reason: string }[] {
   const out: { label: string; reason: string }[] = [];
   for (const el of facts.elements) {
-    if (el.disabled) continue;
+    if (el.disabled || (opts.hasDialog && !el.inDialog)) continue;
+    if (el.inputType === "password" || el.inputType === "file") {
+      out.push({ label: `Fill "${el.name || el.role}"`, reason: "private input" });
+      continue;
+    }
+    if (el.download) {
+      out.push({ label: `Follow "${el.name}"`, reason: "download" });
+      continue;
+    }
     if (!CLICKABLE.has(el.role)) continue;
     const risk = classifyRisk({ name: el.name, href: el.href, allowedOrigins: opts.allowedOrigins });
     if (risk === "destructive" && !opts.allowDestructive) out.push({ label: `Click "${el.name}"`, reason: "looks destructive" });

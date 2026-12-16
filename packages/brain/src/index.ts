@@ -1,4 +1,5 @@
 import { GremlinBrain } from "./gremlin-brain.js";
+import { redact } from "@gremlin/core";
 import type { ModelAdapter } from "./gremlin-brain.js";
 import { createDirectAdapter } from "./adapters/direct.js";
 import { createOpencodeAdapter } from "./adapters/opencode.js";
@@ -33,7 +34,7 @@ export function createBrain(opts: CreateBrainOptions): GremlinBrain {
   const kind = resolveBrainKind(env);
   const log = opts.log ?? (() => {});
 
-  let adapter = opts.adapter ?? null;
+  let adapter = env.GREMLIN_BRAIN?.toLowerCase() === "off" ? null : opts.adapter ?? null;
   if (!adapter && kind === "direct") adapter = createDirectAdapter(env);
   if (!adapter && kind === "opencode") adapter = createOpencodeAdapter(env);
 
@@ -42,4 +43,29 @@ export function createBrain(opts: CreateBrainOptions): GremlinBrain {
   }
   if (adapter) log("info", `Brain adapter: ${adapter.name}`);
   return new GremlinBrain({ ...opts, adapter });
+}
+
+/** Doctor performs a single minimal probe without reading or exposing credentials elsewhere. */
+export async function checkBrainConnection(env = process.env) {
+  const kind = resolveBrainKind(env);
+  const status: { kind: BrainKind; keySet: boolean; ok: boolean; servedModel: string | null; error?: string } = {
+    kind, keySet: Boolean(env.GREMLIN_LLM_API_KEY), ok: false, servedModel: null,
+  };
+  const adapter = kind === "off" ? null : kind === "direct" ? createDirectAdapter(env) : createOpencodeAdapter(env);
+  if (!adapter) {
+    status.error = kind === "off" ? "Model adapter is off" : "Set GREMLIN_LLM_API_KEY for direct access";
+    return status;
+  }
+  try {
+    const result = await adapter.complete({
+      system: "Reply with ok.", user: "Ready?", maxTokens: 1, timeoutMs: 20_000,
+    });
+    status.servedModel = result.servedModel ? redact(result.servedModel) : null;
+    status.ok = Boolean(status.servedModel || result.text.trim());
+    if (!status.ok) status.error = "No response from model";
+  } catch (e) {
+    const code = e instanceof Error ? /^HTTP \d{3}/.exec(e.message)?.[0] : undefined;
+    status.error = code ?? "Connection failed. Check the adapter settings and network.";
+  }
+  return status;
 }

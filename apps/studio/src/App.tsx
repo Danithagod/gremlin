@@ -68,16 +68,20 @@ export default function App() {
       return;
     }
     setSummaryMissing(false);
+    let active = true;
     api
       .run(view.runId)
       .then((s) => {
+        if (!active) return;
         setSummary(s);
         setSummaryMissing(false);
       })
       .catch(() => {
+        if (!active) return;
         setSummary(null);
         setSummaryMissing(true);
       });
+    return () => { active = false; };
   }, [view]);
 
   return (
@@ -160,6 +164,7 @@ export default function App() {
       {view.kind === "ledger" && (
         <Ledger
           runId={view.runId}
+          running={summary?.status === "running"}
           missing={summaryMissing}
           onBack={() => setView({ kind: "run", runId: view.runId })}
           onHome={() => setView({ kind: "launch" })}

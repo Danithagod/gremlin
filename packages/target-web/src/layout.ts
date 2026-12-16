@@ -1,0 +1,41 @@
+/** Runs in Chromium. Keep all dependencies local for reuse in standalone reproductions. */
+export function inspectLayout(): { clipped: string[]; overlaps: string[]; small: string[] } {
+  const clipped: string[] = [];
+  const overlaps: string[] = [];
+  const small: string[] = [];
+  const root = document.querySelector('dialog[open], [role="dialog"][aria-modal="true"]') ?? document.body;
+  if (!root) return { clipped, overlaps, small };
+  const controls: { el: Element; rect: DOMRect; name: string }[] = [];
+  const selector = 'a[href],button,input,textarea,select,summary,[role="button"],[role="link"],[role="tab"],[role="switch"]';
+  for (const el of Array.from(root.querySelectorAll('*')).slice(0, 3000)) {
+    const interactive = el.matches(selector);
+    if (!interactive && !Array.from(el.childNodes).some((n) => n.nodeType === 3 && n.textContent?.trim())) continue;
+    const rect = el.getBoundingClientRect();
+    if (!rect.width || !rect.height) continue;
+    const style = getComputedStyle(el);
+    if (style.visibility !== "visible" || style.opacity === "0") continue;
+    const name = el.tagName.toLowerCase() + (el.id ? "#" + el.id : "");
+    if (interactive && !el.matches(':disabled,[aria-disabled="true"]')) {
+      controls.push({ el, rect, name });
+      if (innerWidth <= 768 && (rect.width < 24 || rect.height < 24) && small.length < 10) small.push(name);
+    }
+    if (el.matches("input,textarea,select") || style.textOverflow === "ellipsis" || style.webkitLineClamp !== "none") continue;
+    const clipX = /^(hidden|clip)$/.test(style.overflowX) && el.scrollWidth > el.clientWidth + 1;
+    const clipY = /^(hidden|clip)$/.test(style.overflowY) && el.scrollHeight > el.clientHeight + 1;
+    if ((clipX || clipY) && clipped.length < 10) clipped.push(name);
+  }
+  controls.sort((a,b) => a.rect.top - b.rect.top);
+  for (let i = 0; i < controls.length && overlaps.length < 10; i++) {
+    const a = controls[i]!;
+    for (let j = i+1; j < controls.length && overlaps.length < 10; j++) {
+      const b = controls[j]!;
+      if (b.rect.top >= a.rect.bottom) break;
+      const w = Math.min(a.rect.right, b.rect.right) - Math.max(a.rect.left, b.rect.left);
+      if (w <= 0 || a.el.contains(b.el) || b.el.contains(a.el)) continue;
+      const h = Math.min(a.rect.bottom, b.rect.bottom) - b.rect.top;
+      const smaller = Math.min(a.rect.width*a.rect.height, b.rect.width*b.rect.height);
+      if (w*h > 0.25*smaller) overlaps.push(a.name+" / "+b.name);
+    }
+  }
+  return { clipped, overlaps, small };
+}

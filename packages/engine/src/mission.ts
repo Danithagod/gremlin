@@ -84,7 +84,7 @@ export async function runMission(opts: MissionOptions): Promise<MissionResult> {
         ended = "stop-requested";
         break;
       }
-      const allActions = await target.actions(current);
+      const allActions = (await target.actions(current)).filter(a => a.risk !== "external" && a.risk !== "unknown");
       // Do not offer actions that already did nothing / threw on this screen.
       const fresh = allActions.filter((a) => !failedActions.has(a.id));
       const actions = fresh.length ? fresh : allActions;
@@ -96,6 +96,7 @@ export async function runMission(opts: MissionOptions): Promise<MissionResult> {
         actions: actions.map((a) => ({ id: a.id, label: a.label, kind: a.kind, risk: a.risk })),
       });
       const decision = await brain.run(stepTask);
+      if (opts.shouldStop()) { ended = "stop-requested"; break; }
       const choice = decision.value.actionId;
       if (choice === "done") {
         ended = "done";

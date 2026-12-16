@@ -5,15 +5,19 @@
  */
 
 import type { Signal } from "@gremlin/core";
-import type { StepRecord } from "./steps.js";
+import type { Action, ReproScripts } from "@gremlin/core";
+import { SETTLE_INIT_SCRIPT } from "./settle.js";
+import { inspectLayout } from "./layout.js";
+
+export const webScripts: ReproScripts = { generateReproScript, generateSoakRepro };
 
 export function generateReproScript(args: {
   findingId: string;
   title: string;
   startUrl: string;
-  steps: StepRecord[];
+  steps: { action: Action }[];
   signal: Signal | null;
-  /** 1-based index of the offending step within `steps` */
+  /** 0-based index of the offending step within `steps` */
   offendingStepIndex: number;
 }): string {
   const { findingId, title, startUrl, steps, signal } = args;
@@ -21,19 +25,43 @@ export function generateReproScript(args: {
 
   const leadSteps = steps.slice(0, last);
   const leadCode = leadSteps
-    .map((step, i) => `  // step ${i + 1}: ${step.action.label}\n  await performStep(page, ${i});`)
+    .map((step, i) => `  // step ${i + 1}: ${step.action.label.replace(/[\r\n\u2028\u2029]/g," ")}\n  await performStep(page, ${i});`)
     .join("\n");
 
+  const detail = (signal?.data ?? {}) as Record<string, unknown>;
+  const request = String(detail.request ?? "").split(" ")[1];
+  const endpoint = JSON.stringify(String(detail.url ?? request ?? "").split("?")[0]);
   const assertion = (() => {
     switch (signal?.detector) {
       case "js.exception":
-        return `  expect(errors.length, 'expected an uncaught exception during the final step').toBeGreaterThan(0);`;
+        return `  expect(errors.some(e => e.includes(${JSON.stringify(signal.message.replace(/^Uncaught exception: /, ""))}))).toBe(true);`;
+      case "console.error":
+        return `  expect(consoleErrors.some(e => e.includes(${JSON.stringify(signal.message.replace(/^Console error: /, ""))}))).toBe(true);`;
+      case "net.failed":
+        return `  expect(failed.includes(${endpoint})).toBe(true);`;
+      case "net.slow":
+        return `  expect(responses.some(r => r.url === ${endpoint} && r.ms > 3000)).toBe(true);`;
+      case "net.4xx":
       case "net.5xx":
-        return `  expect(statuses.some((s) => s >= 500), 'expected a 5xx response during the final step').toBe(true);`;
       case "nav.404":
-        return `  expect(statuses.some((s) => s === 404), 'expected the internal link to lead to a not-found page').toBe(true);`;
+        return `  expect(responses.some(r => r.url === ${endpoint} && r.status === ${Number(detail.status)})).toBe(true);`;
+      case "perf.slow-interaction":
+        return `  expect(Math.max(0,...metrics.interactions.map((i:{ duration:number })=>i.duration))).toBeGreaterThan(${Number(detail.interactionMs)>500?500:200});`;
+      case "perf.long-task":
+        return "  expect(metrics.longTaskTotalMs).toBeGreaterThan(300);";
+      case "perf.layout-shift":
+        return "  expect(metrics.layoutShift).toBeGreaterThan(0.1);";
+      case "layout.clipped-text":
+      case "layout.overlap":
+      case "layout.small-target": {
+        const key = signal.detector === "layout.overlap" ? "overlaps" : signal.detector === "layout.small-target" ? "small" : "clipped";
+        return `  const layout = await page.evaluate(${inspectLayout.toString()});\n  expect(layout.${key}.length).toBeGreaterThan(0);`;
+      }
+      case "form.silent-failure":
+        return `  expect(responses.some(r => r.url === ${endpoint} && r.status >= 400) || failed.includes(${endpoint})).toBe(true);
+  expect(await page.locator('body').innerText()).toBe(previousText);`;
       case "form.duplicate-submit":
-        return `  await page.waitForTimeout(500);\n  expect(orderPosts, 'expected the order request to fire twice').toBeGreaterThanOrEqual(2);`;
+        return `  expect(writes.some((r,i) => r.url === ${endpoint} && writes.slice(0,i).some(p => p.body === r.body && p.method === r.method && p.url === r.url))).toBe(true);`;
       case "nav.back-broken":
         return `  await page.goBack({ waitUntil: 'load' }).catch(() => null);\n  await page.waitForTimeout(500);\n  const back = await page.evaluate(() => ({ url: location.href, text: document.body.innerText.replace(/\\s+/g, ' ').trim() }));\n  expect(back.url + '|' + back.text, 'going back should not break or change the previous screen').not.toBe(before.url + '|' + before.text);`;
       case "nav.blank":
@@ -43,25 +71,31 @@ export function generateReproScript(args: {
       case "nav.stuck-loading":
         return `  expect(await page.locator('[role="status"], [aria-busy="true"], .spinner, .loading').count(), 'expected a loading indicator to stay on screen').toBeGreaterThan(0);`;
       case "form.accepts-invalid":
-        return `  // the invalid form was submitted: no error message stopped it\n  expect(statuses.filter((s) => s >= 200 && s < 400).length + orderPosts, 'expected the invalid submission to reach the server').toBeGreaterThan(0);`;
+        return "  expect(metrics.invalidSubmit && writes.length > 0).toBe(true);";
       case "layout.overflow-x":
         return `  const overflow = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth + 2);\n  expect(overflow, 'expected the page to scroll sideways').toBe(true);`;
-      case "a11y.violation":
+      case "a11y.violation": {
+        if (detail.id === "html-has-lang") {
+          return `  expect(await page.evaluate(() => Boolean(document.documentElement.getAttribute('lang'))), 'expected the html element to have no lang attribute').toBe(false);`;
+        }
         return `  const unnamed = await page.evaluate(() => Array.from(document.querySelectorAll('button, a[href], [role="button"], [role="link"]')).filter((el) => { const h = el; const r = h.getBoundingClientRect(); const st = getComputedStyle(h); if (!r.width || !r.height || st.visibility === 'hidden' || st.display === 'none') return false; if ((h.getAttribute('aria-label') || '').trim() || (h.getAttribute('aria-labelledby') || '').trim() || (h.getAttribute('title') || '').trim()) return false; const text = (h.innerText || h.textContent || '').trim(); if (/[\\p{L}\\p{N}]/u.test(text)) return false; if (h.querySelector("img[alt]:not([alt='']), svg title")) return false; return true; }).length);\n  expect(unnamed, 'expected a control with no accessible name').toBeGreaterThan(0);`;
+      }
       case "layout.broken-image":
         return `  const broken = await page.evaluate(() => Array.from(document.images).filter((im) => im.complete && im.naturalWidth === 0).length);\n  expect(broken, 'expected an image to fail loading').toBeGreaterThan(0);`;
       case "control.dead":
         return `  // the control must do nothing visible: same URL, same text, same DOM size\n  const after = await page.evaluate(() => ({ url: location.href, text: document.body.innerText.replace(/\\s+/g, ' ').trim(), nodes: document.querySelectorAll('*').length }));\n  expect(after.url, 'the page must not navigate').toBe(before.url);\n  expect(after.text, 'the page text must not change').toBe(before.text);\n  expect(after.nodes, 'the page DOM must not change').toBe(before.nodes);`;
       case "control.timeout":
-        return `  await expect(performStep(page, actions.length - 1)).rejects.toThrow();`;
+        return "  expect(timeout).toBe(true);";
+      case "page.crash":
+        return "  expect(crashed).toBe(true);";
       default:
-        return `  // original signal: ${signal?.detector ?? "unknown"}: ${(signal?.message ?? "").replace(/\n/g, " ").slice(0, 160)}\n  expect(errors.length + statuses.filter((s) => s >= 400).length, 'expected the problem to recur').toBeGreaterThan(0);`;
+        return "  test.skip(true, 'No automated assertion available for this observation');";
     }
   })();
 
   const stateBeforeNeeded = signal?.detector === "control.dead" || signal?.detector === "nav.back-broken";
 
-  return `// Generated by Gremlin for finding ${findingId}: ${title.replace(/[\n']/g, " ")}
+  return `// Generated by Gremlin for finding ${findingId}: ${title.replace(/[\r\n\u2028\u2029]/g, " ")}
 // Re-run with: npx playwright test <this-file>
 import { test, expect } from '@playwright/test';
 
@@ -70,7 +104,7 @@ const START_URL = ${JSON.stringify(startUrl)};
 // The recorded actions, in order.
 const actions = ${JSON.stringify(steps.map((s) => ({ kind: s.action.kind, payload: s.action.payload })), null, 2)} as {
   kind: 'click' | 'fill' | 'select' | 'press' | 'navigate';
-  payload: { locator: Record<string, unknown>; value?: string; option?: string; key?: string; doubleClick?: boolean };
+  payload: { locator: Record<string, unknown>; value?: string; option?: string; key?: string; doubleClick?: boolean; repeat?:number; duringLoad?:boolean; throttle?:number; zoom?:number; elementRole?:string };
 };
 
 function locatorFor(page: import('@playwright/test').Page, recipe: Record<string, unknown>) {
@@ -92,37 +126,66 @@ async function performStep(page: import('@playwright/test').Page, index: number,
   const payload = action.payload;
   if (action.kind === 'click') {
     const loc = locatorFor(page, payload.locator);
-    if (payload.doubleClick) {
+    if (payload.duringLoad) await page.reload({ waitUntil: 'commit' });
+    if (payload.repeat) await loc.click({ clickCount: payload.repeat, timeout: 5000 });
+    else if (payload.doubleClick) {
       await loc.dblclick({ timeout: 10000 });
     } else {
       await loc.click({ timeout: 10000 });
     }
   }
-  else if (action.kind === 'fill') await locatorFor(page, payload.locator).fill(String(payload.value ?? ''), { timeout: 10000 });
+  else if (action.kind === 'fill') {
+    const loc = locatorFor(page, payload.locator);
+    await loc.fill(String(payload.value ?? ''), { timeout: 5000 });
+    if (payload.elementRole === 'spinbutton') await loc.blur({timeout:500});
+  }
   else if (action.kind === 'select') await locatorFor(page, payload.locator).selectOption(String(payload.option!), { timeout: 10000 });
   else if (action.kind === 'press') await page.keyboard.press(String(payload.key ?? 'Escape'));
   else if (action.kind === 'navigate' && payload.key === 'reload') {
     const vp = payload.viewport as { width: number; height: number } | undefined;
     if (vp) await page.setViewportSize(vp);
+    if (payload.throttle) {
+      const cdp = await page.context().newCDPSession(page);
+      await cdp.send("Emulation.setCPUThrottlingRate", {rate: payload.throttle});
+    }
     await page.reload({ waitUntil: 'load' });
+    if (payload.zoom) await page.evaluate(z => document.documentElement.style.zoom = String(z), payload.zoom);
   }
   await page.waitForLoadState('load');
   await page.waitForTimeout(waitMs);
 }
 
-test('${findingId}: ${title.replace(/['\n]/g, " ")}', async ({ page }) => {
+for (let attempt = 1; attempt <= Number(process.env.GREMLIN_REPEATS || 1); attempt++)
+test(${JSON.stringify(findingId + " " + title)} + ' #' + attempt, async ({ page }) => {
+  await page.addInitScript({content: ${JSON.stringify(SETTLE_INIT_SCRIPT)}});
   await page.goto(START_URL, { waitUntil: 'load' });
   await page.waitForTimeout(200);
 ${leadCode.length ? `\n  // replay the recorded trail up to the problem\n${leadCode}\n` : ""}
-  // instrument, then perform the final step once: ${steps[last]?.action.label ?? ""}
+  // instrument, then perform the final step once: ${steps[last]?.action.label.replace(/[\r\n\u2028\u2029]/g," ") ?? ""}
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(String(e)));
-  const statuses: number[] = [];
-  page.on('response', (r) => statuses.push(r.status()));
-  let orderPosts = 0;
-  page.on('request', (r) => { if (r.method() === 'POST' && r.url().includes('/api/orders')) orderPosts++; });
+  let crashed = false;
+  page.on('crash', () => {crashed=true;});
+  const responses: {url:string;status:number;method:string;body:string|null;ms:number}[] = [];
+  const consoleErrors: string[] = [];
+  const failed: string[] = [];
+  page.on('console', m => {if(m.type()==='error') consoleErrors.push(m.text());});
+  page.on('requestfailed', r => failed.push(r.url().split('?')[0]));
+  page.on('response', r => {
+    const req=r.request();
+    responses.push({url:r.url().split('?')[0],status:r.status(),method:req.method(),body:req.postData(),ms:req.timing().responseStart});
+  });
+  const previousText = await page.locator('body').innerText();
+  await page.evaluate(() => (window as any).__gremlinResetStep());
   ${stateBeforeNeeded ? "const before = await page.evaluate(() => ({ url: location.href, text: document.body.innerText.replace(/\\s+/g, ' ').trim(), nodes: document.querySelectorAll('*').length }));" : ""}
-  await performStep(page, actions.length - 1, 300);
+  let timeout = false;
+  try { await performStep(page, actions.length - 1, 450); }
+  catch(error) {
+    timeout = error instanceof Error && error.name === 'TimeoutError';
+    if (!crashed && !(timeout && ${signal?.detector === "control.timeout"})) throw error;
+  }
+  const writes = responses.filter(r => r.status >= 200 && r.status < 300 && ['POST','PATCH','PUT'].includes(r.method));
+  const metrics = crashed ? null : await page.evaluate(() => (window as any).__gremlinSettleState());
 
 ${assertion}
 });
@@ -141,7 +204,7 @@ export function generateSoakRepro(args: {
   grewPercent: number;
 }): string {
   const { findingId, title, startUrl, pathActions, loopActions, repetitions, metric, grewPercent } = args;
-  return `// Generated by Gremlin for finding ${findingId}: ${title.replace(/[\n']/g, " ")}
+  return `// Generated by Gremlin for finding ${findingId}: ${title.replace(/[\r\n\u2028\u2029]/g, " ")}
 // Soak reproduction: replay the loop ${repetitions} times and check that ${metric} keeps growing.
 // Re-run with: npx playwright test <this-file>
 import { test, expect } from '@playwright/test';
@@ -153,8 +216,8 @@ const loop = ${JSON.stringify(loopActions, null, 2)} as { kind: string; payload:
 function locatorFor(page: import('@playwright/test').Page, recipe: Record<string, unknown>) {
   if (recipe.strategy === 'role') {
     const name = String(recipe.name);
-    const matcher = /\d/.test(name)
-      ? new RegExp('^' + name.replace(/[.*+?^\${}()|[\]\\]/g, '\\$&').replace(/\d+/g, '\\d+') + '$', 'i')
+    const matcher = /\\d/.test(name)
+      ? new RegExp('^' + name.replace(/[.*+?^\${}()|[\\]\\\\]/g, '\\\\$&').replace(/\\d+/g, '\\\\d+') + '$', 'i')
       : name;
     return page.getByRole(recipe.role as never, { name: matcher, exact: typeof matcher === 'string' }).nth(Number(recipe.index ?? 0));
   }
@@ -190,7 +253,8 @@ async function readMetric(page: import('@playwright/test').Page, client: { send:
   return 0;
 }
 
-test('${findingId}: ${title.replace(/['\n]/g, " ")}', async ({ page }) => {
+for (let attempt = 1; attempt <= Number(process.env.GREMLIN_REPEATS || 1); attempt++)
+test(${JSON.stringify(findingId + " " + title)} + ' #' + attempt, async ({ page }) => {
   test.setTimeout(240000);
   await page.goto(START_URL, { waitUntil: 'load' });
   for (const action of path) await act(page, action);

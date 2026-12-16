@@ -14,6 +14,10 @@ export function createApp(manager: RunManager, opts: { studioDir?: string; fontD
     const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
     const url = String(body.url ?? "").trim();
     if (!url) return c.json({ error: "A URL is required." }, 400);
+    const authFile = typeof body.auth === "string" && body.auth.trim() ? body.auth.trim() : undefined;
+    if (authFile && !fs.existsSync(authFile)) {
+      return c.json({ error: `Session file not found: ${authFile}` }, 400);
+    }
     try {
       const summary = await manager.startRun({
         url,
@@ -23,6 +27,7 @@ export function createApp(manager: RunManager, opts: { studioDir?: string; fontD
         modelCalls: body.modelCalls ? Number(body.modelCalls) : undefined,
         allowDestructive: Boolean(body.allowDestructive),
         headed: Boolean(body.headed),
+        authFile,
       });
       return c.json(summary, 201);
     } catch (err) {
@@ -94,6 +99,7 @@ export function createApp(manager: RunManager, opts: { studioDir?: string; fontD
         decision: decision as never,
         note: body.note ? String(body.note) : undefined,
         severityOverride: body.severityOverride as never,
+        ignoreSimilar: body.ignoreSimilar === true,
       },
       runId,
     );

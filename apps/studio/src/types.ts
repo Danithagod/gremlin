@@ -11,6 +11,8 @@ export interface RunSummary {
   modelCalls: number;
   stopReason?: string;
   error?: string;
+  summaryText?: string;
+  precision?: number;
 }
 
 export interface StepView {
@@ -51,7 +53,8 @@ export interface FindingView {
   evidence: { kind: string; path: string; note?: string }[];
   repro: { scriptPath: string; attempts: number; reproduced: number } | null;
   dedupeKey: string;
-  verdict?: { decision: string; note?: string; at: string };
+  detectors?: string[];
+  verdict?: { decision: string; note?: string; at: string; severityOverride?: FindingView["severity"]; ignoreSimilar?: boolean };
 }
 
 export interface ModelCallView {
@@ -74,4 +77,28 @@ export interface SurfaceView {
   depth: number;
   summary: string;
   at: number;
+}
+
+export interface ReviewDraft {
+  note: string;
+  severityOverride?: FindingView["severity"];
+  ignoreSimilar: boolean;
+}
+
+export interface GraphView {
+  nodes: { id: string; url: string; depth: number; label?: string }[];
+  edges: { from: string; to: string; actionLabel: string; stepId: string }[];
+}
+
+export interface MetricSample {
+  loopId: string;
+  iteration: number;
+  metrics: Record<string, number>;
+  stepIndex: number;
+}
+
+export interface BudgetView {
+  steps: number;
+  timeMs: number;
+  modelCalls: number;
 }

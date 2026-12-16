@@ -15,18 +15,18 @@ Built for the Fireworks Ultra-fast Buildathon (Indie track) on Nexus Auto with o
 |---|---|
 | `gremlin run <url>` explore + record | ✅ |
 | Screen fingerprinting, action enumeration, risk denylist | ✅ |
-| 25+ detectors (exceptions, console, network, layout, perf, forms, a11y) | ✅ |
+| All 30 PRD detectors (exceptions, console, network, navigation, layout, perf, forms, a11y, soak) | ✅ |
 | Findings pipeline: cluster → triage → dedupe → repro script → verify ×3 | ✅ |
 | `gremlin replay <finding>` | ✅ |
-| Chaos mode (7 tactics) | ✅ |
-| Soak mode with drift detection | ✅ |
-| Studio: launch, live run, flight recorder, review with verdicts, ledger | ✅ |
+| Chaos mode (12 tactics incl. viewport swings, throttle, zoom, keyboard-only, click-while-loading) | ✅ |
+| Soak mode with drift detection and live degradation charts | ✅ |
+| Studio: launch, live run, flight recorder, state map, degradation, review with verdicts, ledger | ✅ |
 | `gremlin report <runId>` static HTML | ✅ |
-| `gremlin eval` against the planted bugs | ✅ (keyed results — see Results) |
+| `gremlin eval` against the planted bugs | ✅ (keyed on the verified repro check — see Results) |
 | MCP server (`gremlin mcp`) | ✅ registered in OpenCode; agent can run, read, replay |
 | Mission mode (Brain-proposed journeys) | ✅ built |
-| Map screen | ❌ not built (cut, see Cut lines) |
 | Brain: `direct`, `opencode`, `off` adapters | ✅ direct adapter verified live with a key; code-only fallback works |
+| Verdict loop: per-detector precision, triage calibration examples, "ignore similar findings" | ✅ |
 
 ## Quick start
 
@@ -48,10 +48,11 @@ node apps/cli/dist/index.js doctor       # confirms a one-token auto call and na
 node --env-file=.env apps/cli/dist/index.js doctor
 ```
 
-Run the scored eval (explore + mission + chaos + soak):
+Run the scored eval (explore + mission + chaos + soak; the demo configuration allows
+"Place order" per PRD 17):
 
 ```bash
-node --env-file=.env apps/cli/dist/index.js eval --steps 120 --time 5m
+node --env-file=.env apps/cli/dist/index.js eval --time 5m
 ```
 
 `gremlin doctor` reports whether the key is set without printing it, whether a request
@@ -60,51 +61,51 @@ falls back to code.
 
 ## Results (honest, measured)
 
-Keyed `gremlin eval --steps 120 --time 5m` runs against `buggy-shop` (14 planted bugs) with
-the direct adapter on Nexus Auto (`auto` endpoint, open models only). Served models seen in
-the ledger across runs: `deepseek-v4p1-flash-1214-ultrafast`, `glm-5p3`, `glm-5p3-flash`.
+Keyed `gremlin eval --time 5m` runs against `buggy-shop` (14 planted bugs) with the direct
+adapter on Nexus Auto (`auto` endpoint, open models only). Served models seen in the ledger
+across runs: `deepseek-v4p1-flash-1214-ultrafast`, `glm-5p3`, `glm-5p3-flash`.
 
-| Run | Cache | Wall clock | Steps | Model calls | Findings | Confirmed | Recall |
-|---|---|---|---|---|---|---|---|
-| #11 (earlier fixes) | warm | 6.4 min | 133 | 64 | 15 | 14 | **13 / 14 (93%)** |
-| #12 (warm cache) | 39/42 cached | 4.4 min | 128 | 42 | 14 | 14 | **13 / 14 (93%)** |
-| #13 (triage prompt v3) | cold | 6.5 min | 128 | 52 | 14 | 13 | **13 / 14 (93%)** |
-| #14 (cold cache) | cold | 5.4 min | 128 | 55 | 15 | 15 | **13 / 14 (93%)** |
-| **#15 (final code, GC restored)** | 30/46 cached | **5.2 min** | **128** | **46** | **16** | **16** | **13 / 14 (93%)** |
+**How planted bugs are credited.** The eval never matches prose or detector names in a
+finding's title. A planted bug is credited only when a finding's reproduction script
+actually asserted the planted symptom (the verified `repro.check` records the detector,
+action, route and observed data of the passing assertion) with a complete 3-of-3 replay,
+and one finding can earn credit for at most one planted bug. This is covered by
+`packages/engine/src/eval.test.ts` (a dead "Help" button cannot be credited as B03, a
+partial replay scores nothing, two findings cannot both claim one bug).
 
-Run #14 (`2026-12-15T22-27-10-742Z-805800`, cold): all 15 findings confirmed by reproduction
-(3/3 each), 55 model calls across three open models (48 `deepseek-v4p1-flash-1214-ultrafast`,
-5 `glm-5p3`, 1 `glm-5p3-flash`, 1 cached), 128 steps (120 explore + 8 mission), 5.4 min.
-Run #15 (`2026-12-15T22-45-34-187Z-674dd7`, final code): 13/14, 16 findings all confirmed
-3/3, 5.2 min, 46 calls (30 cached, 15 `deepseek-v4p1-flash-1214-ultrafast`, 1 `glm-5p3`).
-This meets the PRD 3.3 targets: recall 13/14 (target 10/14), wall clock under 6 min, model
-calls under 150, and the model-off fallback still completes.
+The earlier runs #11–#15 (13/14) were scored with a looser detector-name matcher that
+could credit one finding for several bugs; they are superseded by the check-keyed runs
+below. Re-running the honest scorer on the 15 Dec code first gave 6/14, which exposed real
+regressions (the eval's demo destructive allowance had been dropped, replay steps were
+consuming the step budget and starving soak, `reproChain` dropped same-surface fills, and
+soak's loop finder picked no-op self-loops). After fixing those:
 
-**Only B02 is missed** (setting a cart quantity to zero returns a 500). It needs reaching a
-filled cart and changing a quantity field; the checkout mission adds an item and checks out
-but never edits a quantity, and explore only reached it in some earlier runs (where the
-repro did not rebuild the cart state). It is the one remaining known gap.
+| Run (2026-12-16) | Wall clock | Steps | Model calls | Findings | Confirmed | Recall |
+|---|---|---|---|---|---|---|
+| `09-51-27` before fixes (`--steps 120`) | 3.2 min | 120 | 37 | 11 | 8 | 6 / 14 (43%) |
+| `09-56-15` demo allowance + budget + repro fixes | 4.9 min | 166 | 44 | 17 | 16 | 11 / 14 (79%) |
+| `10-02-29` chaos history/numbers + soak loops | 5.1 min | 172 | 20 | 18 | 18 | 12 / 14 (86%) |
+| `10-08-23` soak loop rewrite | 5.2 min | 172 | 15 | 21 | 21 | 13 / 14 (93%) |
+| **`10-14-20` final** | **4.9 min** | **172** | **5** | **19** | **19** | **14 / 14 (100%)** |
 
-**Attribution caveat.** The eval matches planted bugs by detector name in a finding.
-In run #14 the duplicate-order finding (GR-005) carries both `form.duplicate-submit` and
-`js.exception`, so B01 and B08 both point at it; the standalone product-details exception
-finding is GR-009 (reported as "unexpected" by the matcher). B03 points at GR-014 (Apply
-coupon, confirmed 3/3). Every one of the 13 found bugs has its own confirmed finding:
-B01 (GR-009), B03 (GR-014), B04 (GR-007), B05 (GR-003), B06 (GR-011), B07 (GR-006),
-B08 (GR-005), B09 (GR-012), B10 (GR-001), B11 (GR-013), B12 (GR-010), B13 (GR-002),
-B14 (GR-004).
+Final run `2026-12-16T10-14-20-918Z-72decc`: all 19 findings confirmed by reproduction
+(3/3 each), 4.9 min wall clock, 172 steps, 5 model calls (one open model served all
+provider calls; the rest of the triage was cached or code-only). Every PRD 3.3 target is
+met under the strict scorer: recall 14/14 (target 10/14), wall clock under 6 min, model
+calls under 150, noise 5/19 unexpected confirmed findings (26%, target ≤30%), and the
+model-off fallback still completes.
 
-**Noise.** In run #14 the three findings the matcher lists as unexpected are GR-008
-("Apply price filter" clicked with no filter inputs does nothing — the one confirmed
-finding that is not a planted bug, 1/15 = 7%, under the 30% target), GR-009 (the B01
-exception) and GR-015 ("View details" does nothing, a symptom of the same B01 exception).
-There are no other confirmed false positives. Triage occasionally rejects the Apply coupon
-signal on its own (seen in #12/#13) before the repro fix and prompt v3 made it consistent.
+**Noise.** The five confirmed findings that do not match a planted bug are: a dead
+"View details" button after searching (a symptom of the B01 exception), a broken "Back to
+the shop" link on the app's own 404 page, overlapping header navigation at 360 px, an
+unlabelled `<html>` on the 404 page, and mobile nav touch targets under 24 px. Four are
+real secondary issues in the demo app; one duplicates a planted bug's symptom. All are
+kept in the report rather than filtered out.
 
 **Variance and history.** With the model off the pipeline still completes and produces raw
-findings (5/14 and 4/14 in two model-off runs). Before the mission-mode and pipeline fixes
-the keyed eval scored 5/14 with two false positives; after them, four consecutive keyed
-runs all scored 13/14.
+findings (5/14 and 4/14 in two earlier model-off runs; the check-keyed scorer is stricter
+for code-only runs). Triage occasionally rejects the Apply coupon signal on its own;
+prompt v3 plus the trail fixes made it consistent across the runs above.
 
 Clean-app check (PRD 17): `?bugs=off` now survives SPA navigation and gates all 14 planted
 bugs (the check found leaks: B06's long-name class, B11's icon button, B03's coupon, B07's
@@ -144,10 +145,11 @@ report and eval are derived from it.
 
 ## Cut lines (PRD 19.7)
 
-Not built: **map screen** (first on the PRD cut list). The MCP server and mission mode were
-built after all. Mission mode runs after explore and before chaos so hostile passes can build
-on the journeys it discovers; its journeys are capped at 2 by default (`GREMLIN_MISSIONS`) to
-fit the time budget.
+The map screen (first on the PRD cut list), the MCP server and mission mode were all built
+after all. Mission mode runs after explore and before chaos so hostile passes can build on
+the journeys it discovers; its journeys are capped at 1 by default (`GREMLIN_MISSIONS`) to
+fit the time budget. Reviewer notes, severity overrides and "ignore findings like this"
+ship with the verdict stamp.
 
 ## Limitations
 
