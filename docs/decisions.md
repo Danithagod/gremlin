@@ -1364,3 +1364,58 @@ built — waiting on Danish's decision.
 **Decided (Danish, 17 Dec 2026):** the headline number is measured with `gremlin eval --brain off`
 — eval alone may run code-only, to measure what the model adds; `run`, the server and agent
 sessions keep requiring a model. PRD §17 updated (`--compare-brain` was never built).
+
+## 17 Dec 2026 (evening): v2 eval baseline measured with `--brain off`
+
+Default budgets (5 min, 250 steps, 400 model calls), warm cache, one run each. The market run
+was killed mid-verification by a tool restart once (its folder then read as `failed /
+interrupted` with its step count — the new honest-summary path in the wild) and re-run.
+
+| Run | Result | Wall clock | Steps | Model calls |
+|---|---|---|---|---|
+| buggy-shop `--bugs f` (model on) | F **1/8** (F06) | 5.2 min | 138 | 103 |
+| buggy-shop `--bugs f --brain off` | F 0/8 | 3.9 min | 113 | 0 |
+| buggy-ledger `--bugs f` (model on) | F **2/4** (F10, F12) | 4.0 min | 46 | 56 |
+| buggy-ledger `--bugs f --brain off` | F 0/4 | 3.9 min | 40 | 0 |
+| buggy-shop `--bugs b` (model on) | B **8/14** (57%) | 5.2 min | 116 | 98 |
+| market `--bugs on` (model on) | M **0/10** | 5.2 min | 77 | 73 |
+| buggy-shop `--bugs off` (model on) | 0 confirmed property findings | 5.2 min | 139 | 78 |
+| buggy-ledger `--bugs off` (model on) | 0 confirmed property findings | 5.2 min | 81 | 65 |
+| market `--bugs off` (model on) | 0 confirmed property findings | 5.2 min | 74 | 68 |
+
+Against PRD §3.3 / §19.8: functional recall with the model on is **3/12** (target ≥7/12); the
+model-on-minus-off difference is **3** (target ≥6; model off is 0/12 as expected, no
+properties); B recall is **8/14** (target ≥12/14; missed B01, B03, B04, B07, B09, B11). Met:
+0 confirmed property findings on all three clean apps, every run under 6 min, at most 103
+model calls. Market's sealed set stays at 0/10.
+
+Notes from the logs: buggy-shop F misses are all cart/filter/checkout flows (F01–F05, F07,
+F08); its run produced one confirmed property finding (F06) and one candidate functional
+finding (coupon). The chat widget's overlay keeps showing up as a confirmed layout finding and
+covers targets (the open item from the buggy-shop redesign). Market spends its 5 min on
+product pages (1.7 s/step), reaching 18 screens and 77 steps.
+
+## 17 Dec 2026: market UI built out on shadcn primitives (Danish's request)
+
+Danish asked for the buggy shop's UI to be updated with shadcn and proper styled components.
+Per the 2026-12-16 decision (buggy-shop stays the frozen detector-set regression; the shadcn
+shop is `apps/market`), the work went to `apps/market` and buggy-shop was left untouched.
+
+- **New shadcn primitives** in `apps/market/src/components/ui/`: `alert`, `breadcrumb`, `empty`
+  (new-york style, matching the existing files; `EmptyTitle` accepts `asChild` to keep headings).
+- **Header:** mobile navigation via a left `Sheet` ("Open menu"); desktop nav, account menu,
+  cart sheet and announcement bar unchanged.
+- **Screens:** structured footer (Shop / Account columns); active-filter chips and `Empty`
+  no-match state on the catalog; `Breadcrumb` and an `Alert` shipping note on product; `Empty`
+  states on cart, checkout, saved, account orders and 404; numbered step cards and inline error
+  icons on checkout; success `Alert` on the order confirmation page.
+- **Bugs unchanged.** No store/server/bug logic touched and every trigger string, label,
+  `data-testid` and aria-label kept. Verified in Playwright (24/24 checks): all ten M-bugs
+  reproduce with bugs on (M01 sort breaks after Load more; M02 5 vs 1 card; M03 stock frozen
+  on variant change; M04 discount frozen at −$2.20; M05 wrong variant removed; M06 Express
+  $14.95 with unchanged total; M07 account total $22.00 vs confirmation $29.77; M08 stock
+  14→13 after buying 3; M09 saved item returns on reload; M10 plus-address rejected). With
+  `?bugs=off` the matching clean behaviours all pass (sorted pages, count matches, stock
+  follows variant, discount −$4.40, total follows shipping, account total matches, plus
+  address accepted, saved remove persists). No horizontal overflow at 390 px on any route;
+  no console errors or warnings.
