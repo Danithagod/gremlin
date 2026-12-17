@@ -1351,3 +1351,7 @@ runs read as `running`/`failed` as above. Full suite, `bun run build`, and
 Open: how the PRD's "recall with the model on minus recall with the model off" (§3.3) should be
 measured now that the CLI refuses to run with the model off and `--compare-brain` was never
 built — waiting on Danish's decision.
+
+**Decided (Danish, 17 Dec 2026):** the headline number is measured with `gremlin eval --brain off`
+— eval alone may run code-only, to measure what the model adds; `run`, the server and agent
+sessions keep requiring a model. PRD §17 updated (`--compare-brain` was never built).

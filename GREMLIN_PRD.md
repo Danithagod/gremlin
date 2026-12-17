@@ -817,7 +817,7 @@ Every verdict is appended to `.gremlin/evals/verdicts.jsonl` with the finding's 
 
 `gremlin eval` runs against the demo app and compares findings to the planted-bug manifest (section 17). Output: recall (planted bugs found and confirmed), unexpected findings, run time, model calls, and a table of which planted bugs were missed. This number goes in the demo video and the README.
 
-(v2) `gremlin eval` reports two sets separately: the detector set B01–B14 and the held-out functional set F01–F12 (§17.2), across both demo apps. `gremlin eval --compare-brain` runs each app twice, model on and model off, and prints functional recall for both and the difference. It also runs each app with its bugs off and reports confirmed property findings there (which should be zero) and the share of properties retired as wrong.
+(v2) `gremlin eval` reports two sets separately: the detector set B01–B14 and the held-out functional set F01–F12 (§17.2), across both demo apps. The default run has the model on; `gremlin eval --brain off` runs the same eval code-only (eval is the only command allowed to run without a model), and the pair gives functional recall for both and the difference. It also runs each app with its bugs off and reports confirmed property findings there (which should be zero) and the share of properties retired as wrong.
 
 A functional bug counts as found when a confirmed finding of category `functional` has a failing step on the bug's route and a property claim that matches the bug's `match` terms in the manifest. The match terms live only in the manifest and in `packages/engine/src/eval.ts`, never in the tester or its prompts.
 
@@ -1322,7 +1322,7 @@ M1–M5 are done (see `docs/decisions.md`). M6 builds the v2 design. Build in th
 4. **Model tasks (Fri 18).** `spec-surface` with grounding and one repair attempt; `adjudicate`; violations into the pipeline; reproduction scripts with the bundled evaluator; then `judge-step`.
 5. **Search and missions (Sat 19).** Boundary values in `form-fill`; `persists`; the frontier boost; mission postconditions; `eventually`.
 6. **Studio (Sat 19).** In the inspector, a property finding shows the claim, the counterexample as a small table of probe values (before and after), and the property's statistics. The ledger shows calls per minute. A "Properties" list per run shows active, retired and vacuous properties.
-7. **Prove and ship (Sun 20).** Run `gremlin eval --compare-brain` on both apps, record the numbers in the README with the limits from §10A.8, then the video.
+7. **Prove and ship (Sun 20).** Run `gremlin eval` and `gremlin eval --brain off` on both apps, record the numbers in the README with the limits from §10A.8, then the video.
 
 Acceptance:
 - The F-bugs and their manifests are in a commit dated before the first commit that adds probes or the checker.

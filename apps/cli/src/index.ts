@@ -448,8 +448,15 @@ program
   .option("--headed", "show the browser window")
   .option("--bugs <set>", "planted sets to turn on: b (detector set, default), f, on (both) or off")
   .option("--app <name>", "demo app: buggy-shop (default), buggy-ledger or market")
+  .option("--brain <mode>", "on (default) or off: eval alone may run code-only, to measure what the model adds (§3.3)")
   .action(async (opts: Record<string, unknown>) => {
-    requireModel(opts.llmCalls);
+    // Eval is the one command that may run without a model: the model-off number in the
+    // README and the video comes from it (decision, 17 Dec 2026). Runs and agent sessions
+    // still require one.
+    const brainMode = String(opts.brain ?? (process.env.GREMLIN_BRAIN?.toLowerCase() === "off" ? "off" : "on")).toLowerCase();
+    if (!["on", "off"].includes(brainMode)) throw new Error("--brain must be on or off");
+    if (brainMode === "on") requireModel(opts.llmCalls);
+    if (brainMode === "off") console.log("Model off: code-only eval, detectors only (no properties are written).");
     const { loadBugs, scoreFindings, formatEval, startShop, loadFunctional, scoreFunctional, formatFunctional } = await import("@gremlin/engine");
     const app = String(opts.app ?? "buggy-shop");
     if (!["buggy-shop", "buggy-ledger", "market"].includes(app)) throw new Error("--app must be buggy-shop, buggy-ledger or market");
@@ -486,7 +493,11 @@ program
       const baseDir = defaultBaseDir(cwd);
       const store = RunStore.newRun(baseDir);
       fs.mkdirSync(path.join(baseDir, "cache"), { recursive: true });
-      const brain = createBrain({ totalCalls: config.budgets.modelCalls, cacheDir: path.join(baseDir, "cache") });
+      const brain = createBrain({
+        totalCalls: config.budgets.modelCalls,
+        cacheDir: path.join(baseDir, "cache"),
+        env: brainMode === "off" ? { ...process.env, GREMLIN_BRAIN: "off" } : process.env,
+      });
       const engine = new Engine({
         config,
         store,
