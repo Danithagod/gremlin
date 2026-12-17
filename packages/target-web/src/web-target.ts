@@ -40,6 +40,11 @@ export interface WebTargetOptions {
   storeDir: string;
   /** Persist a surface snapshot file (wired to the run store by the engine) */
   writeSurface(id: string, text: string): void;
+  /**
+   * Live view: receives the main page as a stream of JPEG frames (base64) while the run
+   * goes on, from Chromium's screencast. Frames are shown live and never stored.
+   */
+  onFrame?(jpegBase64: string): void;
 }
 
 export class WebTarget implements Target {
@@ -136,6 +141,18 @@ export class WebTarget implements Target {
       }
     });
     await cdp.send("Fetch.enable", { patterns: [{ resourceType: "Document" }] });
+    if (this.opts.onFrame) {
+      const onFrame = this.opts.onFrame;
+      // Chromium sends a frame when the page repaints and waits for an ack before more
+      // than maxFramesInFlight are outstanding, so a slow viewer slows frames, not the run.
+      cdp.on("Page.screencastFrame", ({ data, sessionId }) => {
+        onFrame(data);
+        void cdp.send("Page.screencastFrameAck", { sessionId }).catch(() => undefined);
+      });
+      await cdp
+        .send("Page.startScreencast", { format: "jpeg", quality: 70, maxWidth: 1280, maxHeight: 800, everyNthFrame: 1 })
+        .catch(() => this.log("Live view unavailable for this browser"));
+    }
     this.detectors.attach(this.page, (m) => this.log(m));
 
     // New tabs are captured and closed after observation (PRD 7.1).
@@ -509,6 +526,24 @@ export class WebTarget implements Target {
     };
   }
 
+  /**
+   * Live view: say where on screen the gremlin is about to act, so the Studio can move its
+   * cursor there. Best effort and quick: it never delays or fails the action.
+   */
+  private async point(loc: ReturnType<typeof resolveLocator>, kind: string): Promise<void> {
+    if (!this.opts.onFrame) return;
+    try {
+      const target = loc.first();
+      await target.scrollIntoViewIfNeeded({ timeout: 800 });
+      const box = await target.boundingBox({ timeout: 300 });
+      const vp = this.page?.viewportSize();
+      if (!box || !vp) return;
+      this.opts.emit({ type: "agent.pointer", kind, x: box.x, y: box.y, w: box.width, h: box.height, vw: vp.width, vh: vp.height });
+    } catch {
+      // No position: the cursor stays where it was.
+    }
+  }
+
   private async dispatch(action: Action, payload: WebActionPayload): Promise<void> {
     const page = this.page!;
     switch (action.kind) {
@@ -516,6 +551,7 @@ export class WebTarget implements Target {
         if (payload.href) return; // external: recorded, never followed
         if (payload.duringLoad) await page.reload({ waitUntil: "commit", timeout: 5000 });
         const loc = resolveLocator(page, payload.locator);
+        await this.point(loc, "click");
         if (payload.doubleClick) {
           // Chaos double-submit: a real double-click fires two click events back to back.
           await loc.dblclick({ timeout: 5000 });
@@ -526,6 +562,7 @@ export class WebTarget implements Target {
       }
       case "fill": {
         const loc = resolveLocator(page, payload.locator);
+        await this.point(loc, "type");
         await loc.fill(payload.value ?? "", { timeout: 5000 });
         if (payload.elementRole === "spinbutton") await loc.blur({ timeout: 500 });
         return;
@@ -533,6 +570,7 @@ export class WebTarget implements Target {
       case "select": {
         if (payload.option == null) return;
         const loc = resolveLocator(page, payload.locator);
+        await this.point(loc, "select");
         try {
           await loc.selectOption(payload.option, { timeout: 5000 });
         } catch {

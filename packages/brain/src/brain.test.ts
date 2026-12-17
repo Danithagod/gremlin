@@ -170,3 +170,39 @@ describe("snapshot diff for judge-step", () => {
     expect(d).toEqual({ removed: ['- cell "1"'], added: ['- cell "2"'] });
   });
 });
+
+describe("answer cache across ports", () => {
+  it("reuses an answer for the same app on another local port, with this run's address in it", async () => {
+    const cacheDir = mkdtempSync(path.join(tmpdir(), "gremlin-brain-port-"));
+    try {
+      let calls = 0;
+      const answer = (origin: string) => `{"label":"Shop","purpose":"Browse ${origin}/cart"}`;
+      const make = () =>
+        new GremlinBrain({ totalCalls: 20, cacheDir, adapter: adapter(async ({ user }) => {
+          calls++;
+          return response(answer(/http:\/\/127\.0\.0\.1:\d+/.exec(user)![0]));
+        }) });
+      const first = await make().run(labelSurfaceTask("link Cart /url: http://127.0.0.1:4399/cart", "Fallback"));
+      const second = await make().run(labelSurfaceTask("link Cart /url: http://127.0.0.1:4319/cart", "Fallback"));
+      expect(first.cached).toBe(false);
+      expect(second.cached).toBe(true);
+      expect(calls).toBe(1);
+      expect(second.value.purpose).toBe("Browse http://127.0.0.1:4319/cart");
+    } finally {
+      rmSync(cacheDir, { recursive: true, force: true });
+    }
+  });
+
+  it("sends screenshots, and retries without them when the request is refused", async () => {
+    const seen: number[] = [];
+    const brain = new GremlinBrain({ totalCalls: 20, adapter: adapter(async ({ images }) => {
+      seen.push(images?.length ?? 0);
+      if (images?.length) throw new Error("HTTP 400");
+      return response();
+    }) });
+    const res = await brain.run({ ...task, images: [{ mime: "image/png", base64: "AAAA" }] });
+    expect(seen).toEqual([1, 0]);
+    expect(res.ok).toBe(true);
+    expect(res.call.vision).toBe(false);
+  });
+});

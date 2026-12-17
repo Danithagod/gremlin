@@ -30,6 +30,8 @@ export interface TraceState {
   beforeUrl: string;
   afterUrl: string;
   target?: string;
+  /** The after-screenshot, relative to the run folder, for the model to look at */
+  shot?: string;
   /** For persists: the step is the reload that follows the trigger action */
   reloadOf?: string;
 }

@@ -18,6 +18,10 @@ export interface ModelAdapter {
     /** OpenAI-style reasoning_effort; "none" turns reasoning off where the endpoint allows */
     reasoningEffort?: "none";
     signal?: AbortSignal;
+    /** Images sent with the user message (adapters that cannot send images ignore them) */
+    images?: { mime: string; base64: string }[];
+    /** Groups requests that share a prompt prefix, for the provider's prompt cache */
+    cacheKey?: string;
   }): Promise<{
     text: string;
     servedModel: string | null;
@@ -28,6 +32,8 @@ export interface ModelAdapter {
     finishReason?: string | null;
     /** Length of a separate reasoning field, if the served model returned one (never parsed as the answer) */
     reasoningChars?: number | null;
+    /** Prompt tokens served from the provider's prefix cache */
+    cachedPromptTokens?: number | null;
   }>;
 }
 
@@ -81,8 +87,14 @@ export class GremlinBrain implements Brain {
     this.log("warn", `Model turned off for the rest of the run: ${reason}. Continuing code-only.`);
   }
 
+  /**
+   * The answer cache key: the exact question, except that the address of an app running on
+   * this machine is ignored. The model still sees the real address; the same app started
+   * on another port asks the same question, so it gets the same answer.
+   */
   private cacheKey(task: BrainTask<unknown>): string {
-    return stableHash(`${task.name}|v${task.promptVersion}|${task.system}|${task.user}`);
+    const text = `${task.name}|v${task.promptVersion}|${task.system}|${task.user}`.replace(LOCAL_ORIGIN, "http://local-app");
+    return stableHash(text);
   }
 
   setDeadline(deadlineAt: number): void {
@@ -124,7 +136,11 @@ export class GremlinBrain implements Brain {
     const file = this.cacheDir ? path.join(this.cacheDir, `${this.cacheKey(task)}.json`) : null;
     if (file && fs.existsSync(file)) {
       try {
-        const cached = JSON.parse(redact(fs.readFileSync(file, "utf8"))) as { value: unknown };
+        // An answer cached for this app on another port names that port: use this run's.
+        const origin = new RegExp(LOCAL_ORIGIN.source).exec(task.user)?.[0];
+        let text = redact(fs.readFileSync(file, "utf8"));
+        if (origin) text = text.replace(LOCAL_ORIGIN, origin);
+        const cached = JSON.parse(text) as { value: unknown };
         const parsed = task.schema.safeParse(cached.value);
         if (parsed.success) {
           const call = { ...newCall(), promptTokens: 0, completionTokens: 0, cached: true, ok: true, latencyMs: Date.now() - started };
@@ -139,6 +155,9 @@ export class GremlinBrain implements Brain {
     let previous: ModelCall | undefined;
     let maxTokens = task.maxTokens ?? 3000;
     let truncated = false;
+    // If a request with screenshots fails (a model behind the router may not take images),
+    // the second attempt goes without them.
+    let images = task.images?.length ? task.images : undefined;
     for (let i = 0; i < 2; i++) {
       await this.acquire();
       try {
@@ -161,8 +180,10 @@ export class GremlinBrain implements Brain {
         try {
           const res = await this.adapter.complete({
             system: redact(task.system), user: redact(user), maxTokens, timeoutMs, reasoningEffort,
-            signal: this.cancellation.signal,
+            signal: this.cancellation.signal, images, cacheKey: `gremlin-${task.name}`,
           });
+          call.vision = Boolean(images);
+          call.cachedPromptTokens = res.cachedPromptTokens ?? null;
           call.servedModel = res.servedModel ? redact(res.servedModel) : null;
           call.promptTokens = res.promptTokens;
           call.completionTokens = res.completionTokens;
@@ -190,6 +211,8 @@ export class GremlinBrain implements Brain {
         } catch (err) {
           const message = err instanceof Error ? err.message : String(err);
           call.error = /^HTTP \d{3}/.exec(message)?.[0] ?? "Model request failed";
+          call.vision = Boolean(images);
+          if (images && /^HTTP 4\d\d/.test(message) && !/429/.test(message)) images = undefined;
           if (this.state.off) {
             call.error = "Model request cancelled";
             return fallback(call);
@@ -215,6 +238,9 @@ export class GremlinBrain implements Brain {
     this.onCall?.(call);
   }
 }
+
+/** An app on this machine: localhost, 127.0.0.1, [::1] or 0.0.0.0, with any port. */
+const LOCAL_ORIGIN = /https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\]|0\.0\.0\.0)(?::\d+)?/g;
 
 /** Pull the first JSON object/array out of a model answer that may be wrapped in prose. */
 export function extractJson(text: string): unknown {

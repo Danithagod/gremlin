@@ -19,6 +19,16 @@ export interface OracleOptions {
   startedAt: number;
   /** Where new signals go (the engine's run-wide list) */
   onSignal(signal: Signal): void;
+  /** Vision: reads a step screenshot (path relative to the run folder) for the model. */
+  screenshot?(relPath: string): { mime: "image/png"; base64: string } | null;
+}
+
+const SHOT_NOTE =
+  "\n\nA screenshot of the screen is attached. Use it to see what a user sees (layout, visible text, images, overlaps); the snapshot text stays the source for probes and labels.";
+
+/** Attach the screenshot to a task, when there is one. */
+function withShot<T extends { user: string; images?: unknown[] }>(task: T, shot: { mime: "image/png"; base64: string } | null): T {
+  return shot ? { ...task, user: task.user + SHOT_NOTE, images: [shot] } : task;
 }
 
 /** At most this many properties per screen path; more are mostly restatements. */
@@ -115,6 +125,7 @@ export class Oracle {
       beforeUrl: obs.state.beforeUrl,
       afterUrl: obs.state.afterUrl,
       target: obs.state.target,
+      shot: obs.evidence.find((e) => e.note === "after")?.path,
     };
     for (const u of snapshotUrls(state.after)) this.templates.observe(u, state.afterUrl);
     // Replay steps rebuild a known path; they are states like any other, but their
@@ -124,6 +135,15 @@ export class Oracle {
     this.maybeSpecify(state);
     if (!replay) this.maybeJudge(action, state, obs.writes ?? []);
     await this.maybePersist(target, action, state);
+  }
+
+  private shotOf(state: TraceState): { mime: "image/png"; base64: string } | null {
+    if (!state.shot || !this.opts.screenshot) return null;
+    try {
+      return this.opts.screenshot(state.shot);
+    } catch {
+      return null;
+    }
   }
 
   private report(violations: Violation[], quiet = false): void {
@@ -180,7 +200,7 @@ export class Oracle {
     this.judged.add(key);
     this.judgesPerPath.set(path, count + 1);
     const job = (async () => {
-      const res = await this.brain.run(
+      const res = await this.brain.run(withShot(
         judgeStepTask({
           path,
           actionLabel: action.label,
@@ -190,7 +210,8 @@ export class Oracle {
           writes,
           after: capLines(state.after, SNAPSHOT_CHARS),
         }),
-      );
+        this.shotOf(state),
+      ));
       if (!res.ok || !res.value.properties.length) return;
       const unbound = this.checker.ground(res.value.probes, state.after);
       const { added: props, violations } = this.checker.add({
@@ -232,7 +253,7 @@ export class Oracle {
   private async specify(state: TraceState, path: string, known: string[]): Promise<void> {
     const snapshot = capLines(state.after, SNAPSHOT_CHARS);
     const controls = controlLabels(state.after);
-    const first = await this.brain.run(specSurfaceTask({ path, snapshot, controls, known }));
+    const first = await this.brain.run(withShot(specSurfaceTask({ path, snapshot, controls, known }), this.shotOf(state)));
     let { probes, properties } = first.value;
     if (!properties.length) return;
     let unbound = this.checker.ground(probes, state.after);

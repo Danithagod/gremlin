@@ -31,6 +31,15 @@ export function parseVerification(output: string, attempts: number): VerifyResul
   return { attempts: 0, reproduced: 0, output: "Verification interrupted, skipped or incomplete" };
 }
 
+/**
+ * Scripts live in the user's .gremlin folder and import @playwright/test. Installed from npm,
+ * that package sits beside Gremlin, not above the script, so point Node's resolution at it.
+ */
+function testRunnerNodePath(): string {
+  const modules = path.dirname(path.dirname(path.dirname(require.resolve("@playwright/test/package.json"))));
+  return [modules, process.env.NODE_PATH].filter(Boolean).join(path.delimiter);
+}
+
 export async function verifyRepro(specPath: string, attempts = 3, deadlineAt = Infinity): Promise<VerifyResult> {
   const cliJs = require.resolve("@playwright/test/cli");
   const remaining = Math.floor(deadlineAt - Date.now());
@@ -44,7 +53,7 @@ export async function verifyRepro(specPath: string, attempts = 3, deadlineAt = I
   return new Promise((resolve) => {
     const child = spawn(process.execPath, args, {
       cwd: path.dirname(specPath), windowsHide: true,
-      env: { ...process.env, GREMLIN_REPEATS: String(attempts), GREMLIN_LLM_API_KEY: undefined },
+      env: { ...process.env, GREMLIN_REPEATS: String(attempts), GREMLIN_LLM_API_KEY: undefined, NODE_PATH: testRunnerNodePath() },
       timeout: Number.isFinite(remaining) ? remaining : undefined,
     });
     let out = "";

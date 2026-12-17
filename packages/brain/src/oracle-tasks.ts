@@ -255,7 +255,9 @@ export function judgeStepTask(input: JudgeStepInput): BrainTask<JudgeStepOutput>
     name: "judge-step",
     phase: "judge",
     promptVersion: 1,
-    maxTokens: 2500,
+    // Reasoning models think for 8-12k characters before answering; at 2,500 about half
+    // of judge-step calls were cut off before the JSON (ledgers of 2026-12-16 runs).
+    maxTokens: 6000,
     system:
       "You are a senior QA engineer watching a tester use a web app. For one action you see exactly what changed on the screen and which write requests were sent. Decide whether the change is what this action should do in a correct app, then write one contract that captures what the action must do, in the property language, so code can check it on every later use of the action. Output JSON only.",
     user: `${DATA_RULE}

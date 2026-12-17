@@ -33,6 +33,11 @@ export interface BrainTask<T> {
   schema: z.ZodType<T, z.ZodTypeDef, unknown>;
   /** Code-only answer used when the model is off, over budget, or fails twice */
   fallback: () => T;
+  /**
+   * Screenshots for the model to look at, with the text. Not part of the cache key: the
+   * text already describes the screen, and pixels differ between runs of the same screen.
+   */
+  images?: { mime: "image/png" | "image/jpeg"; base64: string }[];
   /** Bump when a prompt changes so the cache does not serve stale shapes */
   promptVersion: number;
   /** Completion cap sized to the task's schema (PRD 11.2). Default 3000 (reasoning models think first). Doubled once on truncation. */

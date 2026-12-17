@@ -27,8 +27,19 @@ export function createDirectAdapter(env: NodeJS.ProcessEnv = process.env): Model
             model,
             messages: [
               { role: "system", content: req.system },
-              { role: "user", content: req.user },
+              {
+                role: "user",
+                content: req.images?.length
+                  ? [
+                      { type: "text", text: req.user },
+                      ...req.images.map((img) => ({ type: "image_url", image_url: { url: `data:${img.mime};base64,${img.base64}` } })),
+                    ]
+                  : req.user,
+              },
             ],
+            // Fireworks prompt caching is on by default; this key routes requests that share
+            // a prompt prefix (one task's instructions) together, so more of it is reused.
+            ...(req.cacheKey ? { prompt_cache_key: req.cacheKey } : {}),
             max_tokens: req.maxTokens,
             temperature: 0.2,
             ...(req.reasoningEffort ? { reasoning_effort: req.reasoningEffort } : {}),
@@ -41,7 +52,7 @@ export function createDirectAdapter(env: NodeJS.ProcessEnv = process.env): Model
         }
         const body = (await res.json()) as {
           model?: string;
-          usage?: { prompt_tokens?: number; completion_tokens?: number };
+          usage?: { prompt_tokens?: number; completion_tokens?: number; prompt_tokens_details?: { cached_tokens?: number } };
           choices?: { finish_reason?: string; message?: { content?: string; reasoning_content?: string } }[];
         };
         const choice = body.choices?.[0];
@@ -56,6 +67,7 @@ export function createDirectAdapter(env: NodeJS.ProcessEnv = process.env): Model
           servedModel: body.model?.replaceAll(key, "[redacted]") ?? null,
           promptTokens: body.usage?.prompt_tokens ?? null,
           completionTokens: body.usage?.completion_tokens ?? null,
+          cachedPromptTokens: body.usage?.prompt_tokens_details?.cached_tokens ?? null,
           generationMs: Date.now() - t0,
         };
       } finally {

@@ -3,6 +3,7 @@
  * sequence. Knows nothing about browsers: the target is injected.
  */
 
+import fs from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import type { Budgets, Finding, RunConfig, Signal, Target } from "@gremlin/core";
@@ -125,6 +126,13 @@ export class Engine {
         log: (m, level) => this.log(m, level),
         startedAt: this.startedAt,
         onSignal: (s) => this.signals.push(s),
+        // Vision (on unless GREMLIN_VISION=off): the model sees each screenshot it judges.
+        screenshot: config.vision
+          ? (rel) => {
+              const file = path.join(this.store.root, rel);
+              return fs.existsSync(file) ? { mime: "image/png", base64: fs.readFileSync(file).toString("base64") } : null;
+            }
+          : undefined,
       });
       const checked = oracle.wrap(this.target);
 
