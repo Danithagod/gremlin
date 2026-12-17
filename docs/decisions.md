@@ -1467,3 +1467,32 @@ unreadable, "View Demo" read as 2.79:1 from pixels, the phone hero reported as `
 
 Open: the exercise phase spent 64 s re-reaching screen s2 nine times for three properties
 whose trigger control is not on s2 ("no control on s2 matches its trigger").
+
+## 17 Dec 2026 (evening): property scope, exercise, snapshot parsing, accessibility clusters
+
+From Danish's GhostUI run `2026-12-17T15-03-38-935Z-5f3f20` (explore, mission, chaos, soak;
+5 min): 8 findings, 4 of them the same unnamed theme switch (2 confirmed, 2 not reproduced);
+exercise spent 56 s re-clicking "Get Started" for two contracts it could not trigger; P-006
+("the Return Values table lists the three theme hooks") was checked on every `/docs/*` page
+and read 2 rows on the Theming page itself. Fixes, all in PRD §10A.3, §10A.6 and §12:
+
+- **Snapshot parsing** (`aria.ts`, pre-existing bug): Playwright writes a node whose text has
+  ": " as a single-quoted YAML line (`- 'row "setTheme (theme: Theme) => void …"':`). The
+  parser read it as a nameless text node, so the row and its cells disappeared. Unwrapped now.
+- **Template scope** (`spec.ts`): properties keep `originPath`, the page they were written
+  on. On a sibling page of a learned template they apply only where every probe they read
+  finds something; product pages still share their properties, docs pages do not.
+- **Exercise** (`exercise.ts`): a contract not yet triggered goes to its own screen first,
+  then to scope screens whose recorded controls include a match, each once; with none, it is
+  not tried again (was: the first screen of the scope, three times per contract).
+- **Triggers**: a regex trigger also matches the label without verb and quotes
+  (`/^switch$/` matches `Click "switch"`); the model wrote such triggers and none ever fired.
+- **Accessibility clusters** (`cluster.ts`): rule + element identity (state attributes and
+  truncated HTML ignored), so axe and the name check on the same element merge.
+- **Accessibility repro** (`repro.ts`): only name rules and `html-has-lang` get an assertion;
+  a contrast finding was otherwise "confirmed" by any unnamed control on the page.
+
+Checks: 148 tests (one browser test flaked under full-suite load and passed alone). Code-only
+shop eval (`--brain off --bugs b`): 6/14, same misses as before (B01–B04, B07–B09, B11).
+P-006 re-checked on the run's saved snapshots: 3 rows and true on /docs/theming, not
+applied on /docs/getting-started or /docs/examples.

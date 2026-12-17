@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { Action, Observation, Target } from "@gremlin/core";
+import type { Action, Observation, Pred, Target } from "@gremlin/core";
 import { PropertyChecker } from "./checker.js";
 import { runExercise, siblingOf, varied } from "./exercise.js";
 import { StateGraph } from "./graph.js";
@@ -56,5 +56,52 @@ describe("contract exercise", () => {
     // Without a checking target the contract never gets a result, so it is tried 3 times.
     expect(performed).toEqual(["reset", "add", "add~n", "rm", "reset", "add", "add~n", "rm", "reset", "add", "add~n", "rm"]);
     expect(result).toMatchObject({ contracts: 1, runs: 3 });
+  });
+
+  it("goes to the property's own screen and gives up when no screen offers its trigger", async () => {
+    const graph = new StateGraph();
+    const nav = (id: string, label: string) => act(id, "click", label, { locator: { strategy: "role", role: "link", name: label, index: 0 } });
+    graph.addNode({ id: "s1", fingerprint: "a", summary: "", payload: {} }, 0, "http://app.test/");
+    graph.addNode({ id: "s2", fingerprint: "b", summary: "", payload: {} }, 1, "http://app.test/docs/intro");
+    graph.addNode({ id: "s5", fingerprint: "c", summary: "", payload: {} }, 1, "http://app.test/docs/theming");
+    graph.addEdge({ from: "s1", to: "s2", actionId: "go-intro", actionLabel: 'Click "Intro"', stepId: "st_1", action: nav("go-intro", 'Click "Intro"') });
+    graph.addEdge({ from: "s1", to: "s5", actionId: "go-theming", actionLabel: 'Click "Theming"', stepId: "st_2", action: nav("go-theming", 'Click "Theming"') });
+    graph.node("s2")!.controls = ['Click "Search"'];
+    graph.node("s5")!.controls = ['Click "switch"', 'Click "Search"'];
+    const steps = new StepLog();
+
+    const checker = new PropertyChecker(() => {});
+    const post: Pred = { op: "eq", args: [{ const: 1 }, { const: 1 }] };
+    checker.add({
+      drafts: [
+        { claim: "The switch flips the theme", kind: "contract", trigger: { actionLabel: "/^switch$/" }, post },
+        { claim: "Nothing offers this", kind: "contract", trigger: { actionLabel: 'Click "Nowhere"' }, post },
+      ],
+      probes: [], unbound: [], url: "http://app.test/docs/theming", scopePath: "/docs/:slug", surfaceId: "s5", source: "spec-surface",
+    });
+    const oracle = { checker, drain: async () => {} } as unknown as Oracle;
+    const sw = act("sw", "click", 'Click "switch"');
+    const performed: string[] = [];
+    const logs: string[] = [];
+    const target = {
+      kind: "web",
+      reset: async () => { performed.push("reset"); },
+      perform: async (a: Action, stepId?: string): Promise<Observation> => {
+        performed.push(a.id);
+        return { stepId: stepId!, before: "s1", after: "s1", durationMs: 1, settleMs: 1, settleCapped: false, signals: [], evidence: [] };
+      },
+      observe: async () => ({ id: "s5", fingerprint: "c", summary: "" }),
+      actions: async () => [sw],
+    } as unknown as Target;
+
+    await runExercise({
+      target, graph, steps, oracle, deadlineAt: Date.now() + 5000, shouldStop: () => false,
+      emit() {}, log: (m: string) => { logs.push(m); }, beginTrail() {}, recordStep() {},
+    });
+    // The switch contract goes to /docs/theming (its own screen), never to /docs/intro.
+    expect(performed).not.toContain("go-intro");
+    expect(performed.slice(0, 3)).toEqual(["reset", "go-theming", "sw"]);
+    // The contract that nothing offers costs no replay at all.
+    expect(logs.filter((m) => m.includes("P-002"))).toEqual(["Exercise P-002: no screen offers a control that matches its trigger"]);
   });
 });

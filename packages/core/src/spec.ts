@@ -86,6 +86,11 @@ export interface Property extends PropertyDraft {
   id: string;
   /** Normalized path of the screen it was written for; invariants apply where it matches */
   scopePath: string;
+  /**
+   * The concrete path it was written on (/docs/theming when the scope is /docs/:slug). On
+   * another page of the scope it applies only where every probe it reads finds something.
+   */
+  originPath?: string;
   surfaceId: string;
   /** The probes the property reads, copied in so the property can be evaluated on its own */
   probes: Probe[];
@@ -95,7 +100,7 @@ export interface Property extends PropertyDraft {
 }
 
 /** The fields needed to check a property. */
-export type CheckableProperty = Pick<Property, "kind" | "scopePath" | "post" | "probes"> & Partial<Pick<Property, "trigger" | "pre">>;
+export type CheckableProperty = Pick<Property, "kind" | "scopePath" | "post" | "probes"> & Partial<Pick<Property, "trigger" | "pre" | "originPath">>;
 
 // ---------------------------------------------------------------------------
 // Values
@@ -503,7 +508,9 @@ function triggerMatches(trigger: string, actionLabel: string): boolean {
   const t = trigger.trim();
   if (t.length > 2 && t.startsWith("/") && t.lastIndexOf("/") > 0) {
     const re = safeRegex(t.slice(1, t.lastIndexOf("/")));
-    return re ? re.test(actionLabel) : false;
+    // Accept a pattern written for the control's name alone (/^switch$/) as well.
+    const bare = actionLabel.replace(/^(click|fill|select|press|follow)\s+/i, "").replace(/["“”]/g, "").trim();
+    return re ? re.test(actionLabel) || re.test(bare) : false;
   }
   const norm = (s: string) => s.replace(/^(click|fill|select|press)\s+/i, "").replace(/["“”]/g, "").replace(/\s+/g, " ").trim().toLowerCase();
   return norm(t) === norm(actionLabel) || norm(actionLabel).startsWith(norm(t));
@@ -541,9 +548,11 @@ export function checkProperty(property: CheckableProperty, input: CheckInput): C
   const before = tree(input.before);
   if (property.kind === "invariant") {
     if (!pathMatches(property.scopePath, input.path)) return { applies: false, result: "unknown", values: [] };
+    if (!sameKindOfScreen(property, input.path, after)) return { applies: false, result: "unknown", values: [] };
     return { applies: true, ...evaluatePred(property.post, { probes, after }) };
   }
   if (!pathMatches(property.scopePath, input.path)) return { applies: false, result: "unknown", values: [] };
+  if (!sameKindOfScreen(property, input.path, before ?? after)) return { applies: false, result: "unknown", values: [] };
   if (!property.trigger || !input.actionLabel || !triggerMatches(property.trigger.actionLabel, input.actionLabel)) {
     return { applies: false, result: "unknown", values: [] };
   }
@@ -552,6 +561,21 @@ export function checkProperty(property: CheckableProperty, input: CheckInput): C
     if (pre.result !== true) return { applies: false, result: "unknown", values: pre.values };
   }
   return { applies: true, ...evaluatePred(property.post, { probes, after, before, target: input.target }) };
+}
+
+/**
+ * On the page a property was written on it always applies. On another page of the same
+ * scope (a sibling under a learned template) it applies only when every probe it reads
+ * finds something there: product pages share a layout and pass; a docs page without the
+ * table a claim is about does not, so the claim is not tested where it was never meant.
+ */
+function sameKindOfScreen(property: CheckableProperty, path: string, root: AriaNode): boolean {
+  if (!property.originPath || property.originPath === path) return true;
+  return property.probes.every((p) => {
+    const v = resolveProbe(root, p);
+    if (v === UNKNOWN) return false;
+    return !Array.isArray(v) || v.length > 0;
+  });
 }
 
 /**

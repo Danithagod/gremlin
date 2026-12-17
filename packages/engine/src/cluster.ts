@@ -34,7 +34,29 @@ export function clusterKey(signal: Signal): string {
   // One property is one claim: its violations form one cluster, never merged with others.
   const propertyId = (signal.data as { propertyId?: string } | null)?.propertyId;
   if (signal.detector.startsWith("spec.") && propertyId) return `${signal.detector}|${propertyId}`;
+  // One accessibility rule on one element is one cluster, whichever checker reported it
+  // (axe and the name check cut the HTML differently) and whatever state it was in
+  // (aria-checked="true" on one page, "false" on the next).
+  const a11y = signal.detector === "a11y.violation" ? (signal.data as { id?: string; sample?: string } | null) : null;
+  if (a11y?.id && a11y.sample) return `${signal.detector}|${a11y.id}|${elementIdentity(a11y.sample)}`;
   return `${signal.detector}|${normalizeMessage(signal.message)}`;
+}
+
+/**
+ * A stable identity for an element from the start of its HTML: tag, role and the first
+ * three class names (state attributes and truncated tails left out), or its text when it
+ * has no class.
+ */
+export function elementIdentity(html: string): string {
+  const tag = /^<([a-z][\w-]*)/i.exec(html)?.[1]?.toLowerCase() ?? "";
+  const role = /\srole="([^"]*)"/i.exec(html)?.[1] ?? "";
+  const classes = (/\sclass="([^"]*)/i.exec(html)?.[1] ?? "")
+    .split(/\s+/)
+    .filter((c) => c && !c.includes("..."))
+    .slice(0, 3)
+    .join(" ");
+  const text = classes ? "" : (/>([^<]{1,60})</.exec(html)?.[1] ?? "").trim().toLowerCase();
+  return `${tag}|${role}|${classes}|${text}`;
 }
 
 /**

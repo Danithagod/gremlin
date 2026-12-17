@@ -156,6 +156,11 @@ export function generateReproScript(args: {
         if (detail.id === "html-has-lang") {
           return `  expect(await page.evaluate(() => Boolean(document.documentElement.getAttribute('lang'))), 'expected the html element to have no lang attribute').toBe(false);`;
         }
+        // Only a missing name has a standalone check; any other rule (contrast, focus, ...)
+        // must not be "confirmed" by an unrelated unnamed control on the same page.
+        if (detail.id !== "button-name" && detail.id !== "link-name") {
+          return "  test.skip(true, 'No automated assertion available for this accessibility rule');";
+        }
         return `  const unnamed = await page.evaluate(() => Array.from(document.querySelectorAll('button, a[href], [role="button"], [role="link"]')).filter((el) => { const h = el; const r = h.getBoundingClientRect(); const st = getComputedStyle(h); if (!r.width || !r.height || st.visibility === 'hidden' || st.display === 'none') return false; if ((h.getAttribute('aria-label') || '').trim() || (h.getAttribute('aria-labelledby') || '').trim() || (h.getAttribute('title') || '').trim()) return false; const text = (h.innerText || h.textContent || '').trim(); if (/[\\p{L}\\p{N}]/u.test(text)) return false; if (h.querySelector("img[alt]:not([alt='']), svg title")) return false; return true; }).length);\n  expect(unnamed, 'expected a control with no accessible name').toBeGreaterThan(0);`;
       }
       case "a11y.escape-not-closing":

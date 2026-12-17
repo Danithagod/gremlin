@@ -212,3 +212,70 @@ describe("properties", () => {
     expect(propertyDraftSchema.safeParse({ claim: "x", kind: "invariant", post: subtotalRule }).success).toBe(false);
   });
 });
+
+describe("fixes from the GhostUI run (17 Dec)", () => {
+  it("parses lines the snapshot writes as single-quoted YAML (text with a colon)", () => {
+    const root = parseAriaSnapshot(
+      [
+        "- table:",
+        "  - rowgroup:",
+        '    - row "theme \'spectral\' No":',
+        '      - cell "theme"',
+        "    - 'row \"setTheme (theme: Theme) => void No\"':",
+        '      - cell "setTheme"',
+        "      - 'cell \"(theme: Theme) => void\"'",
+        "      - 'cell \"it''s: quoted\"'",
+      ].join("\n"),
+    );
+    const rows = descendantsOf(root).filter((n) => n.role === "row");
+    expect(rows.map((r) => r.name)).toEqual(["theme 'spectral' No", "setTheme (theme: Theme) => void No"]);
+    const cells = rows[1]!.children;
+    expect(cells.map((c) => c.name)).toEqual(["setTheme", "(theme: Theme) => void", "it's: quoted"]);
+  });
+
+  it("applies a claim on a sibling page only where everything it reads is present", () => {
+    const rowsOnly: Probe = { name: "returnRows", select: [{ role: "row", textMatches: "(theme|setTheme)" }], many: true, read: { from: "name" } };
+    const claim = {
+      kind: "invariant" as const,
+      scopePath: "/docs/:slug",
+      originPath: "/docs/theming",
+      probes: [rowsOnly],
+      post: { op: "eq", args: [{ op: "count", args: [{ read: "returnRows" }] }, { const: 3 }] } as Pred,
+    };
+    const theming = '- table:\n  - row "theme a"\n  - row "setTheme b"';
+    const gettingStarted = '- heading "Getting Started" [level=1]\n- paragraph: Install the package';
+    // On its own page the claim applies (and is false here: 2 rows, not 3).
+    expect(checkProperty(claim, { after: theming, path: "/docs/theming" })).toMatchObject({ applies: true, result: false });
+    // On a sibling docs page without the table it does not apply at all.
+    expect(checkProperty(claim, { after: gettingStarted, path: "/docs/getting-started" }).applies).toBe(false);
+    // On a sibling page that has the same table it applies like on its own page.
+    expect(checkProperty(claim, { after: theming, path: "/docs/hooks" }).applies).toBe(true);
+    // A property without an origin keeps the old behaviour (the template is its scope).
+    const { originPath: _o, ...noOrigin } = claim;
+    expect(checkProperty(noOrigin, { after: gettingStarted, path: "/docs/getting-started" }).applies).toBe(true);
+  });
+
+  it("matches a regex trigger written for the control's name alone", () => {
+    const contract = {
+      kind: "contract" as const,
+      scopePath: "/docs/theming",
+      probes: [],
+      trigger: { actionLabel: "/^switch$/" },
+      post: { op: "eq", args: [{ const: 1 }, { const: 1 }] } as Pred,
+    };
+    expect(checkProperty(contract, { before: "- text: a", after: "- text: a", path: "/docs/theming", actionLabel: 'Click "switch"' }).applies).toBe(true);
+    expect(checkProperty(contract, { before: "- text: a", after: "- text: a", path: "/docs/theming", actionLabel: 'Click "switches"' }).applies).toBe(false);
+  });
+});
+
+function descendantsOf(node: { children: unknown[] }): Array<{ role: string; name: string; children: Array<{ name: string }> }> {
+  const out: Array<{ role: string; name: string; children: Array<{ name: string }> }> = [];
+  const walk = (n: { children: unknown[] }) => {
+    for (const c of n.children as Array<{ role: string; name: string; children: Array<{ name: string }> }>) {
+      out.push(c);
+      walk(c as unknown as { children: unknown[] });
+    }
+  };
+  walk(node);
+  return out;
+}

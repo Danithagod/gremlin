@@ -645,6 +645,7 @@ interface Property {
   claim: string;                        // one plain sentence: "The subtotal equals the sum of price × quantity"
   kind: "invariant" | "contract" | "eventually" | "persists";
   scopePath: string;                    // URL path of the screen it was written for (ids as :id)
+  originPath?: string;                  // (2026-12-17) the concrete path it was written on (below)
   surfaceId: string;                    // the surface it was written from
   probes: Probe[];                      // the probes it reads, copied in
   trigger?: { actionLabel: string };    // contracts: the exact recorded action label, or a regex
@@ -655,6 +656,8 @@ interface Property {
   status: "active" | "retired";
 }
 ```
+
+(2026-12-17) A property scoped to a learned template (`/docs/:slug`) applies without condition on the page it was written on (`originPath`). On a sibling page of the template it applies only where every probe it reads finds something (no unknown, no empty list): product pages share a layout and pass, a docs page without the table a claim is about does not.
 
 Money comparisons use `tol: 0.005` by default. The evaluator records, for every evaluation, the value of each sub-expression, so a violation carries its own explanation: `subtotal = 63.00`, `sum(zipmul(price, qty)) = 87.00`.
 
@@ -686,6 +689,7 @@ Properties change what exploration values:
 - The frontier gives a priority boost to actions that trigger an active contract on a state not yet tried with it (for example, Remove when there are two rows rather than one), and to fills of inputs that a probe reads.
 - `form-fill` (§11) returns, besides valid and hostile values, **boundary values** for numeric fields that properties mention (0, 1, 2, the maximum, one past it).
 - Each active contract is exercised at least twice, from different states, when the budget allows.
+- (2026-12-17) A contract not yet triggered is exercised first on the screen it was written on, then on other screens of its scope whose recorded controls include a match, each screen once per contract. When no screen offers a matching control, the contract is not tried again. A trigger written as a pattern for the control's name alone (`/^switch$/`) also matches the recorded label (`Click "switch"`).
 
 ### 10A.7 From violation to finding
 
@@ -749,7 +753,7 @@ Each task is a typed function: a prompt builder, a JSON schema, a validator and 
 
 ## 12. The findings pipeline
 
-1. **Cluster.** Group signals that share a step, or share a detector and a normalized message across steps (the same exception thrown from five screens is one cluster). (v2) Violations of the same property form one cluster, whatever the step.
+1. **Cluster.** Group signals that share a step, or share a detector and a normalized message across steps (the same exception thrown from five screens is one cluster). (v2) Violations of the same property form one cluster, whatever the step. (2026-12-17) `a11y.violation` signals cluster by rule and element (tag, role and first three class names, or text), whichever checker reported them and whatever state the element was in, so one unnamed switch seen on every page is one finding. Only `button-name`, `link-name` and `html-has-lang` have a reproduction assertion; other accessibility rules (contrast, focus) stay candidates rather than being "confirmed" by an unrelated control.
 2. **Triage.** One Brain call per detector cluster or batch. Clusters whose combined weight is below a floor (start at 0.3) skip the model and become low-severity candidates; they are not marked as bugs without a judgment. (v2) Property clusters go to `adjudicate` instead of `triage` (§10A.7); a `wrong-property` answer drops the cluster and retires the property.
 3. **Deduplicate.** Merge candidates with the same dedupe key. Keep the shortest path as the canonical reproduction.
 4. **Generate the reproduction.** Find the shortest path in the state graph from the start surface to the step that raised the signals. Emit a standalone Playwright test from the recorded locator recipes and values, ending with an assertion that re-checks the signal (for example, "expect no uncaught exception" inverted into a check that one occurs). (v2) For a property finding, the assertion captures the snapshot and evaluates the property with the bundled evaluator (§10A.7).

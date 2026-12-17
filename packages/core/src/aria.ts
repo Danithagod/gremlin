@@ -84,6 +84,23 @@ function parseLine(content: string): Omit<AriaNode, "children" | "parent" | "ord
   return { role, name, text, attrs };
 }
 
+/**
+ * The snapshot is YAML: a line whose node text contains ": " is written as a single-quoted
+ * scalar, `- 'row "setTheme (theme: Theme) => void"':` or `- 'cell "a: b"'`. Unwrap it to
+ * the plain form so it parses like every other line (quotes inside are doubled: '').
+ */
+function yamlKey(content: string): string {
+  if (!content.startsWith("'")) return content;
+  let j = 1;
+  while (j < content.length) {
+    if (content[j] === "'" && content[j + 1] === "'") j += 2;
+    else if (content[j] === "'") break;
+    else j++;
+  }
+  if (j >= content.length) return content;
+  return content.slice(1, j).replace(/''/g, "'") + content.slice(j + 1);
+}
+
 /** Parse snapshot text into a tree. The root has role "root" and holds the top-level nodes. */
 export function parseAriaSnapshot(snapshot: string): AriaNode {
   const root: AriaNode = { role: "root", name: "", text: "", attrs: {}, props: {}, children: [], parent: null, order: 0 };
@@ -93,7 +110,7 @@ export function parseAriaSnapshot(snapshot: string): AriaNode {
     const m = /^(\s*)- (.*)$/.exec(rawLine);
     if (!m) continue;
     const indent = m[1]!.length;
-    const content = m[2]!;
+    const content = yamlKey(m[2]!);
     while (stack.length > 1 && stack[stack.length - 1]!.indent >= indent) stack.pop();
     const parent = stack[stack.length - 1]!.node;
     if (content.startsWith("/")) {

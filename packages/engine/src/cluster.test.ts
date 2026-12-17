@@ -50,3 +50,28 @@ describe("screen-level signals", () => {
     expect(clusters).toHaveLength(2);
   });
 });
+
+describe("accessibility signals", () => {
+  const a11y = (stepId: string, sample: string, via: "axe" | "names"): Signal => ({
+    id: `a-${stepId}-${via}`,
+    detector: "a11y.violation",
+    category: "accessibility",
+    weight: 0.3,
+    message: `Accessibility (serious): ${via === "axe" ? "Buttons must have discernible text" : "Control has no accessible name"} — ${sample}`,
+    data: { id: "button-name", impact: "serious", sample },
+    stepId,
+    at: 0,
+  });
+
+  it("are one cluster per rule and element, whichever checker and state", () => {
+    const clusters = clusterSignals([
+      a11y("st_1", '<button type="button" role="switch" aria-checked="true" class="relative w-24 h-12 r..." style="b...">', "axe"),
+      a11y("st_1", '<button type="button" role="switch" aria-checked="true" class="relative w-24 h-12 rounded-full cursor-pointer p-1', "names"),
+      a11y("st_5", '<button type="button" role="switch" aria-checked="false" class="relative w-24 h-12 rounded-full cursor-pointer p-1', "names"),
+      // A different switch (another component) stays its own cluster.
+      a11y("st_9", '<button type="button" role="switch" aria-checked="false" class="relative w-20 h-10 rounded-full', "names"),
+    ]);
+    expect(clusters).toHaveLength(2);
+    expect(clusters.map((c) => c.signals.length).sort()).toEqual([1, 3]);
+  });
+});

@@ -138,6 +138,7 @@ export class PropertyChecker {
         ...draft,
         id,
         scopePath,
+        originPath: scopePathOf(input.url),
         surfaceId: input.surfaceId,
         probes: names.map((n) => byName.get(n)).filter((p): p is Probe => Boolean(p)),
         source: input.source,
@@ -278,13 +279,21 @@ function triggerMatches(trigger: string | undefined, label: string): boolean {
   const m = /^\/(.+)\/([a-z]*)$/.exec(trigger);
   if (m) {
     try {
-      return new RegExp(m[1]!, m[2]!.includes("i") ? m[2] : m[2] + "i").test(label);
+      // A pattern may be written for the control's name alone (/^switch$/) rather than for
+      // the recorded label (Click "switch"); accept either.
+      const re = new RegExp(m[1]!, m[2]!.includes("i") ? m[2] : m[2] + "i");
+      return re.test(label) || re.test(bareLabel(label));
     } catch {
       return false;
     }
   }
   const norm = (s: string) => s.toLowerCase().replace(/["'“”‘’]/g, "").replace(/\s+/g, " ").trim();
   return norm(trigger) === norm(label);
+}
+
+/** A recorded label without its verb and quotes: Click "Add to cart" → Add to cart. */
+function bareLabel(label: string): string {
+  return label.replace(/^(click|fill|select|press|follow)\s+/i, "").replace(/["“”]/g, "").trim();
 }
 
 /** Probe names a draft reads. */

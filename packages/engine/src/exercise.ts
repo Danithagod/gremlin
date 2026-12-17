@@ -43,6 +43,8 @@ export async function runExercise(opts: ExerciseOptions): Promise<ExerciseResult
   const checker = oracle.checker;
   const inTime = () => !opts.shouldStop() && Date.now() < opts.deadlineAt;
   const tries = new Map<string, number>();
+  /** Screens already visited for a never-triggered property */
+  const triedNodes = new Map<string, Set<string>>();
   let runs = 0;
   let performed = 0;
   const signals: Signal[] = [];
@@ -106,9 +108,24 @@ export async function runExercise(opts: ExerciseOptions): Promise<ExerciseResult
       continue;
     }
 
-    // Never triggered: go to a screen of that path and look for a matching control.
-    const node = graph.nodesList().find((n) => pathMatches(p.scopePath, scopePathOf(n.url)) && graph.pathTo(n.id));
-    if (!node) continue;
+    // Never triggered: go to a screen of that path that offers a matching control. The
+    // screen the property was written on comes first; a screen whose recorded controls
+    // have no match, or that was already tried for this property, is skipped, so a
+    // contract with no reachable trigger costs nothing instead of a replay per attempt.
+    const offers = (n: { id: string; controls?: string[]; url: string }) =>
+      !n.controls || n.controls.some((label) => checker.contractsFor(scopePathOf(n.url), label).some((c) => c.id === p.id));
+    const triedHere = triedNodes.get(p.id) ?? new Set<string>();
+    triedNodes.set(p.id, triedHere);
+    const node = graph
+      .nodesList()
+      .filter((n) => !triedHere.has(n.id) && pathMatches(p.scopePath, scopePathOf(n.url)) && offers(n) && graph.pathTo(n.id))
+      .sort((a, b) => Number(b.id === p.surfaceId) - Number(a.id === p.surfaceId))[0];
+    if (!node) {
+      tries.set(p.id, MAX_TRIES);
+      opts.log(`Exercise ${p.id}: no screen offers a control that matches its trigger`);
+      continue;
+    }
+    triedHere.add(node.id);
     await restart();
     let surface: Surface | null = null;
     for (const edge of graph.pathTo(node.id) ?? []) {
