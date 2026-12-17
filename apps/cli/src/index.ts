@@ -16,10 +16,68 @@ import {
 import { createBrain, checkBrainConnection } from "@gremlin/brain";
 import { Engine, defaultBudgets, precision, reviews } from "@gremlin/engine";
 import { createWebTarget, verifyRepro } from "@gremlin/target-web";
-import { RunManager, serveStudio } from "@gremlin/server";
+import { RunManager, serveStudio, findServer, newToken, writeServerInfo, clearServerInfo } from "@gremlin/server";
+import { spawn, spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { startMcpServer } from "@gremlin/mcp";
 
 const VALID_MODES: ModeName[] = ["explore", "chaos", "soak", "mission"];
+const VERSION = "0.1.0";
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+
+/**
+ * The Studio's built files: beside this file in the installed package (gremlin-test/studio),
+ * or apps/studio/dist in the repo. Fonts ship inside it.
+ */
+function studioDir(): string {
+  const candidates = [path.join(HERE, "..", "studio"), path.join(HERE, "..", "..", "studio", "dist")];
+  return candidates.find((dir) => fs.existsSync(path.join(dir, "index.html"))) ?? candidates[1]!;
+}
+const fontDir = () => path.join(studioDir(), "fonts");
+
+/**
+ * A project's .env may hold the key. Only GREMLIN_ variables are taken from it, and only when
+ * the environment does not already set them; the key is still read from GREMLIN_LLM_API_KEY.
+ */
+function loadGremlinEnv(): void {
+  const file = path.join(process.cwd(), ".env");
+  if (!fs.existsSync(file)) return;
+  for (const line of fs.readFileSync(file, "utf8").split(/\r?\n/)) {
+    const m = line.match(/^\s*(GREMLIN_[A-Z0-9_]+)\s*=\s*(.*?)\s*$/);
+    if (!m || process.env[m[1]!] !== undefined) continue;
+    process.env[m[1]!] = m[2]!.replace(/^(['"])(.*)\1$/, "$2");
+  }
+}
+loadGremlinEnv();
+
+function openInBrowser(url: string): void {
+  const cmd = process.platform === "win32" ? "cmd" : process.platform === "darwin" ? "open" : "xdg-open";
+  const args = process.platform === "win32" ? ["/c", "start", "", url] : [url];
+  spawn(cmd, args, { detached: true, stdio: "ignore" }).unref();
+}
+
+/**
+ * Start this project's server in the background (for the MCP server, or studio --detach),
+ * logging to .gremlin/server.log, and wait until it answers.
+ */
+async function launchServer(baseDir: string, port: number): Promise<string> {
+  fs.mkdirSync(baseDir, { recursive: true });
+  const log = fs.openSync(path.join(baseDir, "server.log"), "a");
+  const child = spawn(process.execPath, [fileURLToPath(import.meta.url), "studio", "--no-open", "--port", String(port)], {
+    cwd: process.cwd(),
+    detached: true,
+    stdio: ["ignore", log, log],
+    windowsHide: true,
+    env: process.env,
+  });
+  child.unref();
+  for (let i = 0; i < 60; i++) {
+    await new Promise((r) => setTimeout(r, 250));
+    const info = await findServer(baseDir);
+    if (info) return info.url;
+  }
+  throw new Error(`The Gremlin server did not start. See ${path.join(baseDir, "server.log")}.`);
+}
 
 function parseDuration(text: string): number {
   const m = text.match(/^(\d+)(ms|s|m|h)?$/);
@@ -41,7 +99,7 @@ function parseDuration(text: string): number {
 
 const program = new Command();
 
-program.name("gremlin").description("An exploratory tester for web apps").version("0.1.0");
+program.name("gremlin").description("An exploratory tester for web apps").version(VERSION);
 
 program
   .command("run")
@@ -89,7 +147,7 @@ program
       headed: Boolean(pick(opts.headed, fileOpts.headed as boolean, false)),
       authFile: (opts.auth as string) ?? (fileOpts.auth as string | undefined),
       loginFile: (opts.login as string) ?? (fileOpts.login as string | undefined),
-      vision: process.env.GREMLIN_VISION === "on",
+      vision: process.env.GREMLIN_VISION !== "off",
     };
 
     if (config.allowDestructive) {
@@ -163,21 +221,104 @@ program
   .description("Start the local server and open the Studio")
   .option("--port <n>", "port to listen on", "4318")
   .option("--no-open", "do not open a browser")
+  .option("--detach", "start in the background and return")
   .action(async (opts: Record<string, unknown>) => {
     const port = Number(opts.port ?? 4318);
-    const manager = new RunManager(defaultBaseDir(process.cwd()));
-    const studioDir = path.join(process.cwd(), "apps", "studio", "dist");
-    const fontDir = path.join(process.cwd(), "apps", "studio", "public", "fonts");
-    if (!fs.existsSync(studioDir)) {
+    const baseDir = defaultBaseDir(process.cwd());
+
+    // One server per project: attach to the one that is running.
+    const existing = await findServer(baseDir);
+    if (existing) {
+      console.log(`Gremlin Studio is already running for this project at ${existing.url}`);
+      if (opts.open !== false) openInBrowser(existing.url);
+      return;
+    }
+    if (opts.detach) {
+      const url = await launchServer(baseDir, port);
+      console.log(`Gremlin Studio at ${url} (running in the background; stop it with: gremlin stop)`);
+      if (opts.open !== false) openInBrowser(url);
+      return;
+    }
+
+    const dir = studioDir();
+    if (!fs.existsSync(path.join(dir, "index.html"))) {
       console.warn("The Studio is not built yet. Run: bun run --filter @gremlin/studio build");
     }
-    const { url } = await serveStudio(manager, { port, studioDir, fontDir });
-    console.log(`Gremlin Studio at ${url}`);
-    if (opts.open !== false) {
-      const cmd = process.platform === "win32" ? "cmd" : process.platform === "darwin" ? "open" : "xdg-open";
-      const args = process.platform === "win32" ? ["/c", "start", "", url] : [url];
-      import("node:child_process").then(({ spawn }) => spawn(cmd, args, { detached: true, stdio: "ignore" }).unref());
+    const manager = new RunManager(baseDir);
+    const token = newToken();
+    const { url, port: bound } = await serveStudio(manager, { port, studioDir: dir, fontDir: fontDir(), token });
+    writeServerInfo(baseDir, { url, port: bound, pid: process.pid, version: VERSION, token, startedAt: new Date().toISOString() });
+    const cleanup = () => clearServerInfo(baseDir);
+    process.on("exit", cleanup);
+    for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
+      process.on(signal, () => {
+        cleanup();
+        process.exit(0);
+      });
     }
+    console.log(`Gremlin Studio at ${url}`);
+    if (opts.open !== false) openInBrowser(url);
+  });
+
+program
+  .command("stop")
+  .description("Stop this project's background Gremlin server")
+  .action(async () => {
+    const baseDir = defaultBaseDir(process.cwd());
+    const info = await findServer(baseDir);
+    if (!info) {
+      console.log("No Gremlin server is running for this project.");
+      return;
+    }
+    try {
+      process.kill(info.pid);
+    } catch {
+      // Already gone.
+    }
+    clearServerInfo(baseDir, info.pid);
+    console.log(`Stopped the Gremlin server at ${info.url}.`);
+  });
+
+program
+  .command("init")
+  .description("Connect Gremlin to your coding agent (OpenCode) as an MCP server")
+  .option("--global", "add it to the agent's global config instead of this project")
+  .option("--print", "only print the setup, change nothing")
+  .action((opts: Record<string, unknown>) => {
+    // The key is never written into the agent's config: the server reads GREMLIN_LLM_API_KEY
+    // from the environment, or from this project's .env.
+    const command = ["npx", "gremlin-test", "mcp"];
+    const args = ["mcp", "add", ...(opts.global ? ["--global"] : []), "gremlin", "--", ...command];
+    const shown = `opencode ${args.join(" ")}`;
+    // One command string: OpenCode is a .cmd shim on Windows, which needs a shell.
+    const has = !opts.print && spawnSync("opencode --version", { stdio: "ignore", shell: true }).status === 0;
+    if (!has) {
+      console.log(`Add Gremlin to OpenCode with:\n\n  ${shown}\n`);
+    } else {
+      const res = spawnSync(shown, { stdio: "inherit", shell: true });
+      if (res.status !== 0) {
+        console.error(`OpenCode could not add it. Run this yourself:\n\n  ${shown}\n`);
+        process.exitCode = 1;
+        return;
+      }
+    }
+    // OpenCode reads a project's opencode.json from the project's git root.
+    let dir = process.cwd();
+    while (!fs.existsSync(path.join(dir, ".git")) && path.dirname(dir) !== dir) dir = path.dirname(dir);
+    if (!opts.global && !fs.existsSync(path.join(dir, ".git"))) {
+      console.log("Note: OpenCode finds opencode.json through the project's git repository. Run `git init` here first, or use --global.\n");
+    }
+    console.log(
+      [
+        "Then, in OpenCode, ask the agent to test your app, for example:",
+        '  "Use gremlin to test http://localhost:3000, then fix the confirmed bugs and replay them."',
+        "",
+        process.env.GREMLIN_LLM_API_KEY
+          ? "Model key: set."
+          : "Model key: not set. Put GREMLIN_LLM_API_KEY=... in this project's .env (keep .env out of git), or Gremlin runs without a model.",
+        "Watch runs live with: npx gremlin-test studio",
+      ].join("\n"),
+    );
   });
 
 program
@@ -187,8 +328,7 @@ program
   .option("--open", "open the report when written")
   .action(async (runId: string, opts: Record<string, unknown>) => {
     const manager = new RunManager(defaultBaseDir(process.cwd()));
-    const fontDir = path.join(process.cwd(), "apps", "studio", "public", "fonts");
-    const out = manager.writeReport(runId, fontDir);
+    const out = manager.writeReport(runId, fontDir());
     if (!out) {
       console.error(`No run folder called ${runId}.`);
       process.exitCode = 1;
@@ -196,9 +336,7 @@ program
     }
     console.log(`Report written to ${out}`);
     if (opts.open) {
-      const cmd = process.platform === "win32" ? "cmd" : process.platform === "darwin" ? "open" : "xdg-open";
-      const args = process.platform === "win32" ? ["/c", "start", "", out] : [out];
-      import("node:child_process").then(({ spawn }) => spawn(cmd, args, { detached: true, stdio: "ignore" }).unref());
+      openInBrowser(out);
     }
   });
 
@@ -270,7 +408,7 @@ program
         allowDestructive: true,
         allowedOrigins: [new URL(shop.url).origin],
         headed: Boolean(opts.headed),
-        vision: process.env.GREMLIN_VISION === "on",
+        vision: process.env.GREMLIN_VISION !== "off",
       };
       const cwd = process.cwd();
       const baseDir = defaultBaseDir(cwd);
@@ -329,7 +467,8 @@ program
   .command("mcp")
   .description("Start the MCP server on stdio, so a coding agent can use Gremlin")
   .action(async () => {
-    await startMcpServer(defaultBaseDir(process.cwd()));
+    const baseDir = defaultBaseDir(process.cwd());
+    await startMcpServer({ baseDir, version: VERSION, launchServer: () => launchServer(baseDir, 4318) });
   });
 
 program

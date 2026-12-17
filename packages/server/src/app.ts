@@ -2,21 +2,38 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import { streamSSE } from "hono/streaming";
 import { serveStatic } from "@hono/node-server/serve-static";
-import type { RunManager } from "./run-manager.js";
+import { resolveBrainKind } from "@gremlin/brain";
+import { BusyError, type RunManager } from "./run-manager.js";
 
-export function createApp(manager: RunManager, opts: { studioDir?: string; fontDir?: string } = {}) {
+export function createApp(manager: RunManager, opts: { studioDir?: string; fontDir?: string; token?: string } = {}) {
   const app = new Hono();
+
+  // Write routes need the server's token (PRD §15.4). The Studio gets it in its page; the MCP
+  // server reads it from .gremlin/server.json. A page on another origin can neither read the
+  // Studio page nor send the custom header without a CORS preflight, which this server refuses.
+  app.use("/api/*", async (c, next) => {
+    if (opts.token && c.req.method !== "GET" && c.req.header("x-gremlin-token") !== opts.token) {
+      return c.json({ error: "This server needs its token for changes.", code: "forbidden" }, 403);
+    }
+    await next();
+  });
 
   app.post("/api/runs", async (c) => {
     const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
     const url = String(body.url ?? "").trim();
-    if (!url) return c.json({ error: "A URL is required." }, 400);
+    if (!url) return c.json({ error: "A URL is required.", code: "invalid-url" }, 400);
+    try {
+      const parsed = new URL(url);
+      if (parsed.protocol !== "http:" && parsed.protocol !== "https:") throw new Error();
+    } catch {
+      return c.json({ error: "That is not a full http:// or https:// address.", code: "invalid-url" }, 400);
+    }
     const authFile = typeof body.auth === "string" && body.auth.trim() ? body.auth.trim() : undefined;
     if (authFile && !fs.existsSync(authFile)) {
-      return c.json({ error: `Session file not found: ${authFile}` }, 400);
+      return c.json({ error: `Session file not found: ${authFile}`, code: "invalid-input" }, 400);
     }
     try {
       const summary = await manager.startRun({
@@ -31,16 +48,47 @@ export function createApp(manager: RunManager, opts: { studioDir?: string; fontD
       });
       return c.json(summary, 201);
     } catch (err) {
+      if (err instanceof BusyError) return c.json({ error: err.message, code: "busy", runId: err.runId }, 409);
       const message = err instanceof Error ? err.message : String(err);
-      return c.json({ error: `Could not start the run: ${message}` }, 400);
+      return c.json({ error: `Could not start the run: ${message}`, code: "invalid-input" }, 400);
     }
   });
 
   app.get("/api/runs", (c) => c.json({ runs: manager.listRuns() }));
 
+  // Onboarding: is a model configured? Never returns the key, only whether one is set.
+  // `gremlin` and `tokenOk` let the MCP server confirm it found this project's server.
+  app.get("/api/status", (c) =>
+    c.json({
+      gremlin: true,
+      brain: resolveBrainKind(),
+      keySet: Boolean(process.env.GREMLIN_LLM_API_KEY),
+      tokenOk: !opts.token || c.req.header("x-gremlin-token") === opts.token,
+    }),
+  );
+
+  // Onboarding: does the app answer at this address? One GET with a short timeout; only the
+  // status code comes back, never the page.
+  app.get("/api/check", async (c) => {
+    let url: URL;
+    try {
+      url = new URL(String(c.req.query("url") ?? ""));
+    } catch {
+      return c.json({ ok: false, error: "That is not a full address. Start it with http:// or https://." });
+    }
+    if (url.protocol !== "http:" && url.protocol !== "https:") return c.json({ ok: false, error: "Use an http:// or https:// address." });
+    try {
+      const res = await fetch(url, { redirect: "follow", signal: AbortSignal.timeout(4000) });
+      await res.body?.cancel();
+      return c.json({ ok: res.status < 500, status: res.status, error: res.status < 500 ? undefined : `The app answered with an error (${res.status}).` });
+    } catch {
+      return c.json({ ok: false, error: "Nothing answered at this address. Check that the app is running." });
+    }
+  });
+
   app.get("/api/runs/:id", (c) => {
     const summary = manager.readSummary(c.req.param("id"));
-    return summary ? c.json(summary) : c.json({ error: "No such run" }, 404);
+    return summary ? c.json(summary) : c.json({ error: "No such run", code: "not-found" }, 404);
   });
 
   app.get("/api/runs/:id/events", (c) => {
@@ -72,9 +120,47 @@ export function createApp(manager: RunManager, opts: { studioDir?: string; fontD
     });
   });
 
+  // Live view: the running browser as JPEG frames, at most ~12 a second. Only the newest
+  // frame is kept, so a slow viewer skips frames instead of falling behind.
+  app.get("/api/runs/:id/live", (c) => {
+    const runId = c.req.param("id");
+    return streamSSE(c, async (stream) => {
+      let latest: string | null = null;
+      let closed = false;
+      const stop = manager.watchFrames(runId, (frame) => {
+        latest = frame;
+      });
+      if (!stop) {
+        await stream.writeSSE({ event: "end", data: "not running" });
+        return;
+      }
+      stream.onAbort(() => {
+        closed = true;
+        stop();
+      });
+      let idle = 0;
+      while (!closed) {
+        if (latest) {
+          const frame = latest;
+          latest = null;
+          idle = 0;
+          await stream.writeSSE({ event: "frame", data: frame });
+        } else if (++idle % 125 === 0) {
+          // Every ~10 s without frames: end the stream once the run is over.
+          if (manager.readSummary(runId)?.status !== "running") break;
+          await stream.writeSSE({ event: "ping", data: "" });
+        }
+        await stream.sleep(80);
+      }
+      stop();
+      if (!closed) await stream.writeSSE({ event: "end", data: "finished" });
+    });
+  });
+
   app.post("/api/runs/:id/stop", (c) => {
     const ok = manager.stopRun(c.req.param("id"));
-    return ok ? c.json({ ok: true }) : c.json({ error: "That run is not running." }, 404);
+    if (!manager.readSummary(c.req.param("id"))) return c.json({ error: "No such run", code: "not-found" }, 404);
+    return c.json({ ok, summary: manager.readSummary(c.req.param("id")) });
   });
 
   app.get("/api/runs/:id/graph", (c) => c.json(manager.graph(c.req.param("id"))));
@@ -83,14 +169,14 @@ export function createApp(manager: RunManager, opts: { studioDir?: string; fontD
 
   app.get("/api/findings/:findingId", (c) => {
     const found = manager.findFinding(c.req.param("findingId"), c.req.query("runId") || undefined);
-    return found ? c.json(found) : c.json({ error: "No such finding" }, 404);
+    return found ? c.json(found) : c.json({ error: "No such finding", code: "not-found" }, 404);
   });
 
   app.post("/api/findings/:findingId/verdict", async (c) => {
     const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
     const decision = String(body.decision ?? "");
     if (!["bug", "not-a-bug", "duplicate", "needs-info"].includes(decision)) {
-      return c.json({ error: "Decision must be bug, not-a-bug, duplicate or needs-info." }, 400);
+      return c.json({ error: "Decision must be bug, not-a-bug, duplicate or needs-info.", code: "invalid-input" }, 400);
     }
     const runId = c.req.query("runId") || (typeof body.runId === "string" ? body.runId : undefined);
     const finding = manager.recordVerdict(
@@ -103,12 +189,20 @@ export function createApp(manager: RunManager, opts: { studioDir?: string; fontD
       },
       runId,
     );
-    return finding ? c.json(finding) : c.json({ error: "No such finding" }, 404);
+    return finding ? c.json(finding) : c.json({ error: "No such finding", code: "not-found" }, 404);
   });
 
   app.post("/api/findings/:findingId/replay", async (c) => {
     const result = await manager.replayFinding(c.req.param("findingId"), c.req.query("runId") || undefined);
-    return result ? c.json(result) : c.json({ error: "No reproduction script for that finding." }, 404);
+    return result ? c.json(result) : c.json({ error: "No reproduction script for that finding.", code: "no-repro" }, 404);
+  });
+
+  // Write the static report and say where it is (for the MCP server and scripts).
+  app.post("/api/runs/:id/report", (c) => {
+    const runId = c.req.param("id");
+    const out = manager.writeReport(runId, opts.fontDir ?? path.join(process.cwd(), "apps", "studio", "public", "fonts"));
+    if (!out) return c.json({ error: "No such run", code: "not-found" }, 404);
+    return c.json({ htmlPath: out, url: `/artifacts/${runId}/report.html` });
   });
 
   app.get("/api/report/:id", (c) => {
@@ -143,10 +237,19 @@ export function createApp(manager: RunManager, opts: { studioDir?: string; fontD
 
   // The Studio itself.
   if (opts.studioDir && fs.existsSync(opts.studioDir)) {
+    // The page itself, with the token in a meta tag for the Studio's write calls.
+    const page = (c: Context) => {
+      const index = path.join(opts.studioDir!, "index.html");
+      if (!fs.existsSync(index)) return c.text("The Studio is not built. Run: bun run --filter @gremlin/studio build", 500);
+      const html = fs.readFileSync(index, "utf8");
+      return c.html(opts.token ? html.replace("<head>", `<head><meta name="gremlin-token" content="${opts.token}">`) : html);
+    };
+    app.get("/", page);
+    app.get("/index.html", page);
     app.use("/*", serveStatic({ root: opts.studioDir }));
     app.get("*", (c) => {
       const index = path.join(opts.studioDir!, "index.html");
-      if (fs.existsSync(index)) return c.html(fs.readFileSync(index, "utf8"));
+      if (fs.existsSync(index)) return page(c);
       return c.text("The Studio is not built. Run: bun run --filter @gremlin/studio build", 500);
     });
   }

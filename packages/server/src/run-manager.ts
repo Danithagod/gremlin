@@ -5,8 +5,8 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import type { Finding, RunConfig, Verdict } from "@gremlin/core";
-import { RunStore, defaultBaseDir, redactDeep } from "@gremlin/core";
+import type { Finding, RunConfig, RunState, Verdict } from "@gremlin/core";
+import { RunStore, defaultBaseDir, isFinalRunState, redactDeep } from "@gremlin/core";
 import { createBrain } from "@gremlin/brain";
 import { Engine, defaultBudgets, addIgnoreRules, writeReport } from "@gremlin/engine";
 import { createWebTarget, verifyRepro } from "@gremlin/target-web";
@@ -14,6 +14,12 @@ import { createWebTarget, verifyRepro } from "@gremlin/target-web";
 export interface RunSummary {
   runId: string;
   status: "running" | "completed" | "stopped" | "failed";
+  /** The finer state (PRD §15.4); status stays for older readers */
+  state: RunState;
+  /** The engine phase: explore, mission, exercise, chaos, soak, triage */
+  phase?: string;
+  /** Budget limits, so progress can be read against them */
+  limits?: { steps: number; timeMs: number; modelCalls: number };
   url: string;
   startedAt: number;
   endedAt?: number;
@@ -34,6 +40,16 @@ interface LiveRun {
   store: RunStore;
   /** Findings as streamed, so verdicts work before finalize writes findings.json */
   findingsById: Map<string, Finding>;
+  /** Live view: the newest screencast frame (JPEG, base64) and who is watching */
+  frame: string | null;
+  frameWatchers: Set<(frame: string) => void>;
+}
+
+/** Thrown by startRun when a run is already going; the HTTP layer maps it to code "busy". */
+export class BusyError extends Error {
+  constructor(readonly runId: string) {
+    super(`Run ${runId} is still going. Wait for it or stop it first.`);
+  }
 }
 
 export class RunManager {
@@ -74,11 +90,14 @@ export class RunManager {
     const runJsonPath = path.join(folder, "run.json");
     const findingsPath = path.join(folder, "findings.json");
     let config: RunConfig | null = null;
+    let limits: RunSummary["limits"];
     let totals: { steps: number; surfaces: number; signals: number; findings: number; modelCalls: number; durationMs: number } | null = null;
     if (fs.existsSync(runJsonPath)) {
       const parsed = JSON.parse(fs.readFileSync(runJsonPath, "utf8"));
       config = parsed.config;
       totals = parsed.totals;
+      const b = parsed.config?.budgets;
+      if (b) limits = { steps: b.steps, timeMs: b.timeMs, modelCalls: b.modelCalls };
     }
     let findings: Finding[] = [];
     if (fs.existsSync(findingsPath)) {
@@ -111,6 +130,8 @@ export class RunManager {
     return {
       runId,
       status,
+      state: status as RunState,
+      ...(limits ? { limits } : {}),
       url,
       startedAt: fs.statSync(folder).mtimeMs,
       steps: totals?.steps ?? 0,
@@ -132,6 +153,8 @@ export class RunManager {
     headed?: boolean;
     authFile?: string;
   }): Promise<RunSummary> {
+    const busy = [...this.live.values()].find((r) => !isFinalRunState(r.summary.state));
+    if (busy) throw new BusyError(busy.summary.runId);
     const startUrl = new URL(input.url);
     const config: RunConfig = {
       url: input.url,
@@ -146,13 +169,15 @@ export class RunManager {
       allowedOrigins: [startUrl.origin],
       headed: input.headed ?? false,
       authFile: input.authFile,
-      vision: process.env.GREMLIN_VISION === "on",
+      vision: process.env.GREMLIN_VISION !== "off",
     };
 
     const store = RunStore.newRun(this.baseDir);
     const summary: RunSummary = {
       runId: store.runId,
       status: "running",
+      state: "starting",
+      limits: { steps: config.budgets.steps, timeMs: config.budgets.timeMs, modelCalls: config.budgets.modelCalls },
       url: config.url,
       startedAt: Date.now(),
       steps: 0,
@@ -161,7 +186,7 @@ export class RunManager {
       findings: 0,
       modelCalls: 0,
     };
-    const live: LiveRun = { summary, events: [], subscribers: new Set(), engine: null as unknown as Engine, store, findingsById: new Map() };
+    const live: LiveRun = { summary, events: [], subscribers: new Set(), engine: null as unknown as Engine, store, findingsById: new Map(), frame: null, frameWatchers: new Set() };
     this.live.set(store.runId, live);
 
     const brain = createBrain({
@@ -184,9 +209,19 @@ export class RunManager {
           storeDir: store.root,
           writeSurface: (id, text) => store.writeText(path.join("surfaces", `${id}.txt`), text),
           emit,
+          onFrame: (frame) => {
+            live.frame = frame;
+            for (const watch of live.frameWatchers) watch(frame);
+          },
         }),
       onEvent: (event) => {
-        if (event.type === "step.completed") summary.steps += 1;
+        // Same rule as the engine's budget: replay steps (rp_) do not count.
+        if (event.type === "step.completed" && !String(event.stepId ?? "").startsWith("rp_")) summary.steps += 1;
+        if (summary.state === "starting" && (event.type === "step.completed" || event.type === "surface.discovered")) summary.state = "running";
+        if (event.type === "phase.changed") {
+          summary.phase = String(event.phase);
+          if (event.phase === "triage" && summary.state !== "stopping") summary.state = "finishing";
+        }
         if (event.type === "surface.discovered") summary.surfaces += 1;
         if (event.type === "signal.raised") summary.signals += 1;
         if (event.type === "finding.created") summary.findings += 1;
@@ -203,6 +238,7 @@ export class RunManager {
       .run()
       .then((result) => {
         summary.status = result.stopReason === "stop-requested" ? "stopped" : "completed";
+        summary.state = summary.status;
         summary.stopReason = result.stopReason;
         summary.endedAt = Date.now();
         summary.findings = result.findings.length;
@@ -210,6 +246,7 @@ export class RunManager {
       })
       .catch((err: unknown) => {
         summary.status = "failed";
+        summary.state = "failed";
         summary.error = err instanceof Error ? err.message : String(err);
         summary.endedAt = Date.now();
         this.broadcast(live, { type: "run.finished", summary });
@@ -243,10 +280,20 @@ export class RunManager {
     return () => live.subscribers.delete(send);
   }
 
+  /** Live view frames for a running run; the newest frame is sent first. */
+  watchFrames(runId: string, send: (frame: string) => void): (() => void) | null {
+    const live = this.live.get(runId);
+    if (!live || live.summary.status !== "running") return null;
+    if (live.frame) send(live.frame);
+    live.frameWatchers.add(send);
+    return () => live.frameWatchers.delete(send);
+  }
+
   stopRun(runId: string): boolean {
     const live = this.live.get(runId);
-    if (!live) return false;
+    if (!live || isFinalRunState(live.summary.state)) return false;
     live.engine.requestStop();
+    live.summary.state = "stopping";
     return true;
   }
 

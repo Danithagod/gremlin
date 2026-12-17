@@ -12,9 +12,12 @@
     "build": "tsc -b packages/core packages/brain packages/target-web packages/engine packages/server packages/mcp apps/cli && bun run --filter @gremlin/studio build",
     "test": "vitest run",
     "shop": "node apps/buggy-shop/server.mjs",
-    "cli": "node apps/cli/dist/index.js"
+    "cli": "node apps/cli/dist/index.js",
+    "pack": "node scripts/pack.mjs",
+    "test:install": "node scripts/install-test.mjs"
   },
   "devDependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.0",
     "@playwright/test": "^1.66.0",
     "@types/node": "^24.0.0",
     "playwright": "^1.66.0",

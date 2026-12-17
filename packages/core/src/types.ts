@@ -129,6 +129,10 @@ export interface ModelCall {
   completionTokens: number | null;
   latencyMs: number;
   tokensPerSec: number | null;
+  /** Prompt tokens the provider served from its own prefix cache (cheaper, faster) */
+  cachedPromptTokens?: number | null;
+  /** True when a screenshot was attached */
+  vision?: boolean;
   cached: boolean;
   ok: boolean;
   error?: string;
@@ -244,4 +248,19 @@ export interface Target {
  */
 export function isScreenLevel(detector: string): boolean {
   return detector.startsWith("a11y.") || detector.startsWith("layout.");
+}
+
+/**
+ * A run's state, one definition for the server, the MCP tools and the Studio (PRD §15.4).
+ * starting → running → finishing → completed, with stopping → stopped and failed.
+ * Findings are stable only in the final states.
+ */
+export type RunState = "starting" | "running" | "finishing" | "stopping" | "completed" | "stopped" | "failed";
+
+export const RUN_STATES: readonly RunState[] = ["starting", "running", "finishing", "stopping", "completed", "stopped", "failed"];
+
+export const FINAL_RUN_STATES: readonly RunState[] = ["completed", "stopped", "failed"];
+
+export function isFinalRunState(state: RunState): boolean {
+  return FINAL_RUN_STATES.includes(state);
 }
