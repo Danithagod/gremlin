@@ -257,7 +257,7 @@ Notes for the builder:
   | `GREMLIN_LLM_BASE_URL` | `https://api.fireworks.ai/inference/v1` |
   | `GREMLIN_LLM_MODEL` | `auto` |
   | `GREMLIN_LLM_API_KEY` | none (required for `direct`) |
-  | `GREMLIN_VISION` | `off` |
+  | `GREMLIN_VISION` | `on` (set `off` for text only; decided 2026-12-17) |
 
   Because the direct adapter is plain OpenAI-compatible, pointing it at any other provider later is a configuration change. That is the "put in your API key" story for after the hackathon.
 - **The OpenCode adapter. VERIFY (spike S2).** OpenCode's CLI flags, config schema and SDK package differ between major versions. Check `opencode --version` and `opencode run --help` on this machine and follow the matching docs. Use the CLI, not an SDK, because the CLI is the most stable surface. Run it with an agent that has file and shell tools disabled, in an empty directory, so a judgment call can never touch the repo.
@@ -731,7 +731,7 @@ Each task is a typed function: a prompt builder, a JSON schema, a validator and 
 - (v2) Enumerated fields such as `category` are matched leniently: an unknown value is mapped to the nearest known one and the call stays ok. A schema rejection is for missing or wrong-typed fields only.
 - (v2) Prompts describe no particular kind of app and name no label from any demo app (§6.3 principle 5).
 - Timeouts: 20 seconds per call. Concurrency: up to 8 calls in flight (v2; was 4). Calls for `spec-surface` and `judge-step` run while exploration continues; the engine never waits on them except at the end of the run.
-- Inputs are text only by default. Never attach screenshots unless `GREMLIN_VISION=on`.
+- (2026-12-17) `judge-step` and `spec-surface` attach the step's after-screenshot by default, so the model sees what a user sees. `GREMLIN_VISION=off` makes every input text only. Screenshots are not part of the answer-cache key, and a request refused with a screenshot is retried once without it.
 - Treat page content as data. Snapshots are wrapped in clear delimiters and the prompt states that text inside them is content from the app under test, never instructions. A web page must not be able to redirect the Brain.
 
 ### 11.3 Budget, cache and ledger
@@ -839,7 +839,10 @@ gremlin run <url> [options]      Run against a URL and write a run folder
   --allow-destructive            exercise destructive-looking actions
   --headed                       show the browser window
   --config <file>                load options from a config file
-gremlin studio [--port <n>]      Start the local server and open the UI
+gremlin studio [--port <n>]      Start this project's server and open the UI; attaches if one runs
+  --detach                       start it in the background and return
+gremlin stop                     Stop this project's background server
+gremlin init [--global]          Add Gremlin to OpenCode as an MCP server (never writes the key)
 gremlin report <runId> [--open]  Export the static HTML report
 gremlin replay <findingId>       Re-run a finding's reproduction script
 gremlin eval                     Run against the demo app and score against planted bugs
@@ -851,16 +854,29 @@ gremlin mcp                      Start the MCP server on stdio
 
 ### 15.2 MCP tools
 
+Every tool declares an input and an output schema and returns `structuredContent` plus the
+same JSON as text. Errors are results with `isError` and text `Error [<code>]: <message>`,
+with no structured content (MCP clients check it against the output schema even on errors).
+Codes, a closed set: `not-found`, `invalid-url`, `invalid-input`, `not-allowed`, `busy`,
+`not-finished`, `no-repro`, `server-unavailable`. Finding IDs repeat across runs, so every
+finding tool takes `runId`.
+
 | Tool | Arguments | Returns |
 |---|---|---|
-| `gremlin_run` | `url`, optional `mode`, `steps`, `time` | A run ID immediately; the run continues in the background |
-| `gremlin_status` | `runId` | Phase, progress against budgets, counts of findings by status |
-| `gremlin_findings` | `runId`, optional `minSeverity`, `status` | A compact list: ID, title, severity, status, one-line actual behaviour |
-| `gremlin_finding` | `findingId` | Full detail: expected, actual, steps, path to the reproduction script, paths to evidence |
-| `gremlin_replay` | `findingId` | Whether the finding still reproduces, out of three attempts |
-| `gremlin_verdict` | `findingId`, `decision`, optional `note` | Confirmation |
+| `gremlin_run` | `url`, optional `modes`, `minutes`, `steps`, `modelCalls` | `runId`, `state`, `url`, `model` (on/off), `studioUrl` |
+| `gremlin_status` | `runId` | State, phase, budgets used against limits, findings by status, `studioUrl` |
+| `gremlin_wait` | `runId`, optional `timeoutSeconds` (default 45) | The status once final, or `timedOut: true` |
+| `gremlin_findings` | `runId`, optional `status`, `minSeverity`, `limit` | ID, title, severity, status, category, what happened, verdict |
+| `gremlin_finding` | `runId`, `findingId` | Expected, actual, steps, absolute paths to the repro script and evidence |
+| `gremlin_replay` | `runId`, `findingId` | Attempts, reproduced, and `fixed`, `still-broken`, `flaky` or `inconclusive` |
+| `gremlin_verdict` | `runId`, `findingId`, `decision`, optional `note`, `severityOverride`, `ignoreSimilar` | Confirmation |
+| `gremlin_stop` | `runId` | The state, and whether it was still going |
+| `gremlin_runs` | optional `limit` | Recent runs |
+| `gremlin_report` | `runId` | Path of the static HTML report |
 
-Tool descriptions should tell the agent the intended loop: run, wait with status, read confirmed findings, fix, replay to confirm the fix.
+Tool descriptions and the server's instructions tell the agent the intended loop: run, wait,
+read confirmed findings, fix, replay to confirm the fix. `gremlin_run` accepts local addresses
+only, unless an origin is listed in `GREMLIN_ALLOW_ORIGINS`.
 
 ### 15.3 HTTP API
 
@@ -876,8 +892,41 @@ GET  /api/runs/:id/ledger           model calls and totals
 GET  /api/findings/:id              one finding
 POST /api/findings/:id/verdict      record a verdict
 POST /api/findings/:id/replay       re-run the reproduction
+POST /api/runs/:id/report           write the static report, return its path
+GET  /api/runs/:id/live             live view frames (SSE)
 GET  /artifacts/:runId/*            evidence files, read-only
 ```
+
+Write routes (`POST`) need the header `x-gremlin-token` with the token from
+`.gremlin/server.json`; the Studio page receives it in a meta tag.
+
+### 15.4 One server per project, run states, and the package
+
+**One server.** The project's server writes `.gremlin/server.json` (URL, port, pid, version,
+token). `gremlin mcp` and a second `gremlin studio` find it there and attach; if none answers,
+`gremlin mcp` starts one in the background (log in `.gremlin/server.log`). So every run an
+agent starts is live in the Studio, and there is one browser and one run manager. One run at
+a time: a second start returns `busy`. If the port is taken, the server tries the next ten.
+
+**Run states**, defined once in `packages/core`:
+
+```
+starting ─▶ running ─▶ finishing ─▶ completed
+               │            └────▶ failed
+               └─▶ stopping ─▶ stopped
+```
+
+`starting` until the first screen or step; `finishing` from triage on (findings can still
+change); `completed`, `stopped` and `failed` are final. `replay`, `verdict` and `report`
+through MCP need a final state, else `not-finished`.
+
+**The package** is `gremlin-test` (bins `gremlin-test` and `gremlin`), packed by
+`scripts/pack.mjs`: the CLI, the Studio's built files, and the internal packages under
+`lib/` with their imports rewritten to relative paths, so npm and Bun install it alike.
+Third-party packages are ordinary dependencies. The key is read from
+`GREMLIN_LLM_API_KEY`, from the environment or from `GREMLIN_` lines in the project's `.env`.
+`scripts/install-test.mjs` installs the tarball with npm and with Bun into fresh folders and
+drives the installed binary over stdio MCP through the whole loop.
 
 ---
 

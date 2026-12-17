@@ -32,3 +32,6 @@ Thumbs.db
 .idea/
 .vscode/
 *.log
+
+# Packed npm package (scripts/pack.mjs)
+.pack/

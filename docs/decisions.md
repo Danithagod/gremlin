@@ -1160,3 +1160,75 @@ Read from the run events, not guessed:
   package scripts with Node because their bins have Node shebangs.
 - `playwright` added as a root dev dependency: the spikes import it from the repo root, and
   the isolated layout no longer exposes a dependency of `packages/target-web` there.
+
+## 2026-12-17 — The model sees the screen; live view; two caches (Danish's decisions)
+
+- **Vision on by default.** Danish chose for the model to see the UI. `judge-step` and
+  `spec-surface` attach the step's after-screenshot (PNG from the run folder); every other
+  task stays text. `GREMLIN_VISION=off` turns it off. Before this, the flag was passed to
+  the browser target but no task ever attached an image, so the model never saw a screen.
+  If a request with an image is refused (4xx other than 429), the retry goes without it.
+- **Answer cache keyed without the local port.** The model still sees the full address
+  (Danish: keep the host and port in what the agent sees). Only the cache key replaces an
+  address on this machine (localhost, 127.0.0.1, [::1], 0.0.0.0, any port) with a
+  placeholder, and a cached answer gets this run's address put back. Screenshots are not in
+  the key. Cause found: the snapshot text carries each link's full URL, so the same app on
+  port 4319 instead of 4399 missed on every question.
+- **Provider prompt cache measured.** Fireworks caches prompt prefixes by default (cached
+  input is discounted, 50% by default, per docs.fireworks.ai/guides/prompt-caching). Each
+  request now sends `prompt_cache_key: gremlin-<task>` so one task's requests share a
+  prefix, and the ledger records `usage.prompt_tokens_details.cached_tokens`. The Ledger
+  shows "answers reused" (local) and "prompt cached by provider" (tokens) separately.
+- **Live view in the Studio.** Following a live run, the activity area shows the browser
+  itself, streamed with Chromium's screencast (`Page.startScreencast`, JPEG, acked per
+  frame; confirmed in playwright-core's protocol types) and relayed by the server at up to
+  ~12 frames a second over SSE (`/api/runs/:id/live`). Frames go straight to a canvas, not
+  through React, and are never stored. Step screenshots remain for looking back. This is
+  the approach hosted browser tools use for watching an agent; Playwright's UI mode uses
+  per-action snapshots instead, which is what the Studio had.
+- **Studio rendering.** Run state lives in a store outside React with per-slice
+  subscriptions; events apply once per frame. Measured on a live run: the right panel and
+  shell do not re-render; the top bar changes only its clock text.
+- **judge-step completion cap 2,500 → 6,000.** Across eleven earlier runs about half of
+  judge-step calls failed, every time by reasoning past the cap (8–12k characters) and
+  returning no JSON. spec-surface already used 6,000 and does not fail this way.
+
+## 17 Dec 2026: Gremlin as an MCP tool for any agent; the gremlin-test package
+
+Danish approved docs/plan-mcp-and-install.md, chose the name `gremlin-test`, and asked to pack
+but not publish, and to target OpenCode first. Built as planned (PRD §15.1, 15.2, 15.3, 15.4),
+with these differences from the plan:
+
+- **No `queued` state.** Nothing queues: one run at a time, and a second start returns
+  `busy`. The states are starting, running, finishing, stopping, completed, stopped, failed.
+- **No `brain-unavailable` error.** A run without a key still works on its detectors, so
+  `gremlin_run` reports `model: on|off` instead of failing. `invalid-input` was added for
+  arguments the server rejects.
+- **Errors carry no structured content.** The SDK client validates `structuredContent`
+  against the output schema even on error results, so an error object there broke the call.
+  The code goes in the text: `Error [busy]: ...`.
+- **`gremlin_wait` defaults to 45 s.** The SDK client cancels a request after 60 s by
+  default; a 120 s wait timed out in the first test.
+- **The package layout.** `bundleDependencies` worked with npm but Bun tried to fetch the
+  bundled `@gremlin/*` packages from the registry. The internal packages now ship under
+  `lib/` with their imports rewritten to relative paths.
+- **Replay from an installed package.** Repro scripts sit in the user's `.gremlin/` folder and
+  import `@playwright/test`, which is beside Gremlin, not above the script; the runner now
+  gets `NODE_PATH` pointing at it.
+- **Port check by connecting.** On Windows, binding 127.0.0.1 succeeded on a port another
+  server held on all interfaces (Thimbleoak on 4320). The server now skips any port that
+  answers a connection.
+- **Step count.** The run summary counted replay steps (`rp_`), which the engine's budget
+  does not; status showed 58 of 30 steps. It now uses the engine's rule.
+- **Target addresses.** Through MCP, only local addresses unless listed in
+  `GREMLIN_ALLOW_ORIGINS` (AGENTS.md: only apps Danish owns).
+- **`.env` support.** The CLI takes `GREMLIN_` lines from the project's `.env` when the
+  environment does not set them. The key is still read from `GREMLIN_LLM_API_KEY` only.
+- **OpenCode 2.5.1** writes `mcp.servers.<name>` with `type: "local"` and a `command` array
+  (seen from `opencode mcp add`), and reads it from the project's git root: `init` warns when
+  there is no git repository.
+
+Verified: 9 MCP tests (a real SDK client, the real server, the demo shop, no model calls);
+the install test with npm and with Bun, 12 checks each; and OpenCode's own agent
+(`nexus-fireworks/auto`) driving run, wait, findings and finding on buggy-shop from a folder
+with only the tarball installed.
