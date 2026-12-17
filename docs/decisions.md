@@ -1201,9 +1201,11 @@ with these differences from the plan:
 
 - **No `queued` state.** Nothing queues: one run at a time, and a second start returns
   `busy`. The states are starting, running, finishing, stopping, completed, stopped, failed.
-- **No `brain-unavailable` error.** A run without a key still works on its detectors, so
-  `gremlin_run` reports `model: on|off` instead of failing. `invalid-input` was added for
-  arguments the server rejects.
+- **No `brain-unavailable` error.** *(Superseded later the same day by "Gremlin is a harness
+  for coding agents, always with a model": a model is now required to start anything, so this
+  path no longer exists; see PRD §15.1 "A model is required".)* A run without a key was to
+  still work on its detectors, with `gremlin_run` reporting `model: on|off` instead of
+  failing. `invalid-input` was added for arguments the server rejects.
 - **Errors carry no structured content.** The SDK client validates `structuredContent`
   against the output schema even on error results, so an error object there broke the call.
   The code goes in the text: `Error [busy]: ...`.
@@ -1305,3 +1307,47 @@ and report section.
 Open: the design reference is read from token files with simple parsers (CSS custom properties,
 `font-family`, Tailwind `fontFamily`/`borderRadius`, JSON tokens by key name); a project whose
 tokens live elsewhere (CSS-in-JS, a Figma export) should use notes or reference pictures for now.
+
+## 17 Dec 2026 (later): backend hardening from the MCP audit — run ids, session abort, honest interrupted runs
+
+Danish had a second agent audit the MCP backend, ran the audit's three repro scripts (all
+reproduced), corrected its overstatements, and passed the corrected brief. What changed:
+
+- **Run ids are validated.** Every run id that reaches the file system is checked against
+  `isRunId()` (`/^[A-Za-z0-9-]+$/`, which matches every `RunStore.newRun` id exactly); a bad id
+  is "no such run" (404), never a path. The `/artifacts` guard now uses the `path.relative`
+  check `setDesignReference` already used, instead of `startsWith`. `GET /api/report/:id` no
+  longer writes anything (it serves an existing report or 404s); the Studio's Export button
+  POSTs `/api/runs/:id/report` with the token and opens the returned URL. The server also
+  refuses any request whose Host is not 127.0.0.1, localhost or [::1] (DNS-rebinding guard).
+- **A session that fails to start no longer hangs.** `AgentSession.abort(reason)` rejects every
+  queued command; `startRun` calls it with "The app did not load at <url> (<error>). Is the dev
+  server running?" when the engine fails, and `requestStop` calls it too. `gremlin_open` checks
+  that the app answers (the same check as `/api/check`) before starting and returns
+  `invalid-url` with that message. MCP server calls now time out (120 s for agent commands and
+  replays, 30 s otherwise) and a timeout is `step-failed`, not `server-unavailable`.
+- **Interrupted runs are shown honestly.** `RunStore` writes `running.json` (pid) at run start
+  and removes it at finalize/close. A folder without `run.json` is `running` while that pid
+  lives (an in-flight CLI run, say), and otherwise `failed` with "interrupted: Gremlin stopped
+  mid-run" plus the count of signals that were never triaged. `startedAt` comes from the
+  timestamp in the run id (folder mtime is the run's *end*), and a finalized run's `endedAt` is
+  `startedAt + totals.durationMs`. A `stop-requested` run read back from disk says `stopped`,
+  matching the live summary.
+- **Smaller fixes.** `gremlin_observe` is honestly annotated (it advances the signal cursor
+  and writes a file, so not read-only, not idempotent). `forbidden` joined the MCP error codes
+  (and PRD §15.2's closed set); an agent command for a missing run is `not-found`. The MCP
+  client finishes the sessions it opened when its stdio transport closes, and frees a finished
+  run's in-memory event buffer 60 s after it ends. `/api/check` probes only addresses
+  `checkTargetUrl` allows. A 404 from a server running a different version says so instead of
+  "not found". `gremlin_design` attaches the outlined crops and the screenshot only when it is
+  under ~1 MB (its path is returned either way).
+
+Verified: the three audit repro scripts are now vitest tests (`packages/server/src/server.test.ts`,
+`packages/core/src/store.test.ts`): every traversal request 404s and nothing is written outside
+`.gremlin/runs`; a session that cannot start rejects within seconds with the reason; interrupted
+runs read as `running`/`failed` as above. Full suite, `bun run build`, and
+`node scripts/install-test.mjs` pass.
+
+Open: how the PRD's "recall with the model on minus recall with the model off" (§3.3) should be
+measured now that the CLI refuses to run with the model off and `--compare-brain` was never
+built — waiting on Danish's decision.

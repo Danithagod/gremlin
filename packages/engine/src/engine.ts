@@ -79,6 +79,8 @@ export class Engine {
   requestStop(): void {
     this.stopRequested = true;
     this.brain.disable("stop requested");
+    // A stopped agent session must not leave queued commands waiting: reject them now.
+    this.agent?.abort("stop requested");
   }
 
   private emit(event: Record<string, unknown> & { type: string }): void {

@@ -49,7 +49,7 @@ export interface ReportData {
   summaryText: string;
   precision?: { share: number; reviewed: number; byDetector: [string, { reviewed: number; bugs: number }][] };
   surfaces: SurfaceView[];
-  exportHref: string | null;
+  onExport: (() => void) | null;
 }
 
 interface Props {
@@ -368,15 +368,14 @@ function Report({ report, counts }: { report: ReportData; counts: Record<"bugs" 
             </span>
           ))}
         </div>
-        {report.exportHref && (
-          <a
-            href={report.exportHref}
-            target="_blank"
-            rel="noreferrer"
+        {report.onExport && (
+          <button
+            type="button"
+            onClick={report.onExport}
             className="mt-1 flex h-10 items-center justify-center gap-2 rounded-[10px] bg-primary text-[14px] font-semibold text-primary-foreground outline-none hover:brightness-95 focus-visible:ring-2 focus-visible:ring-ring"
           >
             <Icon name="export" className="size-4" /> Export report
-          </a>
+          </button>
         )}
       </div>
     </ScrollArea>

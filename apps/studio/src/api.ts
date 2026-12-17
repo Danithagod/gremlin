@@ -34,6 +34,9 @@ export const api = {
     post(`/api/findings/${findingId}/replay?runId=${encodeURIComponent(runId)}`).then((r) =>
       json<{ attempts: number; reproduced: number }>(r),
     ),
+  /** Write the static report (a POST: it writes files) and return its artifact URL. */
+  report: (runId: string) =>
+    post(`/api/runs/${encodeURIComponent(runId)}/report`).then((r) => json<{ htmlPath: string; url: string }>(r)),
 };
 
 export function artifactUrl(runId: string, relPath: string): string {

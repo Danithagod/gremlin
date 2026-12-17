@@ -20,7 +20,7 @@ export type AgentCommand =
 
 /** Thrown back to the caller as an error with a stable code. */
 export class AgentCommandError extends Error {
-  constructor(readonly code: "invalid-input" | "not-allowed" | "closed", message: string) {
+  constructor(readonly code: "invalid-input" | "not-allowed" | "not-found" | "closed", message: string) {
     super(message);
   }
 }
@@ -81,6 +81,8 @@ export class AgentSession {
   private queue: Pending[] = [];
   private wake: (() => void) | null = null;
   private closed = false;
+  /** Why the session closed, for the run log when abort() ended it. */
+  private closeReason: string | null = null;
 
   /** Queue a command; resolves with its result once the session has run it. */
   send(cmd: AgentCommand): Promise<unknown> {
@@ -98,7 +100,19 @@ export class AgentSession {
   /** Close without running more commands (stop requested, time budget reached). */
   private close(reason: string): void {
     this.closed = true;
-    for (const p of this.queue.splice(0)) p.reject(new AgentCommandError("closed", `The session ended: ${reason}.`));
+    this.closeReason ??= reason;
+    for (const p of this.queue.splice(0)) p.reject(new AgentCommandError("closed", `The session ended: ${this.closeReason}.`));
+  }
+
+  /**
+   * Close the session now and reject every queued command with the reason. Called when the
+   * run fails before the session loop starts (the app never loaded) or is stopped, so a
+   * caller waiting on `send` is never left hanging.
+   */
+  abort(reason: string): void {
+    if (this.closed) return;
+    this.close(reason);
+    this.wake?.();
   }
 
   async run(ctx: AgentSessionContext): Promise<{ steps: number; reason: string }> {
@@ -204,6 +218,11 @@ export class AgentSession {
 
     let reason = "finished";
     for (;;) {
+      if (this.closed) {
+        // abort() ended the session (the run failed or was stopped) while we were working.
+        reason = this.closeReason ?? "aborted";
+        break;
+      }
       if (ctx.shouldStop()) {
         reason = "stopped or out of time";
         break;
@@ -231,9 +250,10 @@ export class AgentSession {
       } catch (err) {
         next.reject(err);
       }
+      if (this.closed) break;
       if (next.cmd.op === "finish") break;
     }
-    this.close(reason);
+    if (!this.closed) this.close(reason);
     return { steps, reason };
   }
 

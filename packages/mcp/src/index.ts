@@ -11,7 +11,7 @@ import path from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
-import { FINAL_RUN_STATES, RUN_STATES, type Finding, type RunState } from "@gremlin/core";
+import { FINAL_RUN_STATES, RUN_STATES, parseTargetUrl, type Finding, type RunState } from "@gremlin/core";
 import { findServer, type RunSummary, type ServerInfo } from "@gremlin/server";
 
 export const ERROR_CODES = [
@@ -19,6 +19,7 @@ export const ERROR_CODES = [
   "invalid-url",
   "invalid-input",
   "not-allowed",
+  "forbidden",
   "busy",
   "not-finished",
   "no-repro",
@@ -344,14 +345,32 @@ class Backend {
           method,
           headers: { "x-gremlin-token": info.token, ...(body === undefined ? {} : { "content-type": "application/json" }) },
           body: body === undefined ? undefined : JSON.stringify(body),
+          signal: AbortSignal.timeout(routeTimeoutMs(route)),
         });
-      } catch {
+      } catch (err) {
+        // A call that timed out reached the server; retrying would just wait again.
+        if (err instanceof Error && err.name === "TimeoutError") {
+          throw new ToolError(
+            "step-failed",
+            routeTimeoutMs(route) >= 120_000
+              ? "The server accepted the call but did not finish in time (120 s)."
+              : "The server did not answer in time (30 s).",
+          );
+        }
         this.info = null;
         if (attempt === 0) continue;
         throw new ToolError("server-unavailable", "This project's Gremlin server stopped answering.");
       }
       const data = (await res.json().catch(() => ({}))) as T & { error?: string; code?: string };
       if (!res.ok) {
+        // An older (or newer) server that does not know a route answers 404 with no code:
+        // say that the two halves are different versions instead of "not found".
+        if (res.status === 404 && !data.code && info.version && info.version !== this.opts.version) {
+          throw new ToolError(
+            "server-unavailable",
+            `This project's Gremlin server is version ${info.version}, this MCP client is ${this.opts.version}. Restart it: gremlin stop, then run the command again.`,
+          );
+        }
         const code = (ERROR_CODES as readonly string[]).includes(String(data.code)) ? (data.code as ErrorCode) : res.status === 404 ? "not-found" : "invalid-input";
         throw new ToolError(code, data.error ?? `Request failed (${res.status})`);
       }
@@ -370,27 +389,21 @@ class Backend {
 
 // ---------------------------------------------------------------- helpers
 
+/**
+ * How long one server call may take. Agent commands and replays drive a browser and can
+ * legitimately take a while; everything else is a quick read or write.
+ */
+export function routeTimeoutMs(route: string): number {
+  if (/^\/api\/runs\/[^/]+\/agent(\?|$)/.test(route)) return 120_000;
+  if (/^\/api\/findings\/[^/]+\/replay(\?|$)/.test(route)) return 120_000;
+  return 30_000;
+}
+
 /** Local addresses always; anything else only if listed in GREMLIN_ALLOW_ORIGINS (comma-separated). */
 export function checkTargetUrl(raw: string, env = process.env): URL {
-  let url: URL;
-  try {
-    url = new URL(raw.trim());
-  } catch {
-    throw new ToolError("invalid-url", "That is not a full address. Start it with http:// or https://.");
-  }
-  if (url.protocol !== "http:" && url.protocol !== "https:") throw new ToolError("invalid-url", "Use an http:// or https:// address.");
-  const local = ["localhost", "127.0.0.1", "[::1]", "0.0.0.0"].includes(url.hostname) || url.hostname.endsWith(".localhost");
-  const allowed = (env.GREMLIN_ALLOW_ORIGINS ?? "")
-    .split(",")
-    .map((o) => o.trim().replace(/\/$/, ""))
-    .filter(Boolean);
-  if (!local && !allowed.includes(url.origin)) {
-    throw new ToolError(
-      "not-allowed",
-      `Gremlin only tests apps you own. ${url.origin} is not a local address; to allow it, add it to GREMLIN_ALLOW_ORIGINS.`,
-    );
-  }
-  return url;
+  const check = parseTargetUrl(raw, env);
+  if (!check.ok) throw new ToolError(check.code, check.reason);
+  return check.url;
 }
 
 const isFinal = (state: RunState) => FINAL_RUN_STATES.includes(state);
@@ -462,6 +475,8 @@ async function requireFinal(backend: Backend, runId: string, what: string): Prom
 
 export function createMcpServer(opts: McpOptions): McpServer {
   const backend = new Backend(opts);
+  /** Sessions this MCP process opened and has not finished: finished when the transport closes. */
+  const openedSessions = new Set<string>();
   const server = new McpServer(
     { name: "gremlin", version: opts.version },
     {
@@ -543,7 +558,12 @@ export function createMcpServer(opts: McpOptions): McpServer {
     async ({ url, minutes, allowDestructive }) => {
       try {
         const target = checkTargetUrl(url);
+        // Check that the app answers before starting: a session that cannot load would
+        // otherwise fail inside the engine with a much less useful error.
+        const reachable = await backend.call<{ ok: boolean; error?: string }>("GET", `/api/check?url=${encodeURIComponent(target.href)}`);
+        if (!reachable.ok) throw new ToolError("invalid-url", reachable.error ?? "Nothing answered at this address. Check that the app is running.");
         const summary = await backend.call<RunSummary>("POST", "/api/runs", { url: target.href, modes: ["agent"], time: minutes, allowDestructive });
+        openedSessions.add(summary.runId);
         const studioUrl = `${backend.studioUrl.replace(/\/$/, "")}/?run=${summary.runId}`;
         const obs = await agentCall<Observation>(summary.runId, { op: "observe" });
         return observed(summary.runId, obs, { runId: summary.runId, studioUrl },
@@ -561,7 +581,8 @@ export function createMcpServer(opts: McpOptions): McpServer {
       description: "The current screen of an agent session: its text, the actions you can take (ids for gremlin_act), new signals, and a screenshot.",
       inputSchema: schemas.gremlin_observe.input,
       outputSchema: schemas.gremlin_observe.output,
-      annotations: read,
+      // Not read-only: observe advances the signal cursor and writes a screenshot file.
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     },
     async ({ runId, screenshot }) => {
       try {
@@ -661,10 +682,18 @@ export function createMcpServer(opts: McpOptions): McpServer {
           (lines.length ? `\n${lines.join("\n")}` : "") +
           (data.modelReviewed ? "" : "\nThe model gave no usable answer, so each measured fact is listed as its own issue.");
         const images: { type: "image"; data: string; mimeType: string }[] = [];
-        for (const file of [shot, ...data.issues.slice(0, 3).map((i) => i.crop)]) {
-          if (file && fs.existsSync(file)) images.push({ type: "image", data: fs.readFileSync(file).toString("base64"), mimeType: "image/png" });
-        }
-        return { content: [{ type: "text" as const, text }, ...images], structuredContent: data };
+        const attach = (file: string | null) => {
+          if (!file || !fs.existsSync(file)) return;
+          // Crops are small; the full screenshot can be 1280x2400. Attach it only when it
+          // is under about 1 MB; its path is in the structured result either way.
+          if (fs.statSync(file).size > 1_000_000) return;
+          images.push({ type: "image", data: fs.readFileSync(file).toString("base64"), mimeType: "image/png" });
+        };
+        for (const issue of data.issues) attach(issue.crop);
+        attach(shot);
+        const shotOmitted = Boolean(shot && fs.existsSync(shot) && fs.statSync(shot).size > 1_000_000);
+        const textWithNote = text + (shotOmitted ? `\nThe full screenshot is ${shot}; open it for the whole page.` : "");
+        return { content: [{ type: "text" as const, text: textWithNote }, ...images], structuredContent: data };
       } catch (err) {
         return fail(err);
       }
@@ -727,6 +756,7 @@ export function createMcpServer(opts: McpOptions): McpServer {
     async ({ runId }) => {
       try {
         await agentCall(runId, { op: "finish" });
+        openedSessions.delete(runId);
         const summary = await backend.summary(runId);
         const data = { runId, state: stateOf(summary), studioUrl: `${backend.studioUrl.replace(/\/$/, "")}/?run=${runId}` };
         return ok(`Session ${runId} is finishing: Gremlin is verifying what it found. Next: gremlin_wait.`, data);
@@ -987,9 +1017,31 @@ export function createMcpServer(opts: McpOptions): McpServer {
     },
   );
 
+  // The agent client went away: finish the sessions this process opened so the project is
+  // not left busy (and a browser running) until the idle timeout. (McpServer wraps Server;
+  // the close callback lives on the inner one.)
+  server.server.onclose = () => {
+    for (const runId of openedSessions) {
+      void backend.call("POST", `/api/runs/${encodeURIComponent(runId)}/agent`, { op: "finish" }).catch(() => {});
+    }
+    openedSessions.clear();
+  };
+
   return server;
 }
 
 export async function startMcpServer(opts: McpOptions): Promise<void> {
-  await createMcpServer(opts).connect(new StdioServerTransport());
+  const server = createMcpServer(opts);
+  const transport = new StdioServerTransport();
+  await server.connect(transport);
+  // The SDK's stdio transport does not notice the client closing stdin, so server.onclose
+  // would never fire on its own. Watch stdin ourselves and close the server.
+  let ended = false;
+  const end = () => {
+    if (ended) return;
+    ended = true;
+    void server.close().catch(() => {});
+  };
+  process.stdin.once("end", end);
+  process.stdin.once("close", end);
 }

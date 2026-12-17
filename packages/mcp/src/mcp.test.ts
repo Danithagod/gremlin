@@ -17,7 +17,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { RunManager, serveStudio, newToken, writeServerInfo, findServer } from "@gremlin/server";
-import { createMcpServer, checkTargetUrl, errorCodeOf, ToolError } from "./index.js";
+import { createMcpServer, checkTargetUrl, errorCodeOf, routeTimeoutMs, ToolError } from "./index.js";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 const SHOP_PORT = 4387;
@@ -135,6 +135,47 @@ describe("target addresses", () => {
     expect(checkTargetUrl("https://staging.example.com/x", { GREMLIN_ALLOW_ORIGINS: "https://staging.example.com" }).pathname).toBe("/x");
     expect(() => checkTargetUrl("ftp://localhost")).toThrow(/http/);
   });
+
+  it("gives browser-driven calls 120 s and everything else 30 s", () => {
+    expect(routeTimeoutMs("/api/runs/abc/agent")).toBe(120_000);
+    expect(routeTimeoutMs("/api/findings/GR-001/replay?runId=abc")).toBe(120_000);
+    expect(routeTimeoutMs("/api/runs/abc")).toBe(30_000);
+    expect(routeTimeoutMs("/api/runs/abc/findings")).toBe(30_000);
+    expect(routeTimeoutMs("/api/runs/abc/report")).toBe(30_000);
+  });
+
+  it("says so when the running server is a different version", async () => {
+    const http = await import("node:http");
+    const srv = http.createServer((req, res) => {
+      if (req.url === "/api/status") {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ gremlin: true, tokenOk: true }));
+        return;
+      }
+      // An older server without the route: Hono's bare 404, no code.
+      res.writeHead(404, { "content-type": "text/plain" });
+      res.end("404 Not Found");
+    });
+    await new Promise<void>((r) => srv.listen(0, "127.0.0.1", () => r()));
+    const port = (srv.address() as { port: number }).port;
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gremlin-version-"));
+    const token = newToken();
+    writeServerInfo(dir, { url: `http://127.0.0.1:${port}/`, port, pid: process.pid, version: "0.0.1", token, startedAt: new Date().toISOString() });
+    const server = createMcpServer({ baseDir: dir, version: "0.2.0", launchServer: async () => `http://127.0.0.1:${port}/` });
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    await server.connect(a);
+    const old = new Client({ name: "test", version: "1" });
+    await old.connect(b);
+    try {
+      const r = await call(old, "gremlin_status", { runId: "no-such-run" });
+      expect(errorCode(r)).toBe("server-unavailable");
+      expect(r.content[0]?.text).toMatch(/version 0\.0\.1/);
+      expect(r.content[0]?.text).toMatch(/Restart it/);
+    } finally {
+      await old.close().catch(() => {});
+      srv.close();
+    }
+  });
 });
 
 describe("errors", () => {
@@ -143,6 +184,10 @@ describe("errors", () => {
     expect(errorCode(await call(client, "gremlin_run", { url: "https://example.com" }))).toBe("not-allowed");
     expect(errorCode(await call(client, "gremlin_status", { runId: "no-such-run" }))).toBe("not-found");
     expect(errorCode(await call(client, "gremlin_finding", { runId: "no-such-run", findingId: "GR-001" }))).toBe("not-found");
+    // An agent command for a run that does not exist is not-found, not a hang and not invalid-input.
+    expect(errorCode(await call(client, "gremlin_observe", { runId: "no-such-run" }))).toBe("not-found");
+    // A run id that would be a path is simply no such run.
+    expect(errorCode(await call(client, "gremlin_status", { runId: "../../etc" }))).toBe("not-found");
   });
 
   it("rejects arguments outside the schema", async () => {
@@ -150,6 +195,14 @@ describe("errors", () => {
     expect(r.isError).toBe(true);
     expect((await call(client, "gremlin_run", { url: SHOP, modelCalls: 0 })).isError).toBe(true);
   });
+
+  it("refuses to open a session when the app does not answer", async () => {
+    // The pre-start check (the same one as /api/check) fails fast instead of letting the
+    // engine fail inside the browser with a worse error.
+    const r = await call(client, "gremlin_open", { url: "http://127.0.0.1:9/" });
+    expect(errorCode(r)).toBe("invalid-url");
+    expect(r.content[0]?.text).toMatch(/dev server|answered/i);
+  }, 20_000);
 
   it("refuses to run without a model", async () => {
     const saved = { key: process.env.GREMLIN_LLM_API_KEY, brain: process.env.GREMLIN_BRAIN };

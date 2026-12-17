@@ -1,0 +1,301 @@
+/**
+ * The audit's three repro scripts as tests (17 Dec 2026 hardening):
+ *   1. run ids are validated everywhere: no traversal reads or writes, no writes on GET;
+ *   2. an agent session that cannot start rejects its pending command with the reason;
+ *   3. runs that never finished are shown honestly (running / failed / interrupted).
+ * Also covers the DNS-rebinding Host guard and the /api/check allowlist.
+ */
+
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { spawn } from "node:child_process";
+import { afterEach, describe, expect, it } from "vitest";
+import { createApp, RunManager } from "./index.js";
+import { AgentCommandError } from "@gremlin/engine";
+
+const tmpDirs: string[] = [];
+afterEach(() => {
+  for (const d of tmpDirs.splice(0)) fs.rmSync(d, { recursive: true, force: true });
+});
+
+type ModelAdapter = NonNullable<NonNullable<ConstructorParameters<typeof RunManager>[1]>["adapter"]>;
+const standIn: ModelAdapter = {
+  name: "test-stand-in",
+  async complete() {
+    return { text: "", finishReason: "stop", servedModel: "test", promptTokens: 0, completionTokens: 0, generationMs: 1 };
+  },
+};
+
+const TOKEN = "test-token";
+const post = (token?: string) => ({
+  method: "POST",
+  headers: { "content-type": "application/json", ...(token ? { "x-gremlin-token": token } : {}) },
+  body: "{}",
+});
+
+/** A project folder with .gremlin/runs and decoy folders outside it, as in the audit repro. */
+function fixture() {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "gremlin-audit-"));
+  tmpDirs.push(tmp);
+  const baseDir = path.join(tmp, "project", ".gremlin");
+  const runsDir = path.join(baseDir, "runs");
+  fs.mkdirSync(runsDir, { recursive: true });
+
+  const decoy = path.join(tmp, "project", "secret-app-data");
+  fs.mkdirSync(decoy, { recursive: true });
+  fs.writeFileSync(path.join(decoy, "run.json"), JSON.stringify({
+    runId: "decoy",
+    config: { url: "https://staging.corp.internal.example/admin" },
+    totals: { steps: 3, surfaces: 2, signals: 1, findings: 1, modelCalls: 0, durationMs: 1234 },
+  }));
+  fs.writeFileSync(path.join(decoy, "findings.json"), JSON.stringify({ findings: [{
+    id: "GR-001", title: "SECRET INTERNAL FINDING", category: "functional", severity: "high",
+    confidence: 0.9, status: "confirmed", expected: "e", actual: "SECRET ACTUAL TEXT",
+    steps: [], stepIds: [], signalIds: [], detectors: [], evidence: [], repro: null, dedupeKey: "k",
+  }] }));
+  fs.writeFileSync(path.join(decoy, "events.jsonl"), JSON.stringify({ type: "log", message: "SECRET LOG LINE" }) + "\n");
+  fs.writeFileSync(path.join(decoy, "graph.json"), JSON.stringify({ nodes: [{ id: "SECRET-NODE" }], edges: [] }));
+  fs.writeFileSync(path.join(decoy, "design.json"), JSON.stringify({ issues: [{ id: "d1", title: "SECRET DESIGN ISSUE" }] }));
+  fs.writeFileSync(path.join(decoy, "ledger.json"), JSON.stringify({ calls: [{ task: "SECRET CALL" }] }));
+
+  const decoy2 = path.join(tmp, "project", "another-folder");
+  fs.mkdirSync(decoy2, { recursive: true });
+  fs.writeFileSync(path.join(decoy2, "placeholder.txt"), "keep me");
+
+  const legit = "2026-12-17T10-00-00-000Z-aaaaaa";
+  fs.mkdirSync(path.join(runsDir, legit), { recursive: true });
+  fs.writeFileSync(path.join(runsDir, legit, "run.json"), JSON.stringify({
+    runId: legit,
+    config: { url: "http://127.0.0.1:3000/", budgets: { steps: 250, timeMs: 300_000, modelCalls: 400 } },
+    totals: { steps: 1, surfaces: 1, signals: 0, findings: 0, modelCalls: 0, durationMs: 1000 },
+  }));
+  fs.writeFileSync(path.join(runsDir, legit, "note.txt"), "legit artifact");
+
+  fs.mkdirSync(path.join(runsDir, "abc"), { recursive: true });
+  fs.mkdirSync(path.join(runsDir, "abc2"), { recursive: true });
+  fs.writeFileSync(path.join(runsDir, "abc2", "secret.txt"), "SECRET FILE CONTENT FROM SIBLING RUN");
+
+  return { tmp, baseDir, runsDir, decoy, decoy2, legit };
+}
+
+describe("run id validation (path traversal)", () => {
+  it("treats every traversal request as not found and writes nothing outside .gremlin/runs", async () => {
+    const { tmp, baseDir, decoy, decoy2 } = fixture();
+    const manager = new RunManager(baseDir);
+    const app = createApp(manager, { token: TOKEN, fontDir: path.join(tmp, "no-such-fonts") });
+    const up = "..%2F..%2F";
+
+    const cases: [string, string, RequestInit?][] = [
+      ["GET", `/api/runs/${up}secret-app-data`],
+      ["GET", `/api/runs/${up}secret-app-data/findings`],
+      ["GET", `/api/runs/${up}secret-app-data/graph`],
+      ["GET", `/api/runs/${up}secret-app-data/ledger`],
+      ["GET", `/api/runs/${up}secret-app-data/design`],
+      ["GET", `/api/runs/${up}secret-app-data/events`],
+      ["POST", `/api/runs/${up}secret-app-data/report`, post(TOKEN)],
+      ["GET", `/api/report/${up}another-folder`],
+      ["POST", `/api/runs/${up}secret-app-data/agent`, { ...post(TOKEN), body: JSON.stringify({ op: "observe" }) }],
+      ["POST", `/api/findings/GR-001/verdict?runId=${up}secret-app-data`, { ...post(TOKEN), body: JSON.stringify({ decision: "bug" }) }],
+      ["GET", `/artifacts/${up}secret-app-data/report.html`],
+      ["GET", `/artifacts/abc/..%2Fabc2%2Fsecret.txt`],
+    ];
+    for (const [method, route, init] of cases) {
+      const res = await app.request(`http://127.0.0.1${route}`, { method, ...init });
+      expect(res.status, `${method} ${route}`).toBe(404);
+      const body = (await res.json()) as { code?: string };
+      expect(body.code, `${method} ${route}`).toBe("not-found");
+    }
+
+    // Nothing was written outside .gremlin/runs.
+    expect(fs.existsSync(path.join(decoy, "report.html"))).toBe(false);
+    expect(fs.existsSync(path.join(decoy, "fonts"))).toBe(false);
+    expect(fs.existsSync(path.join(decoy2, "report.html"))).toBe(false);
+    const findings = JSON.parse(fs.readFileSync(path.join(decoy, "findings.json"), "utf8")) as { findings: { verdict?: unknown }[] };
+    expect(findings.findings[0]!.verdict).toBeUndefined();
+    expect(fs.readFileSync(path.join(decoy2, "placeholder.txt"), "utf8")).toBe("keep me");
+  });
+
+  it("still serves legitimate runs and artifacts", async () => {
+    const { tmp, baseDir, legit } = fixture();
+    const app = createApp(new RunManager(baseDir), { token: TOKEN, fontDir: path.join(tmp, "no-such-fonts") });
+    const summary = await app.request(`http://127.0.0.1/api/runs/${legit}`);
+    expect(summary.status).toBe(200);
+    expect(((await summary.json()) as { url: string }).url).toBe("http://127.0.0.1:3000/");
+    const artifact = await app.request(`http://127.0.0.1/artifacts/${legit}/note.txt`);
+    expect(artifact.status).toBe(200);
+    expect(await artifact.text()).toBe("legit artifact");
+    expect((await app.request("http://127.0.0.1/api/runs/no-such-run")).status).toBe(404);
+  });
+
+  it("guards every RunManager method that takes a run id", async () => {
+    const { baseDir } = fixture();
+    const manager = new RunManager(baseDir);
+    const bad = "../../secret-app-data";
+    expect(manager.readSummary(bad)).toBeNull();
+    expect(manager.events(bad)).toEqual([]);
+    expect(manager.findings(bad)).toEqual([]);
+    expect(manager.designIssues(bad)).toEqual([]);
+    expect(manager.ledger(bad)).toEqual([]);
+    expect(manager.graph(bad)).toEqual({ nodes: [], edges: [] });
+    expect(manager.writeReport(bad, "")).toBeNull();
+    expect(manager.findFinding("GR-001", bad)).toBeNull();
+    await expect(manager.replayFinding("GR-001", bad)).resolves.toBeNull();
+    await expect(manager.agentCommand(bad, { op: "observe" })).rejects.toMatchObject({ code: "not-found" });
+  });
+
+  it("reports a missing run as not-found from the agent route", async () => {
+    const { baseDir } = fixture();
+    const app = createApp(new RunManager(baseDir), { token: TOKEN });
+    const res = await app.request("http://127.0.0.1/api/runs/no-such-run/agent", { ...post(TOKEN), body: JSON.stringify({ op: "observe" }) });
+    expect(res.status).toBe(404);
+    expect(((await res.json()) as { code: string }).code).toBe("not-found");
+  });
+});
+
+describe("report export", () => {
+  it("GET /api/report/:id never writes; POST writes with the token", async () => {
+    const { tmp, baseDir, legit } = fixture();
+    const app = createApp(new RunManager(baseDir), { token: TOKEN, fontDir: path.join(tmp, "no-such-fonts") });
+    const report = path.join(baseDir, "runs", legit, "report.html");
+
+    const before = await app.request(`http://127.0.0.1/api/report/${legit}`);
+    expect(before.status).toBe(404);
+    expect(fs.existsSync(report)).toBe(false);
+
+    const noToken = await app.request(`http://127.0.0.1/api/runs/${legit}/report`, post());
+    expect(noToken.status).toBe(403);
+
+    const wrote = await app.request(`http://127.0.0.1/api/runs/${legit}/report`, post(TOKEN));
+    expect(wrote.status).toBe(200);
+    expect(fs.existsSync(report)).toBe(true);
+    expect(((await wrote.json()) as { url: string }).url).toBe(`/artifacts/${legit}/report.html`);
+
+    const after = await app.request(`http://127.0.0.1/api/report/${legit}`);
+    expect(after.status).toBe(302);
+    expect(after.headers.get("location")).toBe(`/artifacts/${legit}/report.html`);
+  });
+});
+
+describe("local-only server", () => {
+  it("refuses requests whose Host is not local (DNS rebinding guard)", async () => {
+    const { baseDir } = fixture();
+    const app = createApp(new RunManager(baseDir));
+    const evil = await app.request("http://127.0.0.1/api/runs", { headers: { host: "evil.example:4318" } });
+    expect(evil.status).toBe(403);
+    expect(((await evil.json()) as { code: string }).code).toBe("forbidden");
+    for (const host of ["127.0.0.1:4318", "localhost:4318", "[::1]:4318"]) {
+      const ok = await app.request("http://127.0.0.1/api/runs", { headers: { host } });
+      expect(ok.status, host).toBe(200);
+    }
+  });
+
+  it("/api/check only probes addresses Gremlin may test", async () => {
+    const { baseDir } = fixture();
+    const app = createApp(new RunManager(baseDir));
+    const denied = await app.request(`http://127.0.0.1/api/check?url=${encodeURIComponent("https://example.com/")}`);
+    const body = (await denied.json()) as { ok: boolean; error: string };
+    expect(body.ok).toBe(false);
+    expect(body.error).toMatch(/only tests apps you own/);
+    const bad = await app.request("http://127.0.0.1/api/check?url=not-a-url");
+    expect(((await bad.json()) as { ok: boolean }).ok).toBe(false);
+  });
+});
+
+describe("runs that never finished", () => {
+  it("shows a killed run as failed/interrupted with its signal count, not stopped with 0 findings", () => {
+    const { baseDir, runsDir } = fixture();
+    const killed = path.join(runsDir, "2026-12-17T10-00-00-000Z-killed1");
+    fs.mkdirSync(path.join(killed, "steps"), { recursive: true });
+    fs.writeFileSync(path.join(killed, "events.jsonl"), [
+      JSON.stringify({ type: "run.started", config: { url: "http://127.0.0.1:3000/" } }),
+      JSON.stringify({ type: "step.completed", stepId: "s001", actionLabel: 'Click "Checkout"' }),
+      JSON.stringify({ type: "signal.raised", signal: { id: "sig_1", detector: "net.5xx", message: "POST /api/orders → 500" } }),
+    ].join("\n") + "\n");
+    const summary = new RunManager(baseDir).readSummary("2026-12-17T10-00-00-000Z-killed1");
+    expect(summary).not.toBeNull();
+    expect(summary!.state).toBe("failed");
+    expect(summary!.status).toBe("failed");
+    expect(summary!.error).toMatch(/^interrupted: Gremlin stopped mid-run/);
+    expect(summary!.error).toMatch(/1 signal\(s\)/);
+    expect(summary!.signals).toBe(1);
+    expect(summary!.url).toBe("http://127.0.0.1:3000/");
+  });
+
+  it("shows a run whose process is alive as running (an in-flight CLI run, say)", async () => {
+    const { baseDir, runsDir } = fixture();
+    const id = "2026-12-17T10-30-00-000Z-live01";
+    const folder = path.join(runsDir, id);
+    fs.mkdirSync(folder, { recursive: true });
+    fs.writeFileSync(path.join(folder, "events.jsonl"), JSON.stringify({ type: "run.started", config: { url: "http://127.0.0.1:3000/" } }) + "\n");
+    fs.writeFileSync(path.join(folder, "running.json"), JSON.stringify({ pid: process.pid, startedAt: Date.now() }));
+
+    const manager = new RunManager(baseDir);
+    expect(manager.readSummary(id)?.state).toBe("running");
+    expect(manager.readSummary(id)?.status).toBe("running");
+
+    // A pid that has exited means the run was interrupted.
+    const child = spawn(process.execPath, ["-e", ""], { stdio: "ignore" });
+    const deadPid = child.pid!;
+    await new Promise((r) => child.once("exit", r));
+    fs.writeFileSync(path.join(folder, "running.json"), JSON.stringify({ pid: deadPid, startedAt: Date.now() }));
+    const after = manager.readSummary(id)!;
+    expect(after.state).toBe("failed");
+    expect(after.error).toMatch(/interrupted: Gremlin stopped mid-run/);
+  });
+
+  it("keeps the engine's own failure message when the run failed inside the engine", () => {
+    const { baseDir, runsDir } = fixture();
+    const id = "2026-12-17T10-15-00-000Z-err001";
+    const folder = path.join(runsDir, id);
+    fs.mkdirSync(folder, { recursive: true });
+    fs.writeFileSync(path.join(folder, "events.jsonl"), JSON.stringify({ type: "log", level: "error", message: "Run failed: boom" }) + "\n");
+    const summary = new RunManager(baseDir).readSummary(id)!;
+    expect(summary.state).toBe("failed");
+    expect(summary.error).toBe("boom");
+  });
+
+  it("takes startedAt from the run id and endedAt from totals.durationMs", () => {
+    const { baseDir } = fixture();
+    const summary = new RunManager(baseDir).readSummary("2026-12-17T10-00-00-000Z-aaaaaa")!;
+    const start = Date.parse("2026-12-17T10:00:00.000Z");
+    expect(summary.startedAt).toBe(start);
+    expect(summary.endedAt).toBe(start + 1000);
+  });
+
+  it("reports a finalized stop-requested run as stopped, matching the live summary", () => {
+    const { baseDir, runsDir } = fixture();
+    const id = "2026-12-17T10-45-00-000Z-stop01";
+    fs.mkdirSync(path.join(runsDir, id), { recursive: true });
+    fs.writeFileSync(path.join(runsDir, id, "run.json"), JSON.stringify({
+      runId: id,
+      config: { url: "http://127.0.0.1:3000/" },
+      totals: { steps: 5, surfaces: 2, signals: 0, findings: 0, modelCalls: 1, durationMs: 2000 },
+      stopReason: "stop-requested",
+    }));
+    expect(new RunManager(baseDir).readSummary(id)?.state).toBe("stopped");
+  });
+});
+
+describe("a session that cannot start", () => {
+  it("rejects the pending agent command with the reason instead of hanging", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "gremlin-hang-"));
+    tmpDirs.push(tmp);
+    const manager = new RunManager(path.join(tmp, ".gremlin"), { adapter: standIn });
+    // Nothing listens on port 9; Chromium fails the navigation immediately.
+    const summary = await manager.startRun({ url: "http://127.0.0.1:9/", modes: ["agent"], steps: 10, timeMs: 60_000, modelCalls: 5 });
+    const started = Date.now();
+    const err = await manager.agentCommand(summary.runId, { op: "observe" }).then(
+      () => null,
+      (e: unknown) => e,
+    );
+    expect(err).toBeInstanceOf(AgentCommandError);
+    expect((err as AgentCommandError).code).toBe("closed");
+    expect((err as AgentCommandError).message).toMatch(/did not load at http:\/\/127\.0\.0\.1:9\//);
+    expect((err as AgentCommandError).message).toMatch(/Is the dev server running\?/);
+    expect(Date.now() - started).toBeLessThan(15_000);
+    // The run summary knows it failed, and a later command is closed, not hanging.
+    expect(manager.readSummary(summary.runId)?.state).toBe("failed");
+    await expect(manager.agentCommand(summary.runId, { op: "observe" })).rejects.toMatchObject({ code: "closed" });
+  }, 60_000);
+});

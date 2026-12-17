@@ -6,11 +6,30 @@ import { Hono, type Context } from "hono";
 import { streamSSE } from "hono/streaming";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { resolveBrainKind } from "@gremlin/brain";
+import { isRunId, parseTargetUrl } from "@gremlin/core";
 import { BusyError, NoModelError, type RunManager } from "./run-manager.js";
 import { AgentCommandError, type AgentCommand } from "@gremlin/engine";
 
 export function createApp(manager: RunManager, opts: { studioDir?: string; fontDir?: string; token?: string } = {}) {
   const app = new Hono();
+
+  // Local server, local names only: a Host that is not 127.0.0.1, localhost or [::1] (a
+  // rebound DNS name, say) never reaches the API. Requests without a Host header (tests)
+  // pass. This is a guard against DNS rebinding, not an auth mechanism.
+  const localHostNames = new Set(["127.0.0.1", "localhost", "[::1]"]);
+  app.use("*", async (c, next) => {
+    const host = c.req.header("host");
+    if (host) {
+      let hostname = host;
+      try {
+        hostname = new URL(`http://${host}`).hostname;
+      } catch {
+        // fall through with the raw header
+      }
+      if (!localHostNames.has(hostname)) return c.json({ error: "This Gremlin server is local only.", code: "forbidden" }, 403);
+    }
+    await next();
+  });
 
   // Write routes need the server's token (PRD §15.4). The Studio gets it in its page; the MCP
   // server reads it from .gremlin/server.json. A page on another origin can neither read the
@@ -21,6 +40,13 @@ export function createApp(manager: RunManager, opts: { studioDir?: string; fontD
     }
     await next();
   });
+
+  /** Run ids are folder names: anything that is not one is "no such run", never a path. */
+  const noSuchRun = (c: Context) => c.json({ error: "No such run", code: "not-found" }, 404);
+  const runIdOf = (c: Context): string | null => {
+    const id = c.req.param("id") ?? c.req.param("runId");
+    return isRunId(id) ? id : null;
+  };
 
   app.post("/api/runs", async (c) => {
     const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
@@ -58,6 +84,7 @@ export function createApp(manager: RunManager, opts: { studioDir?: string; fontD
 
   // Agent sessions (PRD §15.2): the agent sends one command at a time and gets its result.
   app.post("/api/runs/:id/agent", async (c) => {
+    if (!runIdOf(c)) return noSuchRun(c);
     const body = (await c.req.json().catch(() => null)) as AgentCommand | null;
     const ops = ["observe", "act", "flag", "design", "finish"];
     if (!body || !ops.includes(String((body as { op?: unknown }).op))) {
@@ -67,7 +94,8 @@ export function createApp(manager: RunManager, opts: { studioDir?: string; fontD
       return c.json(await manager.agentCommand(c.req.param("id"), body));
     } catch (err) {
       if (err instanceof AgentCommandError) {
-        return c.json({ error: err.message, code: err.code }, err.code === "closed" ? 409 : err.code === "not-allowed" ? 403 : 400);
+        const status = err.code === "closed" ? 409 : err.code === "not-allowed" ? 403 : err.code === "not-found" ? 404 : 400;
+        return c.json({ error: err.message, code: err.code }, status);
       }
       const message = err instanceof Error ? err.message : String(err);
       return c.json({ error: `The step failed: ${message.split("\n")[0]}`, code: "step-failed" }, 500);
@@ -88,17 +116,13 @@ export function createApp(manager: RunManager, opts: { studioDir?: string; fontD
   );
 
   // Onboarding: does the app answer at this address? One GET with a short timeout; only the
-  // status code comes back, never the page.
+  // status code comes back, never the page. Only addresses Gremlin may test (local, or listed
+  // in GREMLIN_ALLOW_ORIGINS) are probed, so this cannot be used to scan other hosts.
   app.get("/api/check", async (c) => {
-    let url: URL;
+    const check = parseTargetUrl(String(c.req.query("url") ?? ""));
+    if (!check.ok) return c.json({ ok: false, error: check.reason });
     try {
-      url = new URL(String(c.req.query("url") ?? ""));
-    } catch {
-      return c.json({ ok: false, error: "That is not a full address. Start it with http:// or https://." });
-    }
-    if (url.protocol !== "http:" && url.protocol !== "https:") return c.json({ ok: false, error: "Use an http:// or https:// address." });
-    try {
-      const res = await fetch(url, { redirect: "follow", signal: AbortSignal.timeout(4000) });
+      const res = await fetch(check.url, { redirect: "follow", signal: AbortSignal.timeout(4000) });
       await res.body?.cancel();
       return c.json({ ok: res.status < 500, status: res.status, error: res.status < 500 ? undefined : `The app answered with an error (${res.status}).` });
     } catch {
@@ -108,11 +132,12 @@ export function createApp(manager: RunManager, opts: { studioDir?: string; fontD
 
   app.get("/api/runs/:id", (c) => {
     const summary = manager.readSummary(c.req.param("id"));
-    return summary ? c.json(summary) : c.json({ error: "No such run", code: "not-found" }, 404);
+    return summary ? c.json(summary) : noSuchRun(c);
   });
 
   app.get("/api/runs/:id/events", (c) => {
-    const runId = c.req.param("id");
+    const runId = runIdOf(c);
+    if (!runId) return noSuchRun(c);
     const since = Number(c.req.query("since") ?? 0);
     return streamSSE(c, async (stream) => {
       let seq = since;
@@ -143,7 +168,8 @@ export function createApp(manager: RunManager, opts: { studioDir?: string; fontD
   // Live view: the running browser as JPEG frames, at most ~12 a second. Only the newest
   // frame is kept, so a slow viewer skips frames instead of falling behind.
   app.get("/api/runs/:id/live", (c) => {
-    const runId = c.req.param("id");
+    const runId = runIdOf(c);
+    if (!runId) return noSuchRun(c);
     return streamSSE(c, async (stream) => {
       let latest: string | null = null;
       let closed = false;
@@ -178,14 +204,24 @@ export function createApp(manager: RunManager, opts: { studioDir?: string; fontD
   });
 
   app.post("/api/runs/:id/stop", (c) => {
+    if (!runIdOf(c)) return noSuchRun(c);
     const ok = manager.stopRun(c.req.param("id"));
-    if (!manager.readSummary(c.req.param("id"))) return c.json({ error: "No such run", code: "not-found" }, 404);
+    if (!manager.readSummary(c.req.param("id"))) return noSuchRun(c);
     return c.json({ ok, summary: manager.readSummary(c.req.param("id")) });
   });
 
-  app.get("/api/runs/:id/graph", (c) => c.json(manager.graph(c.req.param("id"))));
-  app.get("/api/runs/:id/findings", (c) => c.json({ findings: manager.findings(c.req.param("id")) }));
-  app.get("/api/runs/:id/design", (c) => c.json({ issues: manager.designIssues(c.req.param("id")) }));
+  app.get("/api/runs/:id/graph", (c) => {
+    if (!runIdOf(c)) return noSuchRun(c);
+    return c.json(manager.graph(c.req.param("id")));
+  });
+  app.get("/api/runs/:id/findings", (c) => {
+    if (!runIdOf(c)) return noSuchRun(c);
+    return c.json({ findings: manager.findings(c.req.param("id")) });
+  });
+  app.get("/api/runs/:id/design", (c) => {
+    if (!runIdOf(c)) return noSuchRun(c);
+    return c.json({ issues: manager.designIssues(c.req.param("id")) });
+  });
   // The project's design reference (gremlin.config.json "design"), and files that look like tokens.
   app.get("/api/design-reference", (c) => c.json(manager.designReference()));
   app.put("/api/design-reference", async (c) => {
@@ -198,7 +234,10 @@ export function createApp(manager: RunManager, opts: { studioDir?: string; fontD
       return c.json({ error: err instanceof Error ? err.message : String(err), code: "invalid-input" }, 400);
     }
   });
-  app.get("/api/runs/:id/ledger", (c) => c.json({ calls: manager.ledger(c.req.param("id")) }));
+  app.get("/api/runs/:id/ledger", (c) => {
+    if (!runIdOf(c)) return noSuchRun(c);
+    return c.json({ calls: manager.ledger(c.req.param("id")) });
+  });
 
   app.get("/api/findings/:findingId", (c) => {
     const found = manager.findFinding(c.req.param("findingId"), c.req.query("runId") || undefined);
@@ -230,29 +269,34 @@ export function createApp(manager: RunManager, opts: { studioDir?: string; fontD
     return result ? c.json(result) : c.json({ error: "No reproduction script for that finding.", code: "no-repro" }, 404);
   });
 
-  // Write the static report and say where it is (for the MCP server and scripts).
+  // Write the static report and say where it is (for the Studio's Export button and the MCP server).
   app.post("/api/runs/:id/report", (c) => {
-    const runId = c.req.param("id");
+    const runId = runIdOf(c);
+    if (!runId) return noSuchRun(c);
     const out = manager.writeReport(runId, opts.fontDir ?? path.join(process.cwd(), "apps", "studio", "public", "fonts"));
-    if (!out) return c.json({ error: "No such run", code: "not-found" }, 404);
+    if (!out) return noSuchRun(c);
     return c.json({ htmlPath: out, url: `/artifacts/${runId}/report.html` });
   });
 
+  // Serve an existing report; never write on GET (a page on another origin can send a GET).
   app.get("/api/report/:id", (c) => {
-    const runId = c.req.param("id");
-    const out = manager.writeReport(runId, opts.fontDir ?? path.join(process.cwd(), "apps", "studio", "public", "fonts"));
-    if (!out) return c.json({ error: "No such run" }, 404);
+    const runId = runIdOf(c);
+    if (!runId) return noSuchRun(c);
+    const report = path.join(manager.runsDir(), runId, "report.html");
+    if (!fs.existsSync(report)) return c.json({ error: "No report yet. Export it first.", code: "not-found" }, 404);
     return c.redirect(`/artifacts/${runId}/report.html`);
   });
 
   // Evidence files, read-only, path-traversal guarded.
   app.get("/artifacts/:runId/*", (c) => {
-    const runId = c.req.param("runId");
+    const runId = runIdOf(c);
+    if (!runId) return noSuchRun(c);
     const rest = c.req.path.split(`/artifacts/${runId}/`)[1] ?? "";
-    const root = path.join(manager.runsDir(), runId);
+    const root = path.resolve(manager.runsDir(), runId);
     const target = path.resolve(root, decodeURIComponent(rest));
-    if (!target.startsWith(path.resolve(root))) return c.json({ error: "Forbidden" }, 403);
-    if (!fs.existsSync(target) || !fs.statSync(target).isFile()) return c.json({ error: "Not found" }, 404);
+    const rel = path.relative(root, target);
+    if (rel.startsWith("..") || path.isAbsolute(rel)) return c.json({ error: "Not found", code: "not-found" }, 404);
+    if (!fs.existsSync(target) || !fs.statSync(target).isFile()) return c.json({ error: "Not found", code: "not-found" }, 404);
     const ext = path.extname(target);
     const types: Record<string, string> = {
       ".png": "image/png",

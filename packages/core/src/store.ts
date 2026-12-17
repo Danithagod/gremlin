@@ -7,6 +7,23 @@ import type { Finding, RunConfig } from "./types.js";
 import { redact, redactDeep } from "./redact.js";
 import type { RunEvent } from "./events.js";
 
+/**
+ * Run ids are folder names under .gremlin/runs and come only from RunStore.newRun
+ * (`2026-12-17T11-06-50-811Z-e9df58`). Anything else must never reach the file system.
+ */
+export function isRunId(value: unknown): value is string {
+  return typeof value === "string" && /^[A-Za-z0-9-]+$/.test(value);
+}
+
+/** When a run started, read back from its id. Null when the id is not a RunStore id. */
+export function startedAtOfRunId(runId: string): number | null {
+  // 2026-12-17T09-00-00-000Z-done99 (RunStore ids end in six hex chars; any suffix after Z- is fine)
+  const m = /^(\d{4}-\d{2}-\d{2})T(\d{2})-(\d{2})-(\d{2})-(\d{3})Z-/.exec(runId);
+  if (!m) return null;
+  const at = Date.parse(`${m[1]}T${m[2]}:${m[3]}:${m[4]}.${m[5]}Z`);
+  return Number.isNaN(at) ? null : at;
+}
+
 export class RunStore {
   readonly runId: string;
   readonly root: string; // .gremlin/runs/<runId>
@@ -22,10 +39,21 @@ export class RunStore {
     }
     this.eventPath = path.join(this.root, "events.jsonl");
     this.eventFd = fs.openSync(this.eventPath, "a");
+    // Present while this process is working on the run; a reader that finds no run.json and
+    // a dead pid knows the run was interrupted rather than finished cleanly.
+    fs.writeFileSync(path.join(this.root, "running.json"), JSON.stringify({ pid: process.pid, startedAt: Date.now() }));
   }
 
   static newRun(baseDir: string): RunStore {
     return new RunStore(`${new Date().toISOString().replace(/[:.]/g, "-")}-${randomUUID().slice(0, 6)}`, baseDir);
+  }
+
+  private clearRunning(): void {
+    try {
+      fs.rmSync(path.join(this.root, "running.json"), { force: true });
+    } catch {
+      // best effort
+    }
   }
 
   nextSeq(): number {
@@ -73,10 +101,12 @@ export class RunStore {
     this.writeJson("graph.json", graph);
     this.writeJson("findings.json", { findings });
     this.writeJson("ledger.json", { calls: ledger });
+    this.clearRunning();
   }
 
   close(): void {
     fs.closeSync(this.eventFd);
+    this.clearRunning();
   }
 }
 

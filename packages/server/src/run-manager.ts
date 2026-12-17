@@ -6,7 +6,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import type { DesignIssue, DesignReference, Finding, RunConfig, RunState, Verdict } from "@gremlin/core";
-import { RunStore, defaultBaseDir, isFinalRunState, redactDeep } from "@gremlin/core";
+import { RunStore, defaultBaseDir, isFinalRunState, isRunId, redactDeep, startedAtOfRunId } from "@gremlin/core";
 import { createBrain, type ModelAdapter } from "@gremlin/brain";
 import {
   Engine, defaultBudgets, addIgnoreRules, writeReport, AgentCommandError, type AgentCommand,
@@ -37,7 +37,8 @@ export interface RunSummary {
 
 interface LiveRun {
   summary: RunSummary;
-  events: Record<string, unknown>[];
+  /** The streamed event buffer; null once a finished run's buffer was freed (disk has it). */
+  events: Record<string, unknown>[] | null;
   subscribers: Set<(event: Record<string, unknown>) => void>;
   engine: Engine;
   store: RunStore;
@@ -46,6 +47,16 @@ interface LiveRun {
   /** Live view: the newest screencast frame (JPEG, base64) and who is watching */
   frame: string | null;
   frameWatchers: Set<(frame: string) => void>;
+}
+
+/** Is the process that was working on a run still alive? (EPERM counts: it exists.) */
+function pidAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === "EPERM";
+  }
 }
 
 /** Thrown by startRun when a run is already going; the HTTP layer maps it to code "busy". */
@@ -100,6 +111,7 @@ export class RunManager {
   }
 
   readSummary(runId: string): RunSummary | null {
+    if (!isRunId(runId)) return null;
     const live = this.live.get(runId);
     if (live) return live.summary;
     const folder = path.join(this.runsDir(), runId);
@@ -109,10 +121,12 @@ export class RunManager {
     let config: RunConfig | null = null;
     let limits: RunSummary["limits"];
     let totals: { steps: number; surfaces: number; signals: number; findings: number; modelCalls: number; durationMs: number } | null = null;
+    let stopReason: string | undefined;
     if (fs.existsSync(runJsonPath)) {
       const parsed = JSON.parse(fs.readFileSync(runJsonPath, "utf8"));
       config = parsed.config;
       totals = parsed.totals;
+      stopReason = parsed.stopReason;
       const b = parsed.config?.budgets;
       if (b) limits = { steps: b.steps, timeMs: b.timeMs, modelCalls: b.modelCalls };
     }
@@ -120,20 +134,32 @@ export class RunManager {
     if (fs.existsSync(findingsPath)) {
       findings = (JSON.parse(fs.readFileSync(findingsPath, "utf8")) as { findings: Finding[] }).findings;
     }
-    let status: RunSummary["status"] = fs.existsSync(runJsonPath) ? "completed" : "stopped";
+    let status: RunSummary["status"];
     let error: string | undefined;
     let url = config?.url ?? "";
-    if (!fs.existsSync(runJsonPath)) {
+    let signals = totals?.signals ?? 0;
+    if (fs.existsSync(runJsonPath)) {
+      // Finalized on disk. Mirror the rule the live summary uses.
+      status = stopReason === "stop-requested" ? "stopped" : "completed";
+    } else {
       // A run folder without run.json either failed before finalising or was interrupted.
-      // Recover the target URL and the failure message from the event log.
+      // Recover the target URL, the failure message and the signal count from the event log.
+      status = "failed";
       const evFile = path.join(folder, "events.jsonl");
+      let running: { pid?: number } | null = null;
+      const runningFile = path.join(folder, "running.json");
+      if (fs.existsSync(runningFile)) {
+        running = JSON.parse(fs.readFileSync(runningFile, "utf8")) as { pid?: number };
+      }
       if (fs.existsSync(evFile)) {
+        let signalCount = 0;
         for (const line of fs.readFileSync(evFile, "utf8").split("\n")) {
           if (!line.trim()) continue;
           try {
             const evt = JSON.parse(line) as Record<string, unknown>;
             const evtConfig = evt.config as { url?: string } | undefined;
             if (evt.type === "run.started" && evtConfig?.url) url = evtConfig.url;
+            if (evt.type === "signal.raised") signalCount += 1;
             if (evt.type === "log" && typeof evt.message === "string" && evt.message.startsWith("Run failed:")) {
               status = "failed";
               error = evt.message.replace(/^Run failed:\s*/, "");
@@ -142,20 +168,36 @@ export class RunManager {
             // skip malformed line
           }
         }
+        signals = signalCount;
+      }
+      if (!error) {
+        if (running && typeof running.pid === "number" && pidAlive(running.pid)) {
+          // Another process (the CLI, say) is working on this run right now.
+          status = "running";
+        } else {
+          status = "failed";
+          error =
+            `interrupted: Gremlin stopped mid-run` +
+            (signals ? `; ${signals} signal(s) were raised but never triaged` : "");
+        }
       }
     }
+    // The id encodes the start time; folder mtime is the *end* of the run.
+    const startedAt = startedAtOfRunId(runId) ?? fs.statSync(folder).mtimeMs;
     return {
       runId,
       status,
       state: status as RunState,
       ...(limits ? { limits } : {}),
       url,
-      startedAt: fs.statSync(folder).mtimeMs,
+      startedAt,
+      ...(totals ? { endedAt: startedAt + (totals.durationMs ?? 0) } : {}),
       steps: totals?.steps ?? 0,
       surfaces: totals?.surfaces ?? 0,
-      signals: totals?.signals ?? 0,
+      signals,
       findings: findings.length,
       modelCalls: totals?.modelCalls ?? 0,
+      ...(stopReason ? { stopReason } : {}),
       ...(error ? { error } : {}),
     };
   }
@@ -209,52 +251,72 @@ export class RunManager {
     const live: LiveRun = { summary, events: [], subscribers: new Set(), engine: null as unknown as Engine, store, findingsById: new Map(), frame: null, frameWatchers: new Set() };
     this.live.set(store.runId, live);
 
-    const brain = createBrain({
-      adapter: this.adapter,
-      totalCalls: config.budgets.modelCalls,
-      cacheDir: path.join(this.baseDir, "cache"),
-      onCallStart: (start) => this.broadcast(live, { type: "model.started", ...start }),
-      onCall: (call) => {
-        summary.modelCalls += 1;
-        this.broadcast(live, { type: "model.call", call });
-      },
-      log: (level, message) => this.broadcast(live, { type: "log", level, message }),
-    });
+    let engine: Engine;
+    try {
+      const brain = createBrain({
+        adapter: this.adapter,
+        totalCalls: config.budgets.modelCalls,
+        cacheDir: path.join(this.baseDir, "cache"),
+        onCallStart: (start) => this.broadcast(live, { type: "model.started", ...start }),
+        onCall: (call) => {
+          summary.modelCalls += 1;
+          this.broadcast(live, { type: "model.call", call });
+        },
+        log: (level, message) => this.broadcast(live, { type: "log", level, message }),
+      });
 
-    const engine = new Engine({
-      config,
-      store,
-      brain,
-      verify: (spec, end) => verifyRepro(spec, 3, end),
-      target: (emit) =>
-        createWebTarget({
-          storeDir: store.root,
-          writeSurface: (id, text) => store.writeText(path.join("surfaces", `${id}.txt`), text),
-          emit,
-          onFrame: (frame) => {
-            live.frame = frame;
-            for (const watch of live.frameWatchers) watch(frame);
-          },
-        }),
-      onEvent: (event) => {
-        // Same rule as the engine's budget: replay steps (rp_) do not count.
-        if (event.type === "step.completed" && !String(event.stepId ?? "").startsWith("rp_")) summary.steps += 1;
-        if (summary.state === "starting" && (event.type === "step.completed" || event.type === "surface.discovered")) summary.state = "running";
-        if (event.type === "phase.changed") {
-          summary.phase = String(event.phase);
-          if (event.phase === "triage" && summary.state !== "stopping") summary.state = "finishing";
-        }
-        if (event.type === "surface.discovered") summary.surfaces += 1;
-        if (event.type === "signal.raised") summary.signals += 1;
-        if (event.type === "finding.created") summary.findings += 1;
-        if (event.type === "finding.created" || event.type === "finding.updated") {
-          const f = event.finding as Finding;
-          live.findingsById.set(f.id, f);
-        }
-        this.broadcast(live, event);
-      },
-    });
+      engine = new Engine({
+        config,
+        store,
+        brain,
+        verify: (spec, end) => verifyRepro(spec, 3, end),
+        target: (emit) =>
+          createWebTarget({
+            storeDir: store.root,
+            writeSurface: (id, text) => store.writeText(path.join("surfaces", `${id}.txt`), text),
+            emit,
+            onFrame: (frame) => {
+              live.frame = frame;
+              for (const watch of live.frameWatchers) watch(frame);
+            },
+          }),
+        onEvent: (event) => {
+          // Same rule as the engine's budget: replay steps (rp_) do not count.
+          if (event.type === "step.completed" && !String(event.stepId ?? "").startsWith("rp_")) summary.steps += 1;
+          if (summary.state === "starting" && (event.type === "step.completed" || event.type === "surface.discovered")) summary.state = "running";
+          if (event.type === "phase.changed") {
+            summary.phase = String(event.phase);
+            if (event.phase === "triage" && summary.state !== "stopping") summary.state = "finishing";
+          }
+          if (event.type === "surface.discovered") summary.surfaces += 1;
+          if (event.type === "signal.raised") summary.signals += 1;
+          if (event.type === "finding.created") summary.findings += 1;
+          if (event.type === "finding.created" || event.type === "finding.updated") {
+            const f = event.finding as Finding;
+            live.findingsById.set(f.id, f);
+          }
+          this.broadcast(live, event);
+        },
+      });
+    } catch (err) {
+      // Nothing will ever run this one: do not leave a busy live entry or a running marker.
+      this.live.delete(store.runId);
+      try {
+        store.close();
+      } catch {
+        // already closed
+      }
+      throw err;
+    }
     live.engine = engine;
+
+    // Disk already has everything a finished run needs; free the in-memory event buffer.
+    const releaseEvents = () => {
+      const timer = setTimeout(() => {
+        live.events = null;
+      }, 60_000);
+      timer.unref();
+    };
 
     void engine
       .run()
@@ -265,26 +327,34 @@ export class RunManager {
         summary.endedAt = Date.now();
         summary.findings = result.findings.length;
         this.broadcast(live, { type: "run.finished", summary });
+        releaseEvents();
       })
       .catch((err: unknown) => {
+        const message = err instanceof Error ? err.message : String(err);
         summary.status = "failed";
         summary.state = "failed";
-        summary.error = err instanceof Error ? err.message : String(err);
+        summary.error = message;
         summary.endedAt = Date.now();
+        // A session that never started must not leave the agent's first call hanging.
+        engine.agent?.abort(
+          `The app did not load at ${config.url} (${message.split("\n")[0]}). Is the dev server running?`,
+        );
         this.broadcast(live, { type: "run.finished", summary });
+        releaseEvents();
       });
 
     return summary;
   }
 
   private broadcast(live: LiveRun, event: Record<string, unknown>): void {
-    live.events.push(event);
+    live.events?.push(event);
     for (const send of live.subscribers) send(event);
   }
 
   events(runId: string, since = 0): Record<string, unknown>[] {
+    if (!isRunId(runId)) return [];
     const live = this.live.get(runId);
-    if (live) return live.events.slice(since);
+    if (live?.events) return live.events.slice(since);
     const file = path.join(this.runsDir(), runId, "events.jsonl");
     if (!fs.existsSync(file)) return [];
     return fs
@@ -319,10 +389,11 @@ export class RunManager {
 
   /** Send a command to a running agent session; resolves with its result. */
   async agentCommand(runId: string, cmd: AgentCommand): Promise<unknown> {
+    if (!isRunId(runId)) throw new AgentCommandError("not-found", `No run ${runId}.`);
     const live = this.live.get(runId);
     if (!live) {
       if (this.readSummary(runId)) throw new AgentCommandError("closed", "This session has finished. Start a new one with gremlin_open.");
-      throw new AgentCommandError("invalid-input", `No run ${runId}.`);
+      throw new AgentCommandError("not-found", `No run ${runId}.`);
     }
     if (!live.engine.agent) throw new AgentCommandError("invalid-input", "That run is not an agent session. Start one with gremlin_open.");
     if (isFinalRunState(live.summary.state) || live.engine.agent.isClosed()) {
@@ -341,11 +412,13 @@ export class RunManager {
   }
 
   graph(runId: string): unknown {
+    if (!isRunId(runId)) return { nodes: [], edges: [] };
     const file = path.join(this.runsDir(), runId, "graph.json");
     return fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : { nodes: [], edges: [] };
   }
 
   findings(runId: string): Finding[] {
+    if (!isRunId(runId)) return [];
     const live = this.live.get(runId);
     if (live && live.findingsById.size) return [...live.findingsById.values()];
     const file = path.join(this.runsDir(), runId, "findings.json");
@@ -353,6 +426,7 @@ export class RunManager {
   }
 
   designIssues(runId: string): DesignIssue[] {
+    if (!isRunId(runId)) return [];
     const live = this.live.get(runId);
     if (live) return live.engine.design.issues;
     const file = path.join(this.runsDir(), runId, "design.json");
@@ -384,6 +458,7 @@ export class RunManager {
   }
 
   ledger(runId: string): unknown[] {
+    if (!isRunId(runId)) return [];
     const file = path.join(this.runsDir(), runId, "ledger.json");
     return fs.existsSync(file) ? (JSON.parse(fs.readFileSync(file, "utf8")) as { calls: unknown[] }).calls : [];
   }
@@ -393,6 +468,7 @@ export class RunManager {
    * run), so callers acting on a specific run must pass runId.
    */
   findFinding(findingId: string, runId?: string): { runId: string; finding: Finding } | null {
+    if (runId !== undefined && !isRunId(runId)) return null;
     const runIds = runId ? [runId] : this.listRuns().map((s) => s.runId);
     for (const id of runIds) {
       const found = this.findings(id).find((f) => f.id === findingId);
@@ -482,6 +558,7 @@ export class RunManager {
   }
 
   writeReport(runId: string, fontDir: string): string | null {
+    if (!isRunId(runId)) return null;
     const folder = path.join(this.runsDir(), runId);
     if (!fs.existsSync(folder)) return null;
     const runJson = path.join(folder, "run.json");

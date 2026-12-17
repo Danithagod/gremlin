@@ -77,6 +77,16 @@ function pickStep(s: RunState, selected: number): StepView | null {
  */
 
 /** Top bar: views, status and clock, stop or export. Redraws on the clock tick only. */
+/** Write the run's static report (token'd POST) and open it in a new tab. */
+async function exportReport(runId: string): Promise<void> {
+  try {
+    const r = await api.report(runId);
+    window.open(r.url, "_blank", "noreferrer");
+  } catch (err) {
+    toast.error(err instanceof Error ? err.message : "The report could not be written.");
+  }
+}
+
 function RunHeader({
   runId,
   summary,
@@ -99,6 +109,7 @@ function RunHeader({
   onStop: () => void;
 }) {
   const { phase, elapsedMs, budgetMs } = useRunSelect(runId, (s) => ({ phase: s.phase, elapsedMs: s.elapsedMs, budgetMs: s.budgets?.timeMs }), shallow);
+  const [exporting, setExporting] = useState(false);
   const target = summary?.url ?? "";
   const elapsed = elapsedMs || (summary?.endedAt ? summary.endedAt - summary.startedAt : 0);
   const failed = runStatus === "failed";
@@ -157,14 +168,17 @@ function RunHeader({
         </button>
       )}
       {finished && !failed && (
-        <a
-          href={`/api/report/${runId}`}
-          target="_blank"
-          rel="noreferrer"
-          className="flex h-9 items-center gap-1.5 rounded-[10px] bg-primary px-3.5 text-[13.5px] font-semibold text-primary-foreground outline-none hover:brightness-95 focus-visible:ring-2 focus-visible:ring-ring"
+        <button
+          type="button"
+          disabled={exporting}
+          onClick={() => {
+            setExporting(true);
+            void exportReport(runId).finally(() => setExporting(false));
+          }}
+          className="flex h-9 items-center gap-1.5 rounded-[10px] bg-primary px-3.5 text-[13.5px] font-semibold text-primary-foreground outline-none hover:brightness-95 focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60"
         >
-          <Icon name="export" className="size-4" /> Export report
-        </a>
+          {exporting ? <Loader2 className="size-4 animate-spin" /> : <Icon name="export" className="size-4" />} Export report
+        </button>
       )}
     </>
   );
@@ -357,14 +371,14 @@ function RunPanel({
       summaryText: [totals.summaryText ?? summary?.summaryText, stopReason && stopReason !== "completed" ? stopReason.replaceAll("-", " ") : ""].filter(Boolean).join(" · "),
       precision: precision != null ? { share: precision, reviewed: reviewed.length, byDetector: [...byDetector.entries()] } : undefined,
       surfaces: totals.surfaces,
-      exportHref: finished && !failed ? `/api/report/${runId}` : null,
+      onExport: finished && !failed ? () => void exportReport(runId) : null,
     };
   }, [totals, rest.findings, summary, outboundCalls, finished, failed, runId]);
   const design = useRunSelect(runId, (s) => s.design);
   return <FindingsPanel {...rest} runId={runId} tab={tab} report={report} design={design} />;
 }
 
-const emptyReport = { steps: "0", screens: 0, modelCalls: "0", elapsed: "", summaryText: "", surfaces: [], exportHref: null };
+const emptyReport = { steps: "0", screens: 0, modelCalls: "0", elapsed: "", summaryText: "", surfaces: [], onExport: null };
 
 export function Run({ runId, active, summary, missing, headerSlot, onBack, onOpenLedger }: Props) {
   const queryClient = useQueryClient();
