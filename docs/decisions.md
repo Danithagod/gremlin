@@ -1232,3 +1232,31 @@ Verified: 9 MCP tests (a real SDK client, the real server, the demo shop, no mod
 the install test with npm and with Bun, 12 checks each; and OpenCode's own agent
 (`nexus-fireworks/auto`) driving run, wait, findings and finding on buggy-shop from a folder
 with only the tarball installed.
+
+## 17 Dec 2026: buggy-shop redesigned as "Larch & Co.", with a support chat (Danish's request)
+
+Danish asked for the demo shop to look like a real product and to have a chat UI, before
+Gremlin is tried on his other projects.
+
+- **Look.** New markup and styles: announcement bar, sticky header with a cart pill, a hero,
+  a filter bar, product cards with drawn SVG pictures (no image files), a two-column product
+  dialog, a cart with an order summary, a checkout with the order beside the form, and a
+  styled 404. The brand is "Larch & Co."; the folder and package keep the buggy-shop name.
+- **Bugs unchanged.** B01–B14 and F01–F08 keep their code, labels, ids and the cart's cell
+  order. `spikes/fbugs-check.mjs` passes all twelve functional checks (it now trims the name
+  cell, which holds the picture too). At 360 px the long name still overflows with bugs on
+  (scrollWidth 664) and not with bugs off (360). The overfit guard passes.
+- **One fix.** After a search, the new cards' "View details" buttons had no click handler
+  (never a planted bug). They do now.
+- **Support chat.** A launcher ("Chat with us") opens a panel with a message log
+  (`role="log"`), suggested questions, a typing indicator and replies from `POST /api/chat`
+  (fixed rules, 0.5–0.9 s delay). It is in neither bug set. The panel minimises when the page
+  changes.
+- **Eval, model off, `--bugs b`, 5 min.** First run 5/14: Gremlin opened the chat, the panel
+  stayed open across pages and covered Checkout, Apply coupon and the footer links, so clicks
+  timed out and replays failed. With the panel minimising on page change: **9/14**, 114 steps
+  (last recorded on the old design: 10/14, 141 steps). Clicks on the footer links still time
+  out while the chat is open on that page.
+
+Open: Gremlin does not close an overlay that covers its target and reports the timeout as a
+finding ("did not complete"). Real sites with chat widgets will hit this.

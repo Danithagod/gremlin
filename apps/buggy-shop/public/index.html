@@ -3,33 +3,75 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Buggy Shop</title>
+    <title>Larch &amp; Co. · Everyday goods, built to last</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="/styles.css" />
   </head>
   <body>
+    <div class="announce">Free returns within 30 days<span class="announce-extra"> · Orders ship in 1–2 business days</span></div>
     <header class="topbar">
-      <a class="brand" href="/" data-link>Buggy Shop</a>
-      <nav aria-label="Main">
-        <a href="/" data-link>Products</a>
-        <a href="/cart" data-link>Cart <span id="cart-count" class="pill">0</span></a>
-        <a href="/contact" data-link>Contact</a>
-        <a href="/about" data-link>About</a>
-      </nav>
+      <div class="topbar-inner">
+        <a class="brand" href="/" data-link>
+          <svg class="brand-mark" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 4 14h5l-3 6h12l-3-6h5Z" /><path d="M12 20v2" /></svg>
+          <span>Larch &amp; Co.</span>
+        </a>
+        <nav class="mainnav" aria-label="Main">
+          <a href="/" data-link>Shop</a>
+          <a href="/about" data-link>About</a>
+          <a href="/contact" data-link>Contact</a>
+        </nav>
+        <a class="cart-link" href="/cart" data-link>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 7h12l-1 13H7L6 7Z" /><path d="M9 7a3 3 0 0 1 6 0" /></svg>
+          <span>Cart</span>
+          <span id="cart-count" class="pill">0</span>
+        </a>
+      </div>
     </header>
 
     <main id="view" aria-live="polite"></main>
 
     <footer class="footer">
-      <nav aria-label="Footer">
-        <a href="/about" data-link>About us</a>
-        <a href="/shipping">Shipping</a>
-        <a href="/contact" data-link>Contact</a>
-        <a href="https://example.com/returns" rel="noopener">Returns (external)</a>
-      </nav>
-      <p>Buggy Shop. A deliberately broken shop for testing Gremlin.</p>
+      <div class="footer-inner">
+        <div class="footer-brand">
+          <strong>Larch &amp; Co.</strong>
+          <p>Everyday goods for the trail, the desk and the kitchen table.</p>
+        </div>
+        <nav aria-label="Footer">
+          <a href="/about" data-link>About us</a>
+          <a href="/shipping">Shipping</a>
+          <a href="/contact" data-link>Contact</a>
+          <a href="https://example.com/returns" rel="noopener">Returns (external)</a>
+        </nav>
+      </div>
+      <p class="footer-note">A practice shop for Gremlin. Its bugs are planted on purpose.</p>
     </footer>
 
     <dialog id="product-dialog" aria-label="Product details"></dialog>
+
+    <button id="chat-toggle" class="chat-toggle" type="button" aria-label="Chat with us" aria-expanded="false" aria-controls="chat-panel">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H9l-5 4V5Z" /></svg>
+      <span>Chat with us</span>
+    </button>
+    <section id="chat-panel" class="chat-panel" aria-label="Support chat" hidden>
+      <header class="chat-head">
+        <div class="chat-avatar" aria-hidden="true">M</div>
+        <div>
+          <strong>Maya from Larch &amp; Co.</strong>
+          <p>Usually replies in under a minute</p>
+        </div>
+        <button id="chat-close" class="chat-close" type="button" aria-label="Close chat">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>
+        </button>
+      </header>
+      <div id="chat-log" class="chat-log" role="log" aria-label="Messages"></div>
+      <div id="chat-suggest" class="chat-suggest"></div>
+      <form id="chat-form" class="chat-form">
+        <label class="sr-only" for="chat-input">Message</label>
+        <input id="chat-input" name="message" autocomplete="off" placeholder="Ask about an order, shipping or a product" maxlength="400" />
+        <button id="chat-send" type="submit" disabled>Send</button>
+      </form>
+    </section>
+
     <script type="module" src="/app.js"></script>
   </body>
 </html>

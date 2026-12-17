@@ -1,4 +1,4 @@
-// buggy-shop: a small shop app with deliberately planted bugs (PRD 17).
+// buggy-shop ("Larch & Co."): a small shop app with deliberately planted bugs (PRD 17).
 // One command: node server.mjs   (state resets on restart)
 // Bug sets: B (detector bugs, bugs.json) and F (functional bugs, functional.json).
 // ?bugs=off or BUGS=off turns all off; ?bugs=b / ?bugs=f keeps only that set; default is all on.
@@ -65,6 +65,30 @@ function bugMode(url) {
 function bugsEnabled(url, set = "B") {
   const mode = bugMode(url);
   return mode === "on" || mode === set.toLowerCase();
+}
+
+function chatReply(message) {
+  const m = message.toLowerCase();
+  const id = message.match(/ORD-\d+/i)?.[0]?.toUpperCase();
+  if (id) {
+    const order = orders.find((o) => o.id === id);
+    return order
+      ? `Order ${order.id} is packed and ships within 1–2 business days. It has ${order.lines.reduce((n, l) => n + l.qty, 0)} item(s).`
+      : `I can't find an order called ${id}. Check the number on your confirmation page.`;
+  }
+  if (/\b(order|track|where|delivery|arrive)\b/.test(m)) {
+    return orders.length
+      ? `Your latest order is ${orders[orders.length - 1].id}. Send me its number and I'll check on it.`
+      : "I don't see any orders yet. Once you check out, your order number appears on the confirmation page.";
+  }
+  if (/ship|postage/.test(m)) return `Shipping is a flat $${SHIPPING} on every order, and orders leave us in 1–2 business days.`;
+  if (/return|refund|exchange/.test(m)) return "You can return anything within 30 days for a full refund. Use the Returns link at the bottom of the page.";
+  if (/coupon|discount|promo|code/.test(m)) return "Coupon codes go in the box on the cart page, under the order summary.";
+  const product = products.find((x) => m.includes(x.name.toLowerCase().split(" ")[0].toLowerCase()) && x.name.length < 60);
+  if (product) return `${product.name} is $${product.price}. ${product.blurb}`;
+  if (/^(hi|hello|hey)\b/.test(m)) return "Hello! How can I help today?";
+  if (/human|person|agent|someone/.test(m)) return "I'll pass this to the team. Use the contact form and someone replies within one business day.";
+  return "I can help with orders, shipping, returns and products. Could you tell me a little more?";
 }
 
 const shellRoutesForClean = new Set(["/", "/cart", "/checkout", "/confirmation", "/about", "/contact"]);
@@ -179,6 +203,15 @@ const server = http.createServer(async (req, res) => {
     return sendJson(res, 200, { ok: true });
   }
 
+  // Support chat. Not part of bug set B or F: it answers from fixed rules after a short delay.
+  if (p === "/api/chat" && req.method === "POST") {
+    const body = await readBody(req);
+    const message = String(body.message || "").trim().slice(0, 400);
+    if (!message) return sendJson(res, 400, { error: "Message is empty" });
+    await new Promise((resolve) => setTimeout(resolve, 500 + Math.floor(Math.random() * 400)));
+    return sendJson(res, 200, { reply: chatReply(message) });
+  }
+
   // ---- Static ----
   let filePath = p === "/" ? path.join(PUBLIC, "index.html") : path.join(PUBLIC, p);
   if (!filePath.startsWith(PUBLIC)) return sendJson(res, 403, { error: "Forbidden" });
@@ -203,9 +236,10 @@ const server = http.createServer(async (req, res) => {
   }
 
   res.writeHead(404, { "content-type": MIME[".html"] });
-  res.end(`<!doctype html><html><head><title>Page not found</title></head>
-<body><h1>Page not found</h1><p>We could not find that page.</p>
-<p><a href="/">Back to the shop</a></p></body></html>`);
+  res.end(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Page not found · Larch &amp; Co.</title><link rel="stylesheet" href="/styles.css"></head>
+<body><main><div class="empty"><p class="eyebrow">Error 404</p><h1>Page not found</h1><p class="muted">We could not find that page.</p>
+<p><a class="btn primary" href="/">Back to the shop</a></p></div></main></body></html>`);
 });
 
 server.listen(PORT, "127.0.0.1", () => {

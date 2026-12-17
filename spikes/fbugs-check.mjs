@@ -28,7 +28,7 @@ async function shopChecks(browser, base, mode) {
   };
   const cartRows = async () =>
     page.locator("tbody tr").evaluateAll((rows) =>
-      rows.map((r) => ({ name: r.children[0].textContent, price: r.children[1].textContent, qty: r.querySelector("input").value })),
+      rows.map((r) => ({ name: r.children[0].textContent.trim(), price: r.children[1].textContent, qty: r.querySelector("input").value })),
     );
 
   // F01: subtotal with quantity 2.
