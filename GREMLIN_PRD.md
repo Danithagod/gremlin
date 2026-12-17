@@ -679,6 +679,16 @@ A property's statistics (checked, held, violated, unknown) are kept and shown in
 1. **`spec-surface`** (§11), once per new surface, in the background: the model reads the screen and writes probes, invariants of the screen, and contracts for the visible actions ("Remove on a cart row: the row count goes down by one and that row's name is no longer in the list"). Typically 3 to 8 properties per surface.
 2. **`judge-step`** (§11), for a step that changed the probed state (or the visible text, when the screen has no probes yet) and that no active contract covered: the model sees the action, a compact before→after diff of the snapshot and the same-origin write requests, and answers whether the change was what the action should do. It returns a contract either way. If the model says the change was wrong, the new contract is false at that step and becomes a violation through the normal path. If the model says it was right, the contract is checked on every later use of the action.
 3. **Mission postconditions** (§9.9).
+4. (2026-12-17) **Declared claims**: what only the builder knows, written by the developer or their coding agent in `gremlin.properties.json` next to `gremlin.config.json` (or with `gremlin_declare`):
+
+   ```json
+   {"properties": [
+     {"page": "/docs/*", "claim": "The search panel closes", "when": "Escape is pressed with the search panel open"},
+     {"page": "/", "claim": "The theme choice survives a reload", "when": "the theme switch is clicked", "kind": "persists"}
+   ]}
+   ```
+
+   `page` is a path, `*` for any one segment; `when` makes a claim a contract; `kind` is optional (`invariant`, `contract`, `persists`). Ids (`D1`…) are assigned in file order when missing. The `declared-claims` task (§11, spec share) receives a screen of the claim's page with the actions recorded on it, and either writes the claim as a property (source `declared`, scope the claim's page) or says the screen does not show what it is about; a claim is offered to at most 5 screens. The exercise phase visits the pages of claims not yet placed (at most two screens each, or opens a plain path directly) and exercises declared contracts before the model's own. A declared property is never retired: when `adjudicate` answers `wrong-property`, the finding says the app and the claim disagree and that either may be out of date; it is never merged with the model's findings. At the end the run writes `declared.json` (each claim held, violated, unchecked or not placed, with the reason) and logs a summary. With the model off claims cannot be read and are reported as such. The eval never reads the file (`declaredProperties: false`): a claim declared for a planted bug would hand the answer to the run.
 
 New properties are checked retroactively over the trace recorded so far, then on every new step.
 
@@ -718,6 +728,7 @@ Each task is a typed function: a prompt builder, a JSON schema, a validator and 
 | Task | Input | Output | Fallback when the model is off |
 |---|---|---|---|
 | `spec-surface` (v2) | A snapshot, its DOM facts, its enumerated actions and the property schema | Probes, invariants and action contracts for the screen (§10A.5) | None: no properties |
+| `declared-claims` (2026-12-17) | A snapshot of a screen of the claim's page, its recorded actions, the developer's claims and the property schema | Per claim: a property tagged with the claim's id, or "not on this screen" with the reason (§10A.5 item 4) | None: the claim stays unplaced |
 | `judge-step` (v2) | An action label, a before→after snapshot diff, probe values before and after, same-origin write requests | `expected` or `unexpected`, a one-line reason, and a contract for the action | None |
 | `adjudicate` (v2) | A property, its counterexample, the before and after snapshots | `app-bug` with title, severity, expected and actual; or `wrong-property` with the reason | Not used: with the model off there are no properties |
 | `classify-actions` | A screen summary and its ambiguous actions (batched) | Risk and interest score per action | Treat as safe, neutral priority |
@@ -892,6 +903,7 @@ the steps with its own model, stays as the second way.
 | `gremlin_flag` | `runId`, `title`, `expected`, `actual`, `check`, optional `severity` | Recorded; the `check` (text, element, count, value or url) is what replay tests |
 | `gremlin_design` | `runId`, optional `phone` | Design issues citing measurements, opinions, intentional departures, screenshot and outlined crops (§15.5) |
 | `gremlin_design_reference` | optional `tokens`, `references`, `notes` | The design reference and what was read from it, likely token files, missing files |
+| `gremlin_declare` (2026-12-17) | nothing to list; `page`, `claim`, optional `when`, `kind`, `id` to add or replace; `remove`; or `runId` | The declared claims in `gremlin.properties.json` (§10A.5 item 4), or what became of each in a run |
 | `gremlin_finish` | `runId` | The state; triage and verification follow |
 | `gremlin_run` | `url`, optional `modes`, `minutes`, `steps`, `modelCalls` (at least 1) | `runId`, `state`, `url`, `studioUrl` |
 | `gremlin_status` | `runId` | State, phase, budgets used against limits, findings by status, `studioUrl` |

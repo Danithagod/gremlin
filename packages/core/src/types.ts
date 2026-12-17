@@ -166,6 +166,11 @@ export interface RunConfig {
   vision: boolean;
   /** Pages to review for design in runs Gremlin drives itself (default 3; 0 turns it off) */
   designPages?: number;
+  /**
+   * Check the claims in the project's gremlin.properties.json (default true). The eval turns
+   * it off: a claim declared for a planted bug would hand the answer to the run.
+   */
+  declaredProperties?: boolean;
 }
 
 // ---------------------------------------------------------------------------

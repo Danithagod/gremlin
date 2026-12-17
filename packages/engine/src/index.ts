@@ -12,3 +12,4 @@ export * from "./pipeline.js";
 export * from "./agent-session.js";
 export * from "./design-reference.js";
 export * from "./design-review.js";
+export * from "./declared.js";

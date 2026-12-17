@@ -199,6 +199,25 @@ export const schemas = {
       missing: z.array(z.string()).describe("Configured files that do not exist"),
     },
   },
+  gremlin_declare: {
+    input: {
+      page: z.string().max(300).optional().describe('Path of the page the claim is about, "*" for any one segment: "/settings", "/docs/*", "/"'),
+      claim: z.string().max(400).optional().describe('One plain sentence that must hold, e.g. "The cart badge equals the number of items in the cart"'),
+      when: z.string().max(200).optional().describe('For claims about an action: what is done, e.g. "the theme switch is clicked", "Escape is pressed with the search panel open"'),
+      kind: z.enum(["invariant", "contract", "persists"]).optional().describe('Optional; "persists" for changes that must survive a reload'),
+      id: z.string().max(24).optional().describe("Replace the claim with this id instead of adding one"),
+      remove: z.string().max(24).optional().describe("Remove the claim with this id"),
+      runId: z.string().optional().describe("Instead: what became of each claim in this run"),
+    },
+    output: {
+      claims: z.array(z.object({
+        id: z.string(), page: z.string(), claim: z.string(), when: z.string().optional(), kind: z.string().optional(),
+        status: z.enum(["held", "violated", "unchecked", "not-placed"]).optional(), note: z.string().optional(),
+      })),
+      errors: z.array(z.string()),
+      file: z.string(),
+    },
+  },
   gremlin_finish: {
     input: { runId: z.string() },
     output: { runId: z.string(), state: runState, studioUrl: z.string() },
@@ -336,7 +355,7 @@ class Backend {
   }
 
   /** Call the server; one retry after finding (or restarting) it, if the connection fails. */
-  async call<T>(method: "GET" | "POST" | "PUT", route: string, body?: unknown): Promise<T> {
+  async call<T>(method: "GET" | "POST" | "PUT" | "DELETE", route: string, body?: unknown): Promise<T> {
     for (let attempt = 0; ; attempt++) {
       const info = await this.ensure();
       let res: Response;
@@ -746,6 +765,49 @@ export function createMcpServer(opts: McpOptions): McpServer {
             (data.missing.length ? ` Missing: ${data.missing.join(", ")}.` : "")
           : `No design reference set. Ask the user for their token files${data.suggestions.length ? ` (likely: ${data.suggestions.join(", ")})` : ""} and reference pictures, then call again with them.`;
         return ok(text, data);
+      } catch (err) {
+        return fail(err);
+      }
+    },
+  );
+
+  server.registerTool(
+    "gremlin_declare",
+    {
+      title: "Declare what the app must do",
+      description:
+        "Write down what you meant the UI to do, so Gremlin checks it on every run: claims only the builder knows (\"the theme choice survives a reload\", " +
+        "\"Escape closes the search panel\", \"the badge equals the number of rows\"). Plain sentences; Gremlin's model turns each into a check on a screen of its page, " +
+        "goes to that page on purpose, and reports a finding when the app disagrees. Call with no arguments to list the claims, with page and claim to add one, " +
+        "with remove to delete one, or with runId to see what became of each claim in a run. Saved in gremlin.properties.json. Never declare claims for the planted bugs of an eval app.",
+      inputSchema: schemas.gremlin_declare.input,
+      outputSchema: schemas.gremlin_declare.output,
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    },
+    async (args) => {
+      try {
+        type Claim = { id: string; page: string; claim: string; when?: string; kind?: string; status?: "held" | "violated" | "unchecked" | "not-placed"; note?: string };
+        if (args.runId) {
+          const r = await backend.call<{ claims: Claim[]; errors: string[] }>("GET", `/api/runs/${encodeURIComponent(args.runId)}/declared`);
+          const claims = r.claims.map(({ id, page, claim, when, kind, status, note }) => ({ id, page, claim, when, kind, status, note }));
+          const count = (s: string) => claims.filter((c) => c.status === s).length;
+          const text = claims.length
+            ? `Run ${args.runId}: ${count("held")} held, ${count("violated")} violated (see gremlin_findings), ${count("unchecked")} never exercised, ${count("not-placed")} could not be checked.` +
+              claims.filter((c) => c.status !== "held").map((c) => `\n- ${c.id} ${c.status}: ${c.claim}${c.note ? ` (${c.note})` : ""}`).join("")
+            : `Run ${args.runId} checked no declared claims.`;
+          return ok(text, { claims, errors: r.errors, file: "gremlin.properties.json" });
+        }
+        let r: { claims: Claim[]; errors: string[]; file: string };
+        if (args.remove) r = await backend.call("DELETE", `/api/properties/${encodeURIComponent(args.remove)}`);
+        else if (args.claim !== undefined || args.page !== undefined) {
+          if (!args.claim || !args.page) throw new ToolError("invalid-input", "Give both page and claim.");
+          r = await backend.call("POST", "/api/properties", { page: args.page, claim: args.claim, when: args.when, kind: args.kind, id: args.id });
+        } else r = await backend.call("GET", "/api/properties");
+        const claims = r.claims.map(({ id, page, claim, when, kind }) => ({ id, page, claim, when, kind }));
+        const text = (claims.length
+          ? `${claims.length} declared claim(s) in ${r.file}:` + claims.map((c) => `\n- ${c.id} ${c.page}: ${c.claim}${c.when ? ` (when ${c.when})` : ""}`).join("")
+          : `No declared claims yet. Add one with page and claim.`) + (r.errors.length ? `\nProblems: ${r.errors.join("; ")}` : "");
+        return ok(text, { claims, errors: r.errors, file: r.file });
       } catch (err) {
         return fail(err);
       }

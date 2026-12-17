@@ -86,10 +86,11 @@ afterAll(() => {
 });
 
 describe("tool list", () => {
-  it("lists exactly the seventeen tools, each with input and output schemas", async () => {
+  it("lists exactly the eighteen tools, each with input and output schemas", async () => {
     const { tools } = await client.listTools();
     expect(tools.map((t) => t.name).sort()).toEqual([
       "gremlin_act",
+      "gremlin_declare",
       "gremlin_design",
       "gremlin_design_reference",
       "gremlin_finding",
@@ -344,6 +345,21 @@ describe("an agent session", () => {
       check: { kind: "text", text: "All products", shouldBe: "visible" },
     });
     expect(wrong.isError).toBeFalsy();
+  });
+
+  it("keeps the project's declared claims in gremlin.properties.json", async () => {
+    const empty = await call(client, "gremlin_declare", {});
+    expect(empty.structuredContent!.claims).toEqual([]);
+    const added = await call(client, "gremlin_declare", { page: "/cart", claim: "The badge equals the number of cart rows" });
+    expect(added.isError, added.content[0]?.text).toBeFalsy();
+    expect(added.structuredContent!.claims).toEqual([{ id: "D1", page: "/cart", claim: "The badge equals the number of cart rows" }]);
+    const file = path.join(path.dirname(baseDir), "gremlin.properties.json");
+    expect(JSON.parse(fs.readFileSync(file, "utf8")).properties).toHaveLength(1);
+    expect(errorCode(await call(client, "gremlin_declare", { page: "cart", claim: "x" }))).toBe("invalid-input");
+    expect(errorCode(await call(client, "gremlin_declare", { claim: "no page" }))).toBe("invalid-input");
+    const removed = await call(client, "gremlin_declare", { remove: "D1" });
+    expect(removed.structuredContent!.claims).toEqual([]);
+    fs.rmSync(file, { force: true });
   });
 
   it("reviews the design of the screen it is on", async () => {

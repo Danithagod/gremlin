@@ -11,6 +11,7 @@ import { createBrain, type ModelAdapter } from "@gremlin/brain";
 import {
   Engine, defaultBudgets, addIgnoreRules, writeReport, AgentCommandError, type AgentCommand,
   readProjectConfig, writeDesignConfig, loadDesignReference, suggestTokenFiles, type DesignConfig,
+  loadDeclared, declareClaim, removeClaim, PROPERTIES_FILE, type DeclaredClaim, type DeclaredFile, type DeclaredOutcome,
 } from "@gremlin/engine";
 import { createWebTarget, verifyRepro } from "@gremlin/target-web";
 
@@ -478,6 +479,27 @@ export class RunManager {
     }
     writeDesignConfig(root, { tokens: next.tokens ?? current.tokens, references: next.references ?? current.references, notes: next.notes ?? current.notes });
     return this.designReference();
+  }
+
+  /** The project's declared claims (gremlin.properties.json). */
+  declared(): DeclaredFile & { file: string } {
+    return { ...loadDeclared(this.projectRoot()), file: PROPERTIES_FILE };
+  }
+
+  /** Add a claim, or replace the one with the same id. */
+  declare(input: Omit<DeclaredClaim, "id"> & { id?: string }): DeclaredFile & { file: string; claim: DeclaredClaim } {
+    const { claim, file } = declareClaim(this.projectRoot(), input);
+    return { ...file, file: PROPERTIES_FILE, claim };
+  }
+
+  removeDeclared(id: string): boolean {
+    return removeClaim(this.projectRoot(), id);
+  }
+
+  /** What became of each declared claim in a run (null when the run had none). */
+  declaredOutcomes(runId: string): { claims: DeclaredOutcome[]; errors: string[] } | null {
+    if (!isRunId(runId)) return null;
+    return readJson<{ claims: DeclaredOutcome[]; errors: string[] }>(path.join(this.runsDir(), runId, "declared.json"));
   }
 
   ledger(runId: string): unknown[] {

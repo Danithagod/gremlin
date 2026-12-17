@@ -21,6 +21,7 @@ import { runExercise } from "./exercise.js";
 import { AgentSession } from "./agent-session.js";
 import { DesignLog, canReviewDesign, reviewDesign } from "./design-review.js";
 import { loadDesignReference } from "./design-reference.js";
+import { PROPERTIES_FILE, loadDeclared } from "./declared.js";
 
 export interface EngineOptions {
   config: RunConfig;
@@ -174,9 +175,15 @@ export class Engine {
         perSurfaceActionCap: config.budgets.perSurfaceActions,
       });
       this.log(`Opened ${config.url}`);
+      // Declared claims (gremlin.properties.json in the project), unless turned off (eval).
+      const declared = config.declaredProperties === false ? { claims: [], errors: [] } : loadDeclared(path.dirname(this.store.baseDir));
+      for (const e of declared.errors) this.log(`${PROPERTIES_FILE}: ${e}`, "warn");
+      if (declared.claims.length) this.log(`Declared: ${declared.claims.length} claim(s) from ${PROPERTIES_FILE}`);
       // PRD v2 §10A: every step of every phase is recorded and checked against the
       // properties the model writes for the screens it reaches.
       const oracle = new Oracle({
+        declared: declared.claims,
+        controlsOf: (id) => this.graph.node(id)?.controls,
         brain: this.brain,
         emit: (e) => this.emit(e),
         log: (m, level) => this.log(m, level),
@@ -275,7 +282,7 @@ export class Engine {
 
       // Contract exercise (PRD v2 §10A.6): try each active contract at least twice, from
       // different states. Runs only when the model has written properties.
-      if (!this.agent && oracle.checker.active().some((p) => p.kind !== "invariant") && !stopped()) {
+      if (!this.agent && (oracle.checker.active().some((p) => p.kind !== "invariant") || oracle.pendingDeclared().length) && !stopped()) {
         this.emit({ type: "phase.changed", phase: "exercise" });
         const ex = await runExercise({
           target: checked,
@@ -361,6 +368,13 @@ export class Engine {
       // Properties still being written are checked against the whole trace when they land.
       await oracle.drain(Math.min(end - 60_000, Date.now() + 20_000));
       const props = oracle.checker.summary();
+      if (declared.claims.length) {
+        const outcomes = oracle.declaredOutcomes();
+        fs.writeFileSync(path.join(this.store.root, "declared.json"), JSON.stringify({ claims: outcomes, errors: declared.errors }, null, 2) + "\n");
+        const n = (s: string) => outcomes.filter((o) => o.status === s).length;
+        this.log(`Declared: ${n("held")} held, ${n("violated")} violated, ${n("unchecked")} placed but never exercised, ${n("not-placed")} could not be checked`);
+        for (const o of outcomes.filter((x) => x.status === "not-placed" || x.status === "unchecked")) this.log(`Declared ${o.id} (${o.page}): ${o.note ?? o.status}`, "warn");
+      }
       if (props.proposed) {
         this.log(
           `Properties: ${props.proposed} written, ${props.active} active, ${props.retiredUnbound} unbound, ${props.violated} violated, ${props.vacuous} never exercised`,

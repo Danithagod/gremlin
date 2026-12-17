@@ -235,6 +235,25 @@ export function createApp(manager: RunManager, opts: { studioDir?: string; fontD
       return c.json({ error: err instanceof Error ? err.message : String(err), code: "invalid-input" }, 400);
     }
   });
+  // Declared claims (gremlin.properties.json): the developer's own specification.
+  app.get("/api/properties", (c) => c.json(manager.declared()));
+  app.post("/api/properties", async (c) => {
+    const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null;
+    const str = (v: unknown) => (typeof v === "string" ? v : undefined);
+    if (!body || !str(body.claim) || !str(body.page)) return c.json({ error: "Send {page, claim, when?, kind?, id?}.", code: "invalid-input" }, 400);
+    try {
+      return c.json(manager.declare({ page: str(body.page)!, claim: str(body.claim)!, when: str(body.when), kind: str(body.kind) as never, id: str(body.id) }));
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : String(err), code: "invalid-input" }, 400);
+    }
+  });
+  app.delete("/api/properties/:claimId", (c) =>
+    manager.removeDeclared(c.req.param("claimId")) ? c.json(manager.declared()) : c.json({ error: "No such claim", code: "not-found" }, 404),
+  );
+  app.get("/api/runs/:id/declared", (c) => {
+    if (!runIdOf(c)) return noSuchRun(c);
+    return c.json(manager.declaredOutcomes(c.req.param("id")) ?? { claims: [], errors: [] });
+  });
   app.get("/api/runs/:id/ledger", (c) => {
     if (!runIdOf(c)) return noSuchRun(c);
     return c.json({ calls: manager.ledger(c.req.param("id")) });

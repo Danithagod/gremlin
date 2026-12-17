@@ -148,9 +148,31 @@ export async function runFindingsPipeline(opts: PipelineOptions): Promise<Findin
     });
     const r = expired() ? { value: task.fallback() } : await brain.run(task);
     const v = r.value;
-    if (v.verdict === "wrong-property") {
+    // A declared claim is the developer's specification: it is never retired. When the
+    // model thinks the claim is wrong, the claim and the app still disagree, and the
+    // developer is the one to say which is out of date.
+    const declared = opts.checker?.all().find((p) => p.id === id)?.source === "declared";
+    if (v.verdict === "wrong-property" && !declared) {
       opts.checker?.retire(id, `wrong: ${v.reason}`);
       opts.log(`Adjudicate: property ${id} judged wrong — ${v.reason}`);
+    }
+    if (declared) {
+      const claim = d.claim ?? offending.message;
+      const seen = (d.values ?? []).slice(0, 4).map((x) => `${x.expr} = ${JSON.stringify(x.value)}`.slice(0, 80)).join("; ");
+      return {
+        value: {
+          isBug: true,
+          confidence: v.verdict === "app-bug" ? 0.85 : 0.6,
+          severity: v.verdict === "app-bug" ? v.severity : "medium",
+          category: "functional",
+          title: v.verdict === "app-bug" ? v.title : `Declared claim does not hold: ${claim}`.slice(0, 140),
+          expected: claim,
+          actual: v.verdict === "app-bug"
+            ? v.actual
+            : `The app disagrees with this declared claim (${seen || "see the values"}). Either the app or the claim is out of date. Gremlin's note: ${v.reason}`.slice(0, 600),
+          dedupeKey: `spec|${claim.toLowerCase().replace(/\s+/g, " ").trim()}|${cluster.primaryDetector}`,
+        },
+      };
     }
     return {
       value: {
@@ -241,7 +263,9 @@ export async function runFindingsPipeline(opts: PipelineOptions): Promise<Findin
     // same step are one event: merge property findings that share their offending step.
     // Property findings with the same screen, kind and triggering control (any value typed,
     // any row) are one bug seen from several claims or steps.
-    const signature = offending.detector.startsWith("spec.") ? propertySignature(offending) : null;
+    // A declared claim keeps its own finding: it is not merged into the model's claims.
+    const isDeclared = (offending.data as { property?: { source?: string } } | null)?.property?.source === "declared";
+    const signature = offending.detector.startsWith("spec.") && !isDeclared ? propertySignature(offending) : null;
     const duplicate = seenDedupe.get(dedupeKey) ?? (signature
       ? findings.find((f) => (f.stepIds[0] === offending.stepId && f.detectors.some((d) => d.startsWith("spec."))) || signatures.get(f.id) === signature)
       : undefined);

@@ -125,6 +125,8 @@ export class PropertyChecker {
     scopePath?: string;
     surfaceId: string;
     source: Property["source"];
+    /** For declared claims: the claim's id in gremlin.properties.json */
+    declaredId?: string;
   }): { added: Property[]; violations: Violation[] } {
     const byName = new Map(input.probes.map((p) => [p.name, p]));
     const unbound = new Set(input.unbound);
@@ -142,6 +144,7 @@ export class PropertyChecker {
         surfaceId: input.surfaceId,
         probes: names.map((n) => byName.get(n)).filter((p): p is Probe => Boolean(p)),
         source: input.source,
+        ...(input.declaredId ? { declaredId: input.declaredId } : {}),
         status: missing.length ? "retired" : "active",
         retiredReason: missing.length ? `unbound: ${missing.join(", ")}` : undefined,
       };
@@ -326,6 +329,7 @@ export function publicProperty(p: Property): Record<string, unknown> {
     pre: p.pre ? predText(p.pre) : null,
     post: predText(p.post),
     source: p.source,
+    declaredId: p.declaredId ?? null,
     status: p.status,
     retiredReason: p.retiredReason ?? null,
   };

@@ -58,6 +58,46 @@ describe("contract exercise", () => {
     expect(result).toMatchObject({ contracts: 1, runs: 3 });
   });
 
+  it("visits the page of a declared claim that is not placed yet, or opens a plain path", async () => {
+    const graph = new StateGraph();
+    graph.addNode({ id: "s1", fingerprint: "a", summary: "", payload: {} }, 0, "http://app.test/");
+    graph.addNode({ id: "s3", fingerprint: "c", summary: "", payload: {} }, 1, "http://app.test/settings");
+    const toSettings = act("go-settings", "click", 'Click "Settings"');
+    graph.addEdge({ from: "s1", to: "s3", actionId: "go-settings", actionLabel: 'Click "Settings"', stepId: "st_1", action: toSettings });
+    const pending = [
+      { id: "D1", page: "/settings", claim: "The saved name is shown" },
+      { id: "D2", page: "/about", claim: "The version is shown" },
+    ];
+    const offered: string[][] = [];
+    const oracle = {
+      checker: new PropertyChecker(() => {}),
+      drain: async () => {},
+      pendingDeclared: () => pending,
+      placeHere: async (labels: string[]) => {
+        offered.push(labels);
+        pending.shift();
+      },
+    } as unknown as Oracle;
+    const performed: string[] = [];
+    const target = {
+      kind: "web",
+      reset: async () => { performed.push("reset"); },
+      perform: async (a: Action, stepId?: string): Promise<Observation> => {
+        performed.push(a.label);
+        return { stepId: stepId!, before: "s1", after: "s3", durationMs: 1, settleMs: 1, settleCapped: false, signals: [], evidence: [] };
+      },
+      observe: async () => ({ id: "s3", fingerprint: "c", summary: "" }),
+      actions: async () => [act("save", "click", 'Click "Save"')],
+    } as unknown as Target;
+    await runExercise({
+      target, graph, steps: new StepLog(), oracle, deadlineAt: Date.now() + 5000, shouldStop: () => false,
+      emit() {}, log() {}, beginTrail() {}, recordStep() {},
+    });
+    // D1: replay the path to /settings; D2: no screen of /about known, so open it directly.
+    expect(performed).toEqual(["reset", 'Click "Settings"', "reset", "Open /about"]);
+    expect(offered).toEqual([['Click "Save"'], ['Click "Save"']]);
+  });
+
   it("goes to the property's own screen and gives up when no screen offers its trigger", async () => {
     const graph = new StateGraph();
     const nav = (id: string, label: string) => act(id, "click", label, { locator: { strategy: "role", role: "link", name: label, index: 0 } });

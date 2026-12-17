@@ -13,6 +13,7 @@ import type { StateGraph } from "./graph.js";
 import { buildsState, type StepLog, type StepRecord } from "./steps.js";
 import { recordAction } from "./record-action.js";
 import type { Oracle } from "./oracle.js";
+import { scopeOfPage } from "./declared.js";
 
 export interface ExerciseOptions {
   target: Target;
@@ -67,12 +68,56 @@ export async function runExercise(opts: ExerciseOptions): Promise<ExerciseResult
     await target.reset();
   };
 
+  // Declared claims not placed yet: go to screens of their page on purpose (up to two each),
+  // or open the page directly when it is a plain path, and offer them there.
+  const visits = new Map<string, Set<string>>();
+  for (;;) {
+    if (!inTime()) break;
+    const pending = oracle.pendingDeclared?.() ?? [];
+    let visit: { claimId: string; nodeId: string; url: string } | null = null;
+    for (const claim of pending) {
+      const done = visits.get(claim.id) ?? new Set<string>();
+      visits.set(claim.id, done);
+      if (done.size >= 2) continue;
+      const scope = scopeOfPage(claim.page);
+      const node = graph.nodesList().find((n) => !done.has(n.id) && pathMatches(scope, scopePathOf(n.url)) && graph.pathTo(n.id));
+      if (node) visit = { claimId: claim.id, nodeId: node.id, url: node.url };
+      else if (!scope.includes(":") && !done.has(`goto:${scope}`)) visit = { claimId: claim.id, nodeId: `goto:${scope}`, url: scope };
+      if (visit) break;
+    }
+    if (!visit) break;
+    visits.get(visit.claimId)!.add(visit.nodeId);
+    await restart();
+    const edges = visit.nodeId.startsWith("goto:") ? [] : graph.pathTo(visit.nodeId) ?? [];
+    for (const edge of edges) {
+      if (!edge.action || !inTime()) break;
+      await perform(edge.action, edge.from);
+    }
+    if (!edges.length) {
+      let where = visit.url;
+      try {
+        const u = new URL(visit.url, "http://x.invalid");
+        where = `${u.pathname}${u.search}`;
+      } catch { /* keep as written */ }
+      await perform(
+        { id: `goto|${where}`, kind: "navigate", label: `Open ${where}`, risk: "safe", payload: { locator: { strategy: "css", css: "body" }, key: "goto", url: where } },
+        visit.nodeId.startsWith("goto:") ? "s1" : visit.nodeId,
+      );
+    }
+    if (!inTime()) break;
+    const here = await target.observe();
+    const labels = (await target.actions(here)).map((a) => a.label);
+    await oracle.placeHere?.(labels, Math.min(opts.deadlineAt, Date.now() + 25_000));
+    opts.log(`Exercise: offered declared ${visit.claimId} to ${here.id}`);
+  }
+
   for (;;) {
     if (!inTime()) break;
     const due = checker
       .active()
       .filter((p) => p.kind !== "invariant" && checker.statsOf(p.id).checked < 2 && (tries.get(p.id) ?? 0) < MAX_TRIES)
-      .sort((a, b) => checker.statsOf(a.id).checked - checker.statsOf(b.id).checked || (tries.get(a.id) ?? 0) - (tries.get(b.id) ?? 0));
+      // The developer's own claims first, then the least exercised.
+      .sort((a, b) => Number(b.source === "declared") - Number(a.source === "declared") || checker.statsOf(a.id).checked - checker.statsOf(b.id).checked || (tries.get(a.id) ?? 0) - (tries.get(b.id) ?? 0));
     const p = due[0];
     if (!p) break;
     const attempt = tries.get(p.id) ?? 0;

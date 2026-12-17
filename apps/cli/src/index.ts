@@ -488,6 +488,8 @@ program
         vision: process.env.GREMLIN_VISION !== "off",
         // Eval scores functional bugs against a known list; design review is measured on its own.
         designPages: 0,
+        // A claim declared for a planted bug would hand the answer to the run.
+        declaredProperties: false,
       };
       const cwd = process.cwd();
       const baseDir = defaultBaseDir(cwd);

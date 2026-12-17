@@ -94,7 +94,10 @@ export interface Property extends PropertyDraft {
   surfaceId: string;
   /** The probes the property reads, copied in so the property can be evaluated on its own */
   probes: Probe[];
-  source: "spec-surface" | "judge-step" | "mission";
+  /** "declared": written by the developer or their coding agent in gremlin.properties.json */
+  source: "spec-surface" | "judge-step" | "mission" | "declared";
+  /** For declared properties: the id of the claim in gremlin.properties.json ("D1") */
+  declaredId?: string;
   status: "active" | "retired";
   retiredReason?: string;
 }

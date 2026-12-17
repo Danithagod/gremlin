@@ -7,8 +7,9 @@
 
 import type { Action, Observation, Signal, Target } from "@gremlin/core";
 import { parseAriaSnapshot, descendants, pathMatches, PathTemplates, scopePathOf, snapshotUrls, type Probe } from "@gremlin/core";
-import { judgeStepTask, snapshotDiff, specSurfaceTask, type Brain } from "@gremlin/brain";
+import { declaredClaimsTask, judgeStepTask, snapshotDiff, specSurfaceTask, type Brain } from "@gremlin/brain";
 import { PropertyChecker, type TraceState, type Violation } from "./checker.js";
+import { scopeOfPage, type DeclaredClaim, type DeclaredOutcome } from "./declared.js";
 
 type Emit = (event: Record<string, unknown> & { type: string }) => void;
 
@@ -21,6 +22,20 @@ export interface OracleOptions {
   onSignal(signal: Signal): void;
   /** Vision: reads a step screenshot (path relative to the run folder) for the model. */
   screenshot?(relPath: string): { mime: "image/png"; base64: string } | null;
+  /** The developer's claims (gremlin.properties.json), placed on screens of their pages */
+  declared?: DeclaredClaim[];
+  /** Labels of the actions recorded on a surface (the graph's), so triggers can be named */
+  controlsOf?(surfaceId: string): string[] | undefined;
+}
+
+/** Screens a declared claim is offered to before it counts as not placed. */
+const MAX_PLACEMENTS = 5;
+
+interface DeclaredState {
+  claim: DeclaredClaim;
+  propertyIds: string[];
+  triedSurfaces: Set<string>;
+  notes: string[];
 }
 
 const SHOT_NOTE =
@@ -60,6 +75,10 @@ export class Oracle {
   private templates = new PathTemplates();
   private judgesPerPath = new Map<string, number>();
   private enabled: boolean;
+  private declared = new Map<string, DeclaredState>();
+  /** Claims in a placement call that has not returned yet */
+  private placing = new Set<string>();
+  private lastState: TraceState | null = null;
 
   constructor(opts: OracleOptions) {
     this.opts = opts;
@@ -67,6 +86,7 @@ export class Oracle {
     this.checker = new PropertyChecker(opts.emit, opts.startedAt);
     // With the model off there are no properties (§10A.7): skip the whole loop.
     this.enabled = !opts.brain.budget().off;
+    for (const claim of opts.declared ?? []) this.declared.set(claim.id, { claim, propertyIds: [], triedSurfaces: new Set(), notes: [] });
   }
 
   /** A target whose perform() also records and checks the step. */
@@ -133,6 +153,10 @@ export class Oracle {
     const replay = obs.stepId.startsWith("rp_");
     this.report(this.checker.onStep(state), replay);
     this.maybeSpecify(state);
+    // A declared claim is offered to the screen the step started on: by then its actions
+    // have been enumerated, so a contract's trigger can be named from them.
+    this.maybePlace(state.surfaceId, state.before, state.beforeUrl, undefined);
+    this.lastState = state;
     if (!replay) this.maybeJudge(action, state, obs.writes ?? []);
     await this.maybePersist(target, action, state);
   }
@@ -230,6 +254,116 @@ export class Oracle {
     })().catch((err) => this.opts.log(`judge-step failed: ${err instanceof Error ? err.message : String(err)}`, "warn"));
     this.pending.add(job);
     void job.finally(() => this.pending.delete(job));
+  }
+
+  /** Declared claims not yet placed on any screen. */
+  pendingDeclared(): DeclaredClaim[] {
+    return [...this.declared.values()].filter((d) => !d.propertyIds.length && d.triedSurfaces.size < MAX_PLACEMENTS).map((d) => d.claim);
+  }
+
+  /** Is this property the developer's (never retired as wrong)? */
+  isDeclared(propertyId: string): boolean {
+    return [...this.declared.values()].some((d) => d.propertyIds.includes(propertyId));
+  }
+
+  /**
+   * Offer pending claims to the screen the last step ended on, with the actions the caller
+   * just enumerated there, and wait for the answer (the exercise phase visits pages on purpose).
+   */
+  async placeHere(controls: string[], deadlineAt: number): Promise<void> {
+    const s = this.lastState;
+    if (!s) return;
+    const job = this.maybePlace(s.afterSurfaceId, s.after, s.afterUrl, s.shot, controls);
+    if (job) await Promise.race([job, new Promise((r) => setTimeout(r, Math.max(0, deadlineAt - Date.now())))]);
+  }
+
+  /** What became of each declared claim (declared.json). */
+  declaredOutcomes(): DeclaredOutcome[] {
+    return [...this.declared.values()].map((d) => {
+      const stats = d.propertyIds.map((id) => this.checker.statsOf(id));
+      const checked = stats.reduce((n, s) => n + s.held + s.violated, 0);
+      const violated = stats.some((s) => s.violated > 0);
+      const status: DeclaredOutcome["status"] = !d.propertyIds.length ? "not-placed" : violated ? "violated" : checked ? "held" : "unchecked";
+      const note = !this.enabled
+        ? "the model is off, so claims cannot be read"
+        : status === "not-placed"
+          ? d.triedSurfaces.size
+            ? `offered to ${d.triedSurfaces.size} screen(s) of ${d.claim.page}; ${d.notes.at(-1) ?? "none showed what it is about"}`
+            : `no screen of ${d.claim.page} was reached`
+          : status === "unchecked"
+            ? "placed, but its action or state never came up in this run"
+            : undefined;
+      return { ...d.claim, status, propertyIds: d.propertyIds, checked, ...(note ? { note } : {}) };
+    });
+  }
+
+  private maybePlace(surfaceId: string, snapshot: string, url: string, shot: string | undefined, controls?: string[]): Promise<void> | null {
+    if (!this.enabled || !this.declared.size || !snapshot) return null;
+    const path = scopePathOf(url);
+    const due = [...this.declared.values()].filter(
+      (d) => !d.propertyIds.length && !this.placing.has(d.claim.id) && !d.triedSurfaces.has(surfaceId) &&
+        d.triedSurfaces.size < MAX_PLACEMENTS && pathMatches(scopeOfPage(d.claim.page), path),
+    );
+    if (!due.length) return null;
+    const share = this.brain.budget().shares.spec;
+    if (share.used >= share.total) return null;
+    for (const d of due) {
+      d.triedSurfaces.add(surfaceId);
+      this.placing.add(d.claim.id);
+    }
+    const labels = [...new Set([...(controls ?? this.opts.controlsOf?.(surfaceId) ?? []), ...controlLabels(snapshot)])];
+    const job = this.place(due, { surfaceId, snapshot, url, shot }, labels)
+      .catch((err) => this.opts.log(`Placing declared claims on ${surfaceId} failed: ${err instanceof Error ? err.message : String(err)}`, "warn"))
+      .finally(() => {
+        for (const d of due) this.placing.delete(d.claim.id);
+      });
+    this.pending.add(job);
+    void job.finally(() => this.pending.delete(job));
+    return job;
+  }
+
+  private async place(due: DeclaredState[], at: { surfaceId: string; snapshot: string; url: string; shot?: string }, controls: string[]): Promise<void> {
+    const path = scopePathOf(at.url);
+    const snapshot = capLines(at.snapshot, SNAPSHOT_CHARS);
+    const claims = due.map((d) => ({ ref: d.claim.id, claim: d.claim.claim, when: d.claim.when, kind: d.claim.kind }));
+    const shot = at.shot && this.opts.screenshot ? (() => { try { return this.opts.screenshot!(at.shot!); } catch { return null; } })() : null;
+    const first = await this.brain.run(withShot(declaredClaimsTask({ path, snapshot, controls, claims }), shot));
+    let { probes, properties } = first.value;
+    let notHere = first.value.notHere;
+    let unbound = properties.length ? this.checker.ground(probes, at.snapshot) : [];
+    if (unbound.length) {
+      const repaired = await this.brain.run(declaredClaimsTask({ path, snapshot, controls, claims, repair: { unresolved: unbound, previous: probes } }));
+      if (repaired.ok && repaired.value.properties.length) {
+        ({ probes, properties, notHere } = repaired.value);
+        unbound = this.checker.ground(probes, at.snapshot);
+      }
+    }
+    for (const d of due) {
+      const drafts = properties.filter((p) => p.ref === d.claim.id).map(({ ref: _ref, ...draft }) => draft);
+      if (!drafts.length) {
+        const why = notHere.find((n) => n.ref === d.claim.id)?.reason;
+        d.notes.push(why ? `${at.surfaceId}: ${why}` : `${at.surfaceId}: not written`);
+        continue;
+      }
+      const { added, violations } = this.checker.add({
+        drafts,
+        probes,
+        unbound,
+        url: at.url,
+        scopePath: scopeOfPage(d.claim.page),
+        surfaceId: at.surfaceId,
+        source: "declared",
+        declaredId: d.claim.id,
+      });
+      if (added.length) d.propertyIds.push(...added.map((p) => p.id));
+      else d.notes.push(`${at.surfaceId}: what it reads is not on this screen`);
+      this.opts.log(
+        added.length
+          ? `Declared ${d.claim.id} placed on ${at.surfaceId} (${path}): ${added.map((p) => p.id).join(", ")}`
+          : `Declared ${d.claim.id} not placed on ${at.surfaceId}: its readings matched nothing`,
+      );
+      this.report(violations);
+    }
   }
 
   private maybeSpecify(state: TraceState): void {

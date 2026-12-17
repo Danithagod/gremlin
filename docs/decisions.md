@@ -1524,3 +1524,34 @@ page containers `px-4 py-5 sm:px-6 sm:py-6 lg:px-8`.
   overflow, no element spilling the viewport, no overlap, no auto-scroll on open, no cut tab
   or header labels, inspector verdict buttons fit at every width. Screenshots/diagnostics
   were run against the built Studio served by `gremlin studio`; `apps/studio` tests pass.
+
+## 17 Dec 2026 (night): declared properties (agreed with Danish)
+
+Properties came only from the model (spec-surface, judge-step, missions), which has to guess
+intent from the screen and guessed scope and values wrong on GhostUI. Danish agreed a fourth
+source: claims the developer or their coding agent writes down, checked on every run.
+
+- **File**: `gremlin.properties.json` beside `gremlin.config.json`, `{"properties": [{page,
+  claim, when?, kind?, id?}]}`. Plain sentences; `page` is a path with `*` for one segment.
+- **Placement**: a new brain task, `declared-claims` (spec share), turns each claim into a
+  property on a screen of its page, given the actions recorded there (so "Escape is pressed"
+  can name `Press Escape to close the dialog`), or says the screen does not show it. Up to 5
+  screens per claim. The model does not judge or add claims.
+- **Exercise**: visits the pages of claims not yet placed (two screens each, or opens a plain
+  path), and runs declared contracts first.
+- **Never retired**: `wrong-property` on a declared property becomes a finding that the app
+  and the claim disagree ("either may be out of date"); not merged with model findings.
+- **Outcome per claim** in `declared.json` (held, violated, unchecked, not placed + reason).
+- **MCP**: `gremlin_declare` (18 tools): list, add or replace, remove, or a run's outcomes.
+  Server routes `/api/properties` and `/api/runs/:id/declared`.
+- **Eval**: never reads the file (`declaredProperties: false` in the eval's config).
+- Not built (cut for the deadline): asking for claims during init; Studio display beyond
+  the existing property list (claims show there with source `declared`).
+
+Checks: 4 new tests (file handling; placement, violation and per-claim outcomes with a
+stand-in model; adjudication keeps a declared claim and reports it while retiring a model
+claim); MCP test for the tool. Full suite 153 tests; `mcp.test.ts` "reports a confirmed
+finding" fails in about half of full-suite runs and passes alone: its 1-minute run reaches
+verification with no time left ("reproduced 0 of 0"), the same findings as passing runs,
+and the same happened in runs before this change (load, not this feature). Code-only shop
+eval: 6/14, same misses as before.
