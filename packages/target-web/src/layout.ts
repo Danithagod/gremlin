@@ -6,6 +6,15 @@ export function inspectLayout(): { clipped: string[]; overlaps: string[]; small:
   const root = document.querySelector('dialog[open], [role="dialog"][aria-modal="true"]') ?? document.body;
   if (!root) return { clipped, overlaps, small };
   const controls: { el: Element; rect: DOMRect; name: string }[] = [];
+  // With a full-window layer open (a panel over a backdrop), the page behind it is out of
+  // reach wherever it lies; comparing it with the panel's controls would report the panel.
+  let layer: Element | null = null;
+  for (let n = document.elementFromPoint(innerWidth / 2, innerHeight / 2); n && n !== document.body; n = n.parentElement) {
+    if (getComputedStyle(n).position !== "fixed") continue;
+    const r = n.getBoundingClientRect();
+    if (r.width >= innerWidth * 0.9 && r.height >= innerHeight * 0.9) layer = n;
+  }
+  const underLayer = (el: Element) => !!layer && !layer.contains(el);
   const selector = 'a[href],button,input,textarea,select,summary,[role="button"],[role="link"],[role="tab"],[role="switch"]';
   for (const el of Array.from(root.querySelectorAll('*')).slice(0, 3000)) {
     const interactive = el.matches(selector);
@@ -15,7 +24,7 @@ export function inspectLayout(): { clipped: string[]; overlaps: string[]; small:
     const style = getComputedStyle(el);
     if (style.visibility !== "visible" || style.opacity === "0") continue;
     const name = el.tagName.toLowerCase() + (el.id ? "#" + el.id : "");
-    if (interactive && !el.matches(':disabled,[aria-disabled="true"]')) {
+    if (interactive && !el.matches(':disabled,[aria-disabled="true"]') && !underLayer(el)) {
       controls.push({ el, rect, name });
       if (innerWidth <= 768 && (rect.width < 24 || rect.height < 24) && small.length < 10) small.push(name);
     }

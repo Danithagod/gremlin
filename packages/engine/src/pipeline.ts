@@ -73,6 +73,7 @@ export async function runFindingsPipeline(opts: PipelineOptions): Promise<Findin
 
   const findings: Finding[] = [];
   const seenDedupe = new Map<string, Finding>();
+  const devOnly = new Set<string>();
   const signatures = new Map<string, string>();
 
   type TriageOut = {
@@ -315,6 +316,13 @@ export async function runFindingsPipeline(opts: PipelineOptions): Promise<Findin
     }
 
     findings.push(finding);
+    // Timings from a dev server are provisional: low severity, and not replayed, so they never
+    // show as confirmed. A production build is where they can be checked.
+    if (cluster.signals.every((s) => s.detector.startsWith("perf.")) && cluster.signals.some((s) => (s.data as { devServer?: string } | null)?.devServer)) {
+      finding.severity = "low";
+      finding.actual = `${finding.actual} Measured on a dev server: re-check on a production build.`;
+      devOnly.add(finding.id);
+    }
     seenDedupe.set(dedupeKey, finding);
     if (signature) signatures.set(finding.id, signature);
     opts.emit({ type: "finding.created", finding: snapshot(finding) });
@@ -323,7 +331,7 @@ export async function runFindingsPipeline(opts: PipelineOptions): Promise<Findin
   // Verify (PRD 12.5): three fresh contexts per finding. Three findings at a time so a
   // cold-cache run (more model latency before triage) still verifies inside the deadline.
   const toVerify = findings.filter(
-    (f) => f.repro && fs.existsSync(path.join(store.root, f.repro.scriptPath)),
+    (f) => f.repro && !devOnly.has(f.id) && fs.existsSync(path.join(store.root, f.repro.scriptPath)),
   );
   // Findings whose trail wrote to the server are verified one at a time: replays running in
   // parallel against shared server state (a global cart, stock, counters) corrupt each

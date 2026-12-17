@@ -24,6 +24,11 @@ it("checks only visible clipped text and overlapping peers, and mobile-sized tar
     expect(result.overlaps).toEqual(["button#one / button#two"]);
     await page.setContent("<button style='width:60px;height:36px'>Okay</button>");
     expect(await page.evaluate(inspectLayout)).toEqual({ clipped: [], overlaps: [], small: [] });
+    // A panel over a backdrop: its controls sit above page links, which a person cannot reach.
+    await page.setContent(`<style>a,button{display:block;width:120px;height:40px}</style>
+      <a href="#x">Page link</a><a href="#y">Another link</a>
+      <div style="position:fixed;inset:0;background:rgba(0,0,0,.6)"><button>Panel action</button><a href="#z">Panel link</a></div>`);
+    expect((await page.evaluate(inspectLayout)).overlaps).toEqual([]);
   } finally {
     await browser.close();
   }
@@ -189,6 +194,163 @@ it("reports a declared web font that Chrome did not draw", async () => {
     expect(fallback?.selector).toBe("h1");
     expect(facts.system.fonts.find((f) => f.family === "arial")?.rendered).toMatch(/arial/i);
     expect(await target.designCrop(fallback!.boxes, "F1", path.join(dir, "crop.png"))).toBe(true);
+  } finally {
+    await target.close();
+    server.close();
+  }
+}, 30_000);
+
+/** A search panel like many docs sites have: a fixed full-window backdrop, no dialog markup. */
+const panelPage = (escapeCloses: boolean) => `<html lang="en"><title>Panel</title><body style="margin:0;font:16px Arial">
+  <nav><a href="/theming">Theming</a><a href="/intro">Introduction</a></nav>
+  <button id="open" onclick="document.getElementById('layer').style.display='block'">Search docs</button>
+  <div id="layer" style="display:none;position:fixed;inset:0;z-index:50">
+    <div onclick="document.getElementById('layer').style.display='none'" style="position:absolute;inset:0;background:rgba(0,0,0,.6)"></div>
+    <div style="position:relative;margin:120px auto;width:400px;background:#fff;padding:16px">
+      <input placeholder="Search documentation..."><button onclick="document.getElementById('layer').style.display='none'">×</button>
+      <a href="/theming">Theming</a>
+      <p>ESC to close</p>
+    </div>
+  </div>
+  <script>${escapeCloses ? "document.addEventListener('keydown',e=>{if(e.key==='Escape')document.getElementById('layer').style.display='none'})" : ""}</script>
+</body></html>`;
+
+it("treats a panel that blocks the page as a modal, and reports Escape that does not close it", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gremlin-panel-"));
+  let escapeCloses = true;
+  const server = createServer((req, res) => {
+    res.writeHead(200, { "content-type": "text/html" });
+    res.end(req.url === "/" ? panelPage(escapeCloses) : `<html lang="en"><title>Page</title><body><h1>${req.url}</h1><p>Some page content here for the test.</p></body></html>`);
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  if (!address || typeof address === "string") throw Error("No port assigned");
+  const origin = "http://127.0.0.1:" + address.port;
+  const target = createWebTarget({ storeDir: dir, emit: () => {}, writeSurface: () => {} });
+  const open = async () => {
+    await target.perform({ id: "home", kind: "navigate", label: "Open /", risk: "safe", payload: { locator: { strategy: "css", css: "body" }, key: "goto", url: "/" } });
+    const actions = await target.actions(await target.observe());
+    await target.perform(actions.find((a) => a.label === 'Click "Search docs"')!);
+    return target.actions(await target.observe());
+  };
+  try {
+    await target.open({ url: origin, allowedOrigins: [origin], headed: false, vision: false, allowDestructive: false, perSurfaceActionCap: 30 });
+    // With the panel open, only its controls are offered, plus Escape.
+    let inPanel = await open();
+    const labels = inPanel.map((a) => a.label);
+    expect(labels).toContain("Press Escape to close the dialog");
+    expect(labels).not.toContain('Click "Introduction"');
+    const theming = inPanel.filter((a) => a.label === 'Click "Theming"');
+    expect(theming).toHaveLength(1);
+    expect((theming[0]!.payload as { locator: { index: number } }).locator.index).toBe(1);
+
+    // Escape works: no signal, panel gone.
+    let obs = await target.perform(inPanel.find((a) => a.kind === "press")!);
+    expect(obs.signals.map((s) => s.detector)).not.toContain("a11y.escape-not-closing");
+    expect((await target.actions(await target.observe())).map((a) => a.label)).toContain('Click "Introduction"');
+
+    // Escape does nothing although the panel says it does: reported.
+    escapeCloses = false;
+    inPanel = await open();
+    obs = await target.perform(inPanel.find((a) => a.kind === "press")!);
+    expect(obs.signals.map((s) => s.detector)).toContain("a11y.escape-not-closing");
+
+    // A click on a control under the panel fails at once, as covered, and is not a dead control.
+    const behind = { id: "intro", kind: "click" as const, label: 'Click "Introduction"', risk: "safe" as const, payload: { locator: { strategy: "role" as const, role: "link", name: "Introduction", index: 0 }, elementRole: "link" } };
+    const t0 = Date.now();
+    obs = await target.perform(behind);
+    expect(Date.now() - t0).toBeLessThan(4000);
+    expect(obs.actionError).toMatch(/covered by/);
+    expect(obs.signals.map((s) => s.detector)).not.toContain("control.timeout");
+  } finally {
+    await target.close();
+    server.close();
+  }
+}, 60_000);
+
+it("reads contrast off the screen, and finds content cut off at the window edge", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gremlin-ink-"));
+  const server = createServer((req, res) => {
+    if (req.url !== "/") { res.writeHead(404); res.end(); return; }
+    res.writeHead(200, { "content-type": "text/html" });
+    res.end(`<html lang="en"><title>Ink</title><style>
+      html,body{overflow-x:hidden} body{margin:0;background:#030005;color:#e6e6e6;font:16px Arial,sans-serif}
+      a{display:inline-block;padding:12px 24px;margin:16px;text-decoration:none}
+      .layered{position:relative;z-index:0;color:#1a2e05}
+      .layered span{position:absolute;inset:0;z-index:-1;background:#90ffb5;border-radius:8px}
+      .orange{background:#ff6f00;color:#ffffff}
+      .wide{width:514px;margin:24px 0 24px -62px;font-size:40px}
+      .hero{overflow-x:hidden}
+      .track{overflow:hidden;white-space:nowrap} .track div{display:inline-block;width:300px;margin-right:16px;white-space:normal}
+      .grad{background:linear-gradient(90deg,#ff6f00,#ff7a10);color:#ffffff}
+    </style><body>
+      <a class="layered" href="#a"><span></span>Get Started</a>
+      <a class="orange" href="#b">View Demo</a>
+      <p style="opacity:.3;color:#ffffff;margin:16px">Choose your allegiance.</p>
+      <p style="margin:16px">Readable body copy on the dark page.</p>
+      <section class="hero"><h1 class="wide">A hero title wider than a phone</h1></section>
+      <div class="track"><div><h3>First card</h3></div><div><h3>Second card peeking in</h3></div></div>
+      <a class="grad" href="#c">Gradient action</a>
+      <nextjs-portal><div style="position:fixed;bottom:8px;left:8px;background:#777;color:#888">N</div></nextjs-portal>
+    </body></html>`);
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  if (!address || typeof address === "string") throw Error("No port assigned");
+  const origin = "http://127.0.0.1:" + address.port;
+  const target = createWebTarget({ storeDir: dir, emit: () => {}, writeSurface: () => {} });
+  try {
+    await target.open({ url: origin, allowedOrigins: [origin], headed: false, vision: false, allowDestructive: false, perSurfaceActionCap: 20 });
+    await target.setViewport!(390, 844);
+    const facts = await target.designFacts(null);
+    const contrast = facts.facts.filter((f) => f.kind === "contrast");
+    const samples = contrast.map((f) => f.sample);
+    // The label sits on a light fill drawn by a sibling layer: readable, not reported.
+    expect(samples).not.toContain("Get Started");
+    // White on orange fails, read from the pixels.
+    const orange = contrast.find((f) => f.sample === "View Demo");
+    expect(orange?.message).toMatch(/read from the screen/);
+    expect(Number.parseFloat(orange!.value)).toBeGreaterThan(2.5);
+    expect(Number.parseFloat(orange!.value)).toBeLessThan(3.1);
+    // Faded text fails although its colour is white.
+    expect(samples).toContain("Choose your allegiance.");
+    expect(samples).not.toContain("Readable body copy on the dark page.");
+    // The dev-server badge is not the app.
+    expect(samples).not.toContain("N");
+    // Over a gradient there is no background colour in the styles; the pixels have one.
+    expect(samples).toContain("Gradient action");
+    const off = facts.facts.find((f) => f.kind === "offscreen");
+    expect(off?.sample).toBe("A hero title wider than a phone");
+    expect(off?.value).toBe("-62..452px");
+    expect(off?.count).toBe(1);
+  } finally {
+    await target.close();
+    server.close();
+  }
+}, 30_000);
+
+it("clicks a control inside a shadow tree, which is not covered by its own host", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gremlin-shadow-"));
+  const server = createServer((_req, res) => {
+    res.writeHead(200, { "content-type": "text/html" });
+    res.end(`<html lang="en"><title>Shadow</title><body><p id="out">Not clicked yet</p><x-card></x-card><script>
+      customElements.define("x-card", class extends HTMLElement { connectedCallback() {
+        const root = this.attachShadow({ mode: "open" });
+        root.innerHTML = '<div style="padding:16px;background:#eee"><button>Shadow action</button></div>';
+        root.querySelector("button").onclick = () => { document.getElementById("out").textContent = "Clicked"; };
+      } });
+    </script></body></html>`);
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  if (!address || typeof address === "string") throw Error("No port assigned");
+  const origin = "http://127.0.0.1:" + address.port;
+  const target = createWebTarget({ storeDir: dir, emit: () => {}, writeSurface: () => {} });
+  try {
+    await target.open({ url: origin, allowedOrigins: [origin], headed: false, vision: false, allowDestructive: false, perSurfaceActionCap: 20 });
+    const obs = await target.perform({ id: "s", kind: "click", label: 'Click "Shadow action"', risk: "safe", payload: { locator: { strategy: "role", role: "button", name: "Shadow action", index: 0 }, elementRole: "button" } });
+    expect(obs.actionError).toBeUndefined();
+    expect(obs.state?.after).toContain("Clicked");
   } finally {
     await target.close();
     server.close();

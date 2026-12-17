@@ -79,17 +79,17 @@ export function designReviewTask(input: DesignReviewInput): BrainTask<DesignRevi
   return {
     name: "design-review",
     phase: "design",
-    promptVersion: 1,
+    promptVersion: 2,
     maxTokens: 3500,
     system:
       "You are a senior product designer reviewing one screen of an app in development for design drift: the wrong typeface, a size off the type scale, " +
       "spacing off the grid, a colour that is almost but not quite the palette's, mismatched corner radii or control heights, edges that miss each other by a pixel or two, " +
-      "clipped text, low contrast, stretched images. Measurements were taken from the rendered page; each has an id. Rules: " +
+      "clipped text, content cut off by the window edge, low contrast, stretched images. Measurements were taken from the rendered page; each has an id. Rules: " +
       "(1) Every issue must cite the ids of the measured facts it rests on, and only ids from the list. " +
       "(2) Mark a fact intentional when the design clearly means it (a brand wordmark in its own size, a status colour, nested corners that are larger on purpose, a deliberate accent). " +
       "(3) Group facts that are one problem into one issue (one stray button style is one issue, not five). " +
       "(4) Anything you notice in the screenshot that no fact measures goes in opinions, never in issues. " +
-      "(5) Severity: high = visibly wrong to any user (fallback font, unreadable contrast, clipped or spilling text, broken or stretched image); medium = inconsistency a careful user notices; low = a 1-2 px detail. " +
+      "(5) Severity: high = visibly wrong to any user (fallback font, unreadable contrast, clipped or spilling text, content cut off at the window edge, broken or stretched image); medium = inconsistency a careful user notices; low = a 1-2 px detail. " +
       "Output JSON only.",
     user:
       `${DATA_RULE}\n\nScreen: <page>${facts.url}</page> at ${facts.viewport.width}×${facts.viewport.height}. ${pictures}\n\n` +
@@ -104,7 +104,7 @@ export function designReviewTask(input: DesignReviewInput): BrainTask<DesignRevi
       issues: facts.facts.map((f) => ({
         title: f.message.slice(0, 150),
         factIds: [f.id],
-        severity: (["font-fallback", "contrast", "clipped-text", "text-spill", "image-broken", "image-distorted"].includes(f.kind) ? "medium" : "low") as "medium" | "low",
+        severity: (["font-fallback", "contrast", "clipped-text", "text-spill", "offscreen", "image-broken", "image-distorted"].includes(f.kind) ? "medium" : "low") as "medium" | "low",
         why: `Measured: ${f.value}; the ${f.basis === "tokens" ? "project's tokens" : "rest of the screen"} use ${f.expected}.`,
         fix: `Use ${f.expected}.`,
       })),

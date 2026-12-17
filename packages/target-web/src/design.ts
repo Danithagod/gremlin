@@ -27,11 +27,17 @@ export interface RawDesign {
   facts: {
     kind: string; message: string; value: string; expected: string; basis: "tokens" | "page";
     selector: string; sample: string; boxes: { x: number; y: number; w: number; h: number }[]; count: number;
+    /** data-gremlin-contrast value of the element to check on screen (contrast candidates) */
+    mark?: string;
   }[];
 }
 
+/** Elements that dev servers draw over the app. Duplicated inside measureDesign, which cannot see module scope. */
+export const DEV_TOOLS_SELECTOR = "nextjs-portal, [data-nextjs-toast], [data-nextjs-dev-tools-button], #__next-build-watcher, vite-error-overlay, #webpack-dev-server-client-overlay";
+
 /** Runs in the page (serialised by page.evaluate): no imports, no outer variables. */
 export function measureDesign(input: MeasureInput): RawDesign {
+  const DEV_TOOLS = "nextjs-portal, [data-nextjs-toast], [data-nextjs-dev-tools-button], #__next-build-watcher, vite-error-overlay, #webpack-dev-server-client-overlay";
   const GENERIC = ["serif", "sans-serif", "monospace", "cursive", "fantasy", "system-ui", "ui-sans-serif", "ui-serif", "ui-monospace", "ui-rounded", "-apple-system", "blinkmacsystemfont", "emoji", "math", "fangsong"];
   const norm = (f: string) => f.trim().replace(/^["']|["']$/g, "").toLowerCase();
   const firstFamily = (stack: string) => norm(stack.split(",")[0] ?? "");
@@ -85,10 +91,13 @@ export function measureDesign(input: MeasureInput): RawDesign {
   const inCode = (el: Element) => Boolean(el.closest("pre, code, kbd, samp, svg"));
   const hasOwnText = (el: Element) => Array.from(el.childNodes).some((n) => n.nodeType === 3 && (n.textContent ?? "").trim().length > 0);
 
+  document.querySelectorAll("[data-gremlin-contrast]").forEach((el) => el.removeAttribute("data-gremlin-contrast"));
   const all = Array.from(document.body?.querySelectorAll("*") ?? []).slice(0, 4000);
   const els: { el: Element; cs: CSSStyleDeclaration }[] = [];
   for (const el of all) {
     if (el.closest("[data-gremlin-overlay]")) continue;
+    // Dev-server tools (Next's indicator and error overlay, Vite's overlay) are not the app.
+    if (el.closest(DEV_TOOLS)) continue;
     const cs = getComputedStyle(el);
     if (visible(el, cs)) els.push({ el, cs });
   }
@@ -252,24 +261,43 @@ export function measureDesign(input: MeasureInput): RawDesign {
     }
   }
 
-  // Contrast: text against the first solid background behind it (skipped over images).
+  // Contrast: text against the first solid background behind it. Text over a background image
+  // or gradient has no colour to compare here; it becomes a candidate for the pixel check.
   const pairs = new Map<string, { els: Element[]; ratio: number; need: number; fg: string; bg: string }>();
+  const opacityOf = (el: Element) => {
+    let o = 1;
+    for (let n: Element | null = el; n; n = n.parentElement) o *= Number(getComputedStyle(n).opacity);
+    return o;
+  };
   for (const { el, cs } of texts) {
-    const fg = hex(cs.color);
-    if (!fg) continue;
+    const m = cs.color.match(/rgba?\(([\d.]+),\s*([\d.]+),\s*([\d.]+)(?:,\s*([\d.]+))?\)/);
+    if (!m) continue;
+    const alpha = (m[4] === undefined ? 1 : Number(m[4])) * opacityOf(el);
+    if (alpha < 0.1) continue;
     let bg: string | null = null;
-    let image = false;
+    let image: Element | null = null;
     for (let n: Element | null = el; n; n = n.parentElement) {
       const ncs = getComputedStyle(n);
       if (ncs.backgroundImage !== "none") {
-        image = true;
+        image = n;
         break;
       }
       bg = hex(ncs.backgroundColor);
       if (bg) break;
     }
-    if (image) continue;
+    if (image) {
+      const size = px(cs.fontSize);
+      const need = size >= 24 || (size >= 18.66 && Number(cs.fontWeight) >= 700) ? 3 : 4.5;
+      const key = `${cs.color}|over:${selectorOf(image)}`;
+      const p = pairs.get(key) ?? { els: [], ratio: Number.NaN, need, fg: hex(cs.color) ?? cs.color, bg: "an image or gradient" };
+      p.els.push(el);
+      pairs.set(key, p);
+      continue;
+    }
     bg ??= "#ffffff";
+    // Translucent text (rgba, or an opacity on it or a parent) is drawn blended into the background.
+    const back = rgb(bg);
+    const fg = "#" + [m[1], m[2], m[3]].map((v, i) => Math.round(Number(v) * alpha + back[i]! * (1 - alpha)).toString(16).padStart(2, "0")).join("");
     const size = px(cs.fontSize);
     const large = size >= 24 || (size >= 18.66 && Number(cs.fontWeight) >= 700);
     const need = large ? 3 : 4.5;
@@ -280,8 +308,45 @@ export function measureDesign(input: MeasureInput): RawDesign {
     p.els.push(el);
     pairs.set(key, p);
   }
-  for (const p of pairs.values()) {
-    add({ kind: "contrast", message: `${p.fg} text on ${p.bg} has contrast ${p.ratio.toFixed(2)}:1; it needs ${p.need}:1 (WCAG AA)`, value: `${p.ratio.toFixed(2)}:1`, expected: `${p.need}:1`, basis: "page", selector: selectorOf(p.els[0]!), sample: textOf(p.els[0]!), boxes: p.els.slice(0, 3).map(boxOf), count: p.els.length });
+  // These are candidates: the colours behind text are read from the screenshot afterwards
+  // (contrastFromPixels), since a fill drawn by another layer is not a parent's background.
+  // Failing pairs first, then text over images; at most 16 are shot.
+  let mark = 0;
+  for (const p of [...pairs.values()].sort((a, b) => Number(Number.isNaN(a.ratio)) - Number(Number.isNaN(b.ratio))).slice(0, 16)) {
+    p.els[0]!.setAttribute("data-gremlin-contrast", String(++mark));
+    add({ kind: "contrast", mark: String(mark), message: `${p.fg} text on ${p.bg} has contrast ${p.ratio.toFixed(2)}:1; it needs ${p.need}:1 (WCAG AA)`, value: `${p.ratio.toFixed(2)}:1`, expected: `${p.need}:1`, basis: "page", selector: selectorOf(p.els[0]!), sample: textOf(p.els[0]!), boxes: p.els.slice(0, 3).map(boxOf), count: p.els.length });
+  }
+
+  // Content cut off by the window: text or a control that runs past the left or right edge while
+  // still partly on screen, with no scrolling box between it and the page to reach the rest by.
+  // Under a box that clips (overflow hidden), only what is wider than the window or spills past
+  // both edges counts: a carousel's next card peeking in at one edge is meant to.
+  const vw = document.documentElement.clientWidth;
+  const offscreen: Element[] = [];
+  let lo = 0, hi = vw;
+  for (const { el } of els) {
+    const control = el.matches("a[href], button, input, select, textarea, [role='button'], [role='link']");
+    if (!control && !(hasOwnText(el) && !inCode(el))) continue;
+    if (el.closest("[aria-hidden='true'], [inert]")) continue;
+    const r = el.getBoundingClientRect();
+    if (r.right <= 0 || r.left >= vw || (r.left >= -2 && r.right <= vw + 2)) continue;
+    let reachable = false;
+    let clipped = false;
+    for (let n = el.parentElement; n && n !== document.body && n !== document.documentElement; n = n.parentElement) {
+      const ncs = getComputedStyle(n);
+      if (ncs.position === "fixed" || ncs.overflowX === "auto" || ncs.overflowX === "scroll") { reachable = true; break; }
+      if (ncs.overflowX !== "visible") clipped = true;
+    }
+    if (reachable) continue;
+    if (clipped && !(r.width > vw + 2 || (r.left < -2 && r.right > vw + 2))) continue;
+    // Only the outermost: a heading's text and the heading are one problem.
+    if (offscreen.some((o) => o.contains(el))) continue;
+    offscreen.push(el);
+    lo = Math.min(lo, Math.round(r.left));
+    hi = Math.max(hi, Math.round(r.right));
+  }
+  if (offscreen.length) {
+    add({ kind: "offscreen", message: `${offscreen.length} element(s) run past the edge of the ${vw}px window and are cut off (content spans ${lo}px to ${hi}px)`, value: `${lo}..${hi}px`, expected: `0..${vw}px`, basis: "page", selector: selectorOf(offscreen[0]!), sample: textOf(offscreen[0]!), boxes: offscreen.slice(0, 3).map(boxOf), count: offscreen.length });
   }
 
   // Stretched images.

@@ -176,7 +176,7 @@ export function triageTask(input: TriageInput): BrainTask<z.infer<typeof triageS
     name: "triage",
     phase: "triage",
     promptVersion: 5,
-    system: `You are a pragmatic QA engineer judging whether signals from an exploratory test are real bugs. Be strict: only call it a bug when a user would notice or data could be corrupted. A visible button that does nothing when it should perform an action IS a real bug; an optional input being empty does not excuse a dead action button, because a working app validates or shows feedback. Only these are NOT bugs: a search or filter control clicked with no filter inputs set, and a submit blocked by native form validation. A click or input taking over 500 ms (perf.slow-interaction) or a main-thread block over 500 ms (perf.long-task) IS a real performance bug. ${SEVERITY_RUBRIC} Output JSON only.`,
+    system: `You are a pragmatic QA engineer judging whether signals from an exploratory test are real bugs. Be strict: only call it a bug when a user would notice or data could be corrupted. A visible button that does nothing when it should perform an action IS a real bug; an optional input being empty does not excuse a dead action button, because a working app validates or shows feedback. Only these are NOT bugs: a search or filter control clicked with no filter inputs set, and a submit blocked by native form validation. A click or input taking over 500 ms (perf.slow-interaction) or a main-thread block over 500 ms (perf.long-task) IS a real performance bug, except when the signal says it was measured on a dev server: then it is at most low severity, and the title says "on the dev server". ${SEVERITY_RUBRIC} Output JSON only.`,
     user: `${DATA_RULE}\n\n${calibration}What the tester did (oldest first):\n<page>\n${input.stepTrail.join("\n")}\n${input.pageSummary}\n</page>\n\nSignals:\n${input.signals.map((s) => `- [${s.detector}, weight ${s.weight}] ${s.message}`).join("\n")}\n\nDecide: is this a real bug? Reply with JSON: {"isBug":bool,"confidence":0..1,"severity","category","title" (short, sentence case, what a user would see),"expected","actual","dedupeKey" (short stable slug for merging duplicates)}`,
     schema: triageSchema,
     fallback: () => {
@@ -185,6 +185,7 @@ export function triageTask(input: TriageInput): BrainTask<z.infer<typeof triageS
       const actionable = input.signals.filter((s) => {
         if (offline && ["net.failed", "control.timeout", "nav.blank"].includes(s.detector)) return false;
         if (s.detector === "control.dead") return filled || !/search|filter/i.test(s.message);
+        if (s.detector.startsWith("perf.") && /dev server/.test(s.message)) return false;
         return s.weight >= 0.5 || ["layout.broken-image", "a11y.violation", "perf.long-task"].includes(s.detector);
       });
       const candidates = actionable.length ? actionable : input.signals;

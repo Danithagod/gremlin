@@ -30,7 +30,8 @@ import {
 import { chromium, type Browser, type BrowserContext, type Page } from "playwright";
 import { enumerateActions, skippedActions, type EnumerateOptions } from "./actions.js";
 import { inspectLayout } from "./layout.js";
-import { measureDesign, settleForDesign, drawOverlay, clearOverlay } from "./design.js";
+import { measureDesign, settleForDesign, drawOverlay, clearOverlay, DEV_TOOLS_SELECTOR } from "./design.js";
+import { decodePng, readInk } from "./pixels.js";
 import { Recording, publicUrl } from "./evidence.js";
 import { webScripts } from "./repro.js";
 import { DetectorHost } from "./detectors.js";
@@ -51,6 +52,10 @@ export interface WebTargetOptions {
    */
   onFrame?(jpegBase64: string): void;
 }
+
+
+/** The click target is under another element; nothing was clicked. */
+export class CoveredError extends Error {}
 
 export class WebTarget implements Target {
   readonly scripts = webScripts;
@@ -353,19 +358,26 @@ export class WebTarget implements Target {
         targetText = undefined;
       }
     }
+    // Escape is how people close modals: note the open one, to see if Escape closed it.
+    const escapePress = action.kind === "press" && (payload.key ?? "Escape") === "Escape";
+    const modalBefore = escapePress ? (await collectDomFacts(page).catch(() => null))?.modal ?? null : null;
     const t0 = Date.now();
     let actError: string | null = null;
     try {
       await this.dispatch(action, payload);
     } catch (err) {
       actError = redact(err instanceof Error ? err.message : String(err));
-      this.detectors.push(
-        "control.timeout",
-        "dead-control",
-        0.5,
-        `The action "${action.label}" did not complete: ${actError.slice(0, 160)}`,
-        { action: action.id, error: actError.slice(0, 400) },
-      );
+      // A control under another element (a panel, a sticky bar) is not a dead control: a person
+      // could not click it either. The step stays recorded; it raises nothing.
+      if (!(err instanceof CoveredError) && !/intercepts pointer events/.test(actError)) {
+        this.detectors.push(
+          "control.timeout",
+          "dead-control",
+          0.5,
+          `The action "${action.label}" did not complete: ${actError.slice(0, 160)}`,
+          { action: action.id, error: actError.slice(0, 400) },
+        );
+      }
     }
 
     const { settleMs, capped, state } = await this.settle();
@@ -386,21 +398,38 @@ export class WebTarget implements Target {
 
     // Detectors that need the settled state and the DOM facts.
     const afterFacts = await collectDomFacts(page);
+    if (modalBefore && afterFacts.modal?.css === modalBefore.css && (modalBefore.escHint || modalBefore.kind === "aria")) {
+      this.detectors.push(
+        "a11y.escape-not-closing",
+        "accessibility",
+        0.6,
+        modalBefore.escHint
+          ? "Escape did not close the panel, though the panel says Esc closes it"
+          : "Escape did not close the dialog",
+        { css: modalBefore.css, kind: modalBefore.kind, escHint: modalBefore.escHint },
+      );
+    }
     const interactionMs = state.interactions.length ? Math.max(...state.interactions.map((i) => i.duration)) : null;
 
+    // A dev server compiles on demand and ships unminified code: its timings say little about
+    // the built app. They are still reported, marked, at a low weight.
+    const slow = (interactionMs != null && interactionMs > 200) || state.longTaskTotalMs > 300;
+    const dev = slow ? await this.devServer() : null;
+    const devNote = dev ? ` (on a ${dev} dev server: re-check on a production build)` : "";
+    const devWeight = (w: number) => (dev ? Math.min(w, 0.3) : w);
     if (interactionMs != null && interactionMs > 200) {
       const high = interactionMs > 500;
       this.detectors.push(
         "perf.slow-interaction",
         "performance",
-        high ? 0.7 : 0.4,
-        `The page took ${interactionMs} ms to respond to the input${high ? " (very slow)" : ""}`,
-        { interactionMs },
+        devWeight(high ? 0.7 : 0.4),
+        `The page took ${interactionMs} ms to respond to the input${high ? " (very slow)" : ""}${devNote}`,
+        { interactionMs, ...(dev ? { devServer: dev } : {}) },
       );
     }
     if (state.longTaskTotalMs > 300) {
-      this.detectors.push("perf.long-task", "performance", 0.4, `Main thread busy for ${state.longTaskTotalMs} ms in one step`, {
-        longTaskTotalMs: state.longTaskTotalMs,
+      this.detectors.push("perf.long-task", "performance", devWeight(0.4), `Main thread busy for ${state.longTaskTotalMs} ms in one step${devNote}`, {
+        longTaskTotalMs: state.longTaskTotalMs, ...(dev ? { devServer: dev } : {}),
       });
     }
     if (afterFacts.overflowX) {
@@ -549,6 +578,53 @@ export class WebTarget implements Target {
     }
   }
 
+  /** The dev server the page comes from, if any, read from its hot-reload client. */
+  private async devServer(): Promise<string | null> {
+    return this.page!.evaluate(() => {
+      const srcs = Array.from(document.scripts).map((s) => s.src).join(" ");
+      if (/\/@vite\/client/.test(srcs)) return "Vite";
+      const next = (window as unknown as { __NEXT_DATA__?: { buildId?: string } }).__NEXT_DATA__;
+      if (/hmr-client|webpack-hmr|react-refresh/.test(srcs) || next?.buildId === "development" || document.querySelector("nextjs-portal")) {
+        return /_next\//.test(srcs) || next || document.querySelector("nextjs-portal") ? "Next.js" : "webpack";
+      }
+      return null;
+    }).catch(() => null);
+  }
+
+  /**
+   * Before a click: if another element sits on top of the target's centre, scroll the target to
+   * the middle of the window and look again; still covered, fail at once with CoveredError
+   * instead of letting the click wait out its timeout. A target that cannot be found is left
+   * to the click itself, which reports it.
+   */
+  private async ensureUncovered(loc: ReturnType<typeof resolveLocator>): Promise<void> {
+    let cover: string | null = null;
+    try {
+      cover = await loc.evaluate((el) => {
+        // Inside a shadow tree, ask that tree: the document would answer with the host.
+        const root = el.getRootNode() as Document | ShadowRoot;
+        const within = (outer: Node, inner: Node) => {
+          for (let n: Node | null = inner; n; n = n.parentNode ?? (n as ShadowRoot).host ?? null) if (n === outer) return true;
+          return false;
+        };
+        const coveredBy = () => {
+          const r = el.getBoundingClientRect();
+          const hit = root.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+          if (!hit || within(el, hit) || within(hit, el)) return null;
+          const name = (hit.getAttribute("aria-label") || (hit as HTMLElement).innerText || "").replace(/\s+/g, " ").trim().slice(0, 40);
+          return `${hit.tagName.toLowerCase()}${hit.id ? `#${hit.id}` : ""}${name ? ` "${name}"` : ""}`;
+        };
+        el.scrollIntoView({ block: "nearest", inline: "nearest" });
+        if (!coveredBy()) return null;
+        el.scrollIntoView({ block: "center", inline: "center" });
+        return coveredBy();
+      }, undefined, { timeout: 1000 });
+    } catch {
+      return;
+    }
+    if (cover) throw new CoveredError(`covered by ${cover}: a person could not click it here`);
+  }
+
   private async dispatch(action: Action, payload: WebActionPayload): Promise<void> {
     const page = this.page!;
     switch (action.kind) {
@@ -557,6 +633,7 @@ export class WebTarget implements Target {
         if (payload.duringLoad) await page.reload({ waitUntil: "commit", timeout: 5000 });
         const loc = resolveLocator(page, payload.locator);
         await this.point(loc, "click");
+        await this.ensureUncovered(loc);
         if (payload.doubleClick) {
           // Chaos double-submit: a real double-click fires two click events back to back.
           await loc.dblclick({ timeout: 5000 });
@@ -654,6 +731,86 @@ export class WebTarget implements Target {
    */
   async designFacts(tokens: DesignTokens | null): Promise<DesignFacts> {
     const page = this.page!;
+    await this.hideDevTools(true);
+    try {
+      return await this.measureDesignFacts(tokens);
+    } finally {
+      await this.hideDevTools(false);
+    }
+  }
+
+  /** Dev-server overlays (Next's indicator, Vite's error overlay) hidden while design is measured or shot. */
+  private async hideDevTools(hide: boolean): Promise<void> {
+    await this.page!.evaluate(({ hide, selector }) => {
+      document.getElementById("gremlin-hide-dev")?.remove();
+      if (!hide) return;
+      const style = document.createElement("style");
+      style.id = "gremlin-hide-dev";
+      style.textContent = `${selector} { display: none !important; }`;
+      document.head.appendChild(style);
+    }, { hide, selector: DEV_TOOLS_SELECTOR }).catch(() => undefined);
+  }
+
+  /**
+   * Contrast candidates read off the screen: each marked element is shot with its text drawn
+   * and with it transparent, and the colours come from those pixels. A fill painted by another
+   * layer, or text faded by opacity, is then what a person sees. A candidate whose pixels read
+   * fine, or cannot be read (a picture behind the text), is dropped; one that fails stays.
+   */
+  private async contrastFromPixels(facts: DesignFacts["facts"]): Promise<DesignFacts["facts"]> {
+    const page = this.page!;
+    const scroll = await page.evaluate(() => ({ x: window.scrollX, y: window.scrollY })).catch(() => ({ x: 0, y: 0 }));
+    const out: DesignFacts["facts"] = [];
+    for (const f of facts) {
+      const mark = (f as { mark?: string }).mark;
+      delete (f as { mark?: string }).mark;
+      if (f.kind !== "contrast" || !mark) {
+        out.push(f);
+        continue;
+      }
+      const loc = page.locator(`[data-gremlin-contrast="${mark}"]`).first();
+      try {
+        const shot = () => loc.screenshot({ animations: "disabled", caret: "hide", timeout: 3000 });
+        const withText = decodePng(await shot());
+        await loc.evaluate((el) => {
+          const h = el as HTMLElement;
+          h.dataset.gremlinStyle = h.getAttribute("style") ?? "";
+          for (const [k, v] of [["transition", "none"], ["color", "transparent"], ["-webkit-text-fill-color", "transparent"], ["text-shadow", "none"], ["text-decoration-color", "transparent"]]) h.style.setProperty(k!, v!, "important");
+        });
+        let withoutText;
+        try {
+          withoutText = decodePng(await shot());
+        } finally {
+          await loc.evaluate((el) => {
+            const h = el as HTMLElement;
+            const before = h.dataset.gremlinStyle ?? "";
+            if (before) h.setAttribute("style", before);
+            else h.removeAttribute("style");
+            delete h.dataset.gremlinStyle;
+          });
+        }
+        const ink = readInk(withText, withoutText);
+        const need = Number.parseFloat(f.expected);
+        if (!ink || ink.ratio >= need) continue;
+        out.push({
+          ...f,
+          message: `${ink.fg} text on ${ink.bg} (read from the screen) has contrast ${ink.ratio.toFixed(2)}:1; it needs ${need}:1 (WCAG AA)`,
+          value: `${ink.ratio.toFixed(2)}:1`,
+        });
+      } catch {
+        // No screenshot: the computed-style reading stands, where there is one.
+        if (Number.isFinite(Number.parseFloat(f.value))) out.push(f);
+      }
+    }
+    await page.evaluate(({ x, y }) => {
+      document.querySelectorAll("[data-gremlin-contrast]").forEach((el) => el.removeAttribute("data-gremlin-contrast"));
+      window.scrollTo(x, y);
+    }, scroll).catch(() => undefined);
+    return out;
+  }
+
+  private async measureDesignFacts(tokens: DesignTokens | null): Promise<DesignFacts> {
+    const page = this.page!;
     await page.evaluate(settleForDesign, 3000).catch(() => false);
     const first = await page.evaluate(measureDesign, { tokens });
     await page.waitForTimeout(700);
@@ -685,7 +842,7 @@ export class WebTarget implements Target {
 
     const generic = /^(serif|sans-serif|monospace|cursive|fantasy|system-ui|ui-[a-z-]+|-apple-system|blinkmacsystemfont)$/i;
     const tokenFonts = (tokens?.fonts ?? []).map((f) => f.toLowerCase());
-    const facts: DesignFacts["facts"] = stable.map((f) => ({ ...f, kind: f.kind as DesignFactKind, id: "" }));
+    const facts: DesignFacts["facts"] = await this.contrastFromPixels(stable.map((f) => ({ ...f, kind: f.kind as DesignFactKind, id: "" })));
     for (const p of raw.fontProbes) {
       const got = rendered.get(p.probe);
       if (!got || generic.test(p.first)) continue;
@@ -718,11 +875,14 @@ export class WebTarget implements Target {
     const page = this.page!;
     try {
       fs.mkdirSync(path.dirname(outFile), { recursive: true });
+      await this.hideDevTools(true);
       const size = await page.evaluate(() => ({ w: document.documentElement.clientWidth, h: document.documentElement.scrollHeight }));
       await page.screenshot({ path: outFile, fullPage: true, clip: { x: 0, y: 0, width: size.w, height: Math.min(size.h, maxHeight) }, timeout: 15_000 });
       return true;
     } catch {
       return false;
+    } finally {
+      await this.hideDevTools(false);
     }
   }
 
@@ -732,6 +892,7 @@ export class WebTarget implements Target {
     if (!boxes.length) return false;
     try {
       fs.mkdirSync(path.dirname(outFile), { recursive: true });
+      await this.hideDevTools(true);
       await page.evaluate(drawOverlay, { boxes, label });
       const size = await page.evaluate(() => ({ w: document.documentElement.scrollWidth, h: document.documentElement.scrollHeight }));
       const pad = 32;
@@ -747,6 +908,7 @@ export class WebTarget implements Target {
       return false;
     } finally {
       await page.evaluate(clearOverlay).catch(() => undefined);
+      await this.hideDevTools(false);
     }
   }
 

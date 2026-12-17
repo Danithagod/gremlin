@@ -158,6 +158,8 @@ export function generateReproScript(args: {
         }
         return `  const unnamed = await page.evaluate(() => Array.from(document.querySelectorAll('button, a[href], [role="button"], [role="link"]')).filter((el) => { const h = el; const r = h.getBoundingClientRect(); const st = getComputedStyle(h); if (!r.width || !r.height || st.visibility === 'hidden' || st.display === 'none') return false; if ((h.getAttribute('aria-label') || '').trim() || (h.getAttribute('aria-labelledby') || '').trim() || (h.getAttribute('title') || '').trim()) return false; const text = (h.innerText || h.textContent || '').trim(); if (/[\\p{L}\\p{N}]/u.test(text)) return false; if (h.querySelector("img[alt]:not([alt='']), svg title")) return false; return true; }).length);\n  expect(unnamed, 'expected a control with no accessible name').toBeGreaterThan(0);`;
       }
+      case "a11y.escape-not-closing":
+        return `  await page.waitForTimeout(600);\n  expect(await page.locator(${JSON.stringify(String(detail.css ?? "body"))}).first().isVisible(), 'expected the panel to stay open after Escape').toBe(true);`;
       case "layout.broken-image":
         return `  const broken = await page.evaluate(() => Array.from(document.images).filter((im) => im.complete && im.naturalWidth === 0).length);\n  expect(broken, 'expected an image to fail loading').toBeGreaterThan(0);`;
       case "control.dead":

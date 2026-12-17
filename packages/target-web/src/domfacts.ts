@@ -34,6 +34,8 @@ export interface DomElementFact {
   inLive?: boolean;
   /** Inside aria-hidden="true" or inert: outside the accessibility tree (e.g. behind a modal) */
   hidden?: boolean;
+  /** On screen, but another element is on top of its centre: a click would land on that instead */
+  covered?: boolean;
   x: number;
   y: number;
   w: number;
@@ -57,10 +59,24 @@ export interface FormFact {
   submitLabel: string | null;
 }
 
+/**
+ * An open modal: a dialog marked up as one ("aria"), or a layer that only looks like one
+ * ("visual": a fixed, full-window layer on top that covers the controls behind it).
+ */
+export interface ModalFact {
+  kind: "aria" | "visual";
+  /** CSS path of the modal's root, to check it again (repro scripts) */
+  css: string;
+  /** The modal's text says Esc closes it */
+  escHint: boolean;
+}
+
 export interface DomFacts {
   url: string;
   title: string;
+  /** True when a modal is open (either kind): only its controls can be reached */
   hasDialog: boolean;
+  modal: ModalFact | null;
   hasMenu: boolean;
   interactiveCount: number;
   domNodeCount: number;
@@ -167,6 +183,57 @@ const COLLECTOR = `
     if (el.getAttribute("contenteditable") === "true") return "textbox";
     return "generic";
   };
+  // Open modal. Marked up: <dialog open> or aria-modal. Visual: most points of the window
+  // land on one fixed, full-window layer, and some control outside it is covered.
+  const vw = window.innerWidth, vh = window.innerHeight;
+  const isCovered = (el) => {
+    const r = el.getBoundingClientRect();
+    const cx = r.x + r.width / 2, cy = r.y + r.height / 2;
+    if (cx < 0 || cy < 0 || cx >= vw || cy >= vh) return false;
+    const hit = document.elementFromPoint(cx, cy);
+    return !!hit && hit !== el && !el.contains(hit) && !hit.contains(el);
+  };
+  const escHintOf = (root) => /(^|[^a-z])esc([^a-z]|$)/i.test(String(root.innerText || ""));
+  let modalRoot = null;
+  let modal = null;
+  const ariaRoot = Array.from(document.querySelectorAll("dialog[open], [role='dialog'][aria-modal='true'], [aria-modal='true']")).find((el) => visible(el));
+  if (ariaRoot) {
+    modalRoot = ariaRoot;
+    modal = { kind: "aria", css: cssPath(ariaRoot), escHint: escHintOf(ariaRoot) };
+  } else {
+    const layerOf = (node) => {
+      for (let n = node; n && n !== document.body && n !== document.documentElement; n = n.parentElement) {
+        if (getComputedStyle(n).position !== "fixed") continue;
+        const r = n.getBoundingClientRect();
+        if (r.width >= vw * 0.9 && r.height >= vh * 0.9) return n;
+      }
+      return null;
+    };
+    const hits = new Map();
+    for (let i = 1; i <= 4; i++) for (let j = 1; j <= 4; j++) {
+      const layer = layerOf(document.elementFromPoint((vw * i) / 5, (vh * j) / 5));
+      if (layer) hits.set(layer, (hits.get(layer) || 0) + 1);
+    }
+    const top = Array.from(hits.entries()).sort((a, b) => b[1] - a[1])[0];
+    if (top && top[1] >= 10) {
+      const layer = top[0];
+      const blocked = Array.from(document.querySelectorAll('a[href], button, input, select, textarea, [role="button"], [role="link"], [role="tab"]'))
+        .some((el) => !layer.contains(el) && visible(el) && isCovered(el));
+      if (blocked) {
+        modalRoot = layer;
+        modal = { kind: "visual", css: cssPath(layer), escHint: escHintOf(layer) };
+      }
+    }
+  }
+  const inModal = (el) => {
+    if (!modalRoot) return false;
+    if (modalRoot.contains(el)) return true;
+    // A visual modal may draw its panel as a sibling of its backdrop: what is on top counts.
+    if (modal.kind !== "visual") return false;
+    const r = el.getBoundingClientRect();
+    const onScreen = r.x + r.width / 2 >= 0 && r.y + r.height / 2 >= 0 && r.x + r.width / 2 < vw && r.y + r.height / 2 < vh;
+    return onScreen && !isCovered(el);
+  };
   const elements = [];
   const interactiveCandidates = document.querySelectorAll(
     'a[href], button, input, select, textarea, summary, [role="button"], [role="link"], [role="tab"], [role="menuitem"], [role="menuitemradio"], [role="menuitemcheckbox"], [role="option"], [role="checkbox"], [role="radio"], [role="switch"], [role="combobox"], [role="slider"], [contenteditable="true"], h1, h2, h3, h4, h5, h6, li'
@@ -180,8 +247,8 @@ const COLLECTOR = `
     if (isInteractive) interactiveCount++;
     // Headings and list items are named by their text (for screen labels and search terms).
     const name = accName(el) ||
-      (NAME_FROM_CONTENT.has(role) && el.getAttribute("role") ? String(el.innerText || el.textContent || "").replace(/\s+/g, " ").trim().slice(0, 80) : "") ||
-      (role === "heading" || role === "listitem" ? (el.textContent || "").replace(/\s+/g, " ").trim().slice(0, 80) : "");
+      (NAME_FROM_CONTENT.has(role) && el.getAttribute("role") ? String(el.innerText || el.textContent || "").replace(/\\s+/g, " ").trim().slice(0, 80) : "") ||
+      (role === "heading" || role === "listitem" ? (el.textContent || "").replace(/\\s+/g, " ").trim().slice(0, 80) : "");
     const r = el.getBoundingClientRect();
     const fact = {
       role,
@@ -201,11 +268,12 @@ const COLLECTOR = `
       min: el.min,
       max: el.max,
       options: el.tagName === "SELECT" ? Array.from(el.options).map((o) => o.value || o.textContent.trim()).slice(0, 30) : undefined,
-      inDialog: !!el.closest("dialog, [role='dialog'], [aria-modal='true']"),
+      inDialog: !!el.closest("dialog, [role='dialog'], [aria-modal='true']") || inModal(el),
       submit: !!(el.form && ((el.tagName === "BUTTON" && (el.getAttribute("type") || "submit").toLowerCase() === "submit") || (el.tagName === "INPUT" && el.type === "submit"))) || undefined,
       inNav: !!el.closest("nav, header, footer, [role='navigation'], [role='banner'], [role='contentinfo']") || undefined,
       inLive: transientLive(el) || undefined,
       hidden: !!el.closest("[aria-hidden='true'], [inert]") || undefined,
+      covered: isCovered(el) || undefined,
       x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height),
     };
     if (isInteractive || role === "heading" || role === "listitem") elements.push(fact);
@@ -236,7 +304,8 @@ const COLLECTOR = `
   return {
     url: location.href,
     title: document.title,
-    hasDialog: !!document.querySelector("dialog[open], [role='dialog'][aria-modal='true'], [aria-modal='true']"),
+    hasDialog: !!modal,
+    modal,
     hasMenu: menus > 0,
     interactiveCount,
     domNodeCount: document.querySelectorAll("*").length,

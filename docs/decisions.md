@@ -1419,3 +1419,51 @@ shop is `apps/market`), the work went to `apps/market` and buggy-shop was left u
   follows variant, discount −$4.40, total follows shipping, account total matches, plus
   address accepted, saved remove persists). No horizontal overflow at 390 px on any route;
   no console errors or warnings.
+
+## 17 Dec 2026: overlays, covered clicks, contrast from pixels, off-screen content, dev servers
+
+Danish asked for the false findings from the first GhostUI docs run
+(`ghostui/.gremlin/runs/2026-12-17T12-34-09-534Z-4aaf68`) to be fixed in Gremlin. That run
+opened the search panel (a fixed full-window layer, no dialog markup), never closed it, and
+spent 8 of 17 explore steps on 5 s timeouts against sidebar links behind it; three
+"confirmed" findings (GR-003/005/006) were its own covered clicks, replayed. Changes:
+
+- **Visual modals** (`domfacts.ts`): a fixed layer covering ≥90% of the window that is on
+  top at most of 16 sample points, while some control outside it is covered, counts as an
+  open dialog. Only its controls and Escape are offered (PRD §9.3).
+- **`a11y.escape-not-closing`** (weight 0.6): Escape leaves open a marked-up dialog, or a
+  panel whose text says Esc closes it. Repro asserts the panel is still there after Escape.
+- **Covered clicks**: before a click the target is checked with `elementFromPoint` (inside
+  its own shadow tree when it has one), scrolled to the centre once, and if still covered the
+  step fails at once with "covered by …" and raises nothing (`control.timeout` is not raised
+  for covered targets or "intercepts pointer events").
+- **Overlap check** (`layout.ts`): with a full-window layer open, controls outside it are
+  behind it and are not compared with the panel's (it produced GR-007 in the rerun).
+- **Contrast from pixels** (`pixels.ts`, no new dependency): candidates from computed styles
+  (failing pairs, translucent or faded text, text over images or gradients; at most 16 per
+  page) are shot with the text drawn and transparent; each glyph-core pixel is compared with
+  the pixel behind it, median taken. Candidates that read fine are dropped.
+- **`offscreen` fact**: text or controls past the left or right window edge with no scrolling
+  box between them and the page; under a clipping box only if wider than the window or
+  spilling past both edges (a carousel's peeking card is not reported).
+- **Dev servers**: Next/Vite/webpack overlays are hidden while design is measured and shot;
+  `perf.*` signals on a dev server say so and weigh ≤ 0.3; a finding from them alone is low
+  severity and not replayed, so it is never "confirmed".
+- **Pre-existing bug fixed**: the in-page collector is a template string, so `/\s+/g` became
+  `/s+/g` and every "s" in heading names and in text-named ARIA controls became a space.
+
+Checks: 143 tests. Code-only shop eval (`--brain off --bugs b`): 6/14 with these changes and
+6/14 for 92bb25f built in a separate worktree, same misses (B01–B04, B07–B09, B11), so no
+regression; the drop from 10/14 (16 Dec) predates this work. The eval runs recorded in
+92bb25f from 12:58 UTC on (B 8/14, market 0/10, the three `--bugs off` checks) ran on an
+earlier, partial build of these changes; the F numbers before it did not.
+
+GhostUI docs rerun (same settings: explore+mission, 5 min, 120 calls;
+`2026-12-17T13-51-27-334Z-b9ced1`): 41 steps (was 21), 46 model calls, no covered-click or
+timeout findings, the search panel's Escape bug found and confirmed (GR-006), the theme
+switch and icon buttons without names confirmed, "Get Started" no longer reported as
+unreadable, "View Demo" read as 2.79:1 from pixels, the phone hero reported as `offscreen`
+(high). Its GR-007 (overlap) was the panel; fixed afterwards and checked without the model.
+
+Open: the exercise phase spent 64 s re-reaching screen s2 nine times for three properties
+whose trigger control is not on s2 ("no control on s2 matches its trigger").

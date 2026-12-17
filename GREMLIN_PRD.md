@@ -440,7 +440,7 @@ From the snapshot and DOM facts, produce candidate actions:
 - Click: buttons, links within allowed origins, tabs, menu items, checkboxes, radios, toggles, summary elements, and elements with click handlers that have an accessible name.
 - Fill: text inputs and text areas, with a value chosen later.
 - Select: each select element, first with a middle option.
-- Press: Enter in a focused field, Escape with a dialog open, Tab traversal.
+- Press: Enter in a focused field, Escape with a dialog open, Tab traversal. A dialog is one marked up as such (`dialog[open]`, `aria-modal`) or a fixed, full-window layer on top that covers the controls behind it (a search panel over a backdrop). While one is open, only its controls and Escape are offered.
 - Navigate: back, forward, reload (used sparingly in explore, heavily in chaos).
 
 Each action stores a **locator recipe** used both to perform it and to generate reproduction scripts. Preference order: role plus accessible name, test ID, label, text, then a CSS path as a last resort. Record how unique the locator is; skip elements that cannot be located unambiguously.
@@ -534,9 +534,11 @@ Detectors are code only. Each one is a small module with a name, a category, a d
 | `nav.stuck-loading` | A loading indicator or busy state persists past the settle cap | navigation | 0.6 |
 | `nav.back-broken` | Going back does not restore the previous surface, or raises errors | navigation | 0.5 |
 | `control.dead` | An enabled, actionable control produces no DOM change, request, navigation or focus change | dead-control | 0.3 |
-| `control.timeout` | An action cannot complete within its timeout | dead-control | 0.5 |
+| `control.timeout` | An action cannot complete within its timeout. Not raised when another element covers the target: a person could not click it there either | dead-control | 0.5 |
 | `perf.slow-interaction` | Input to next paint exceeds 200 ms (medium) or 500 ms (high) | performance | 0.4 to 0.7 |
 | `perf.long-task` | Main-thread long tasks total more than 300 ms in a step | performance | 0.4 |
+
+On a dev server (Vite's client, a Next.js or webpack hot-reload client), both `perf` detectors say so in their message and weigh at most 0.3; a finding from them alone is low severity and is not replayed, so it never shows as confirmed. A production build is where timings can be checked.
 | `perf.layout-shift` | Unexpected layout shift above 0.1 after an action | layout | 0.3 |
 | `soak.heap` / `soak.dom` / `soak.listeners` / `soak.latency` | Drift detected in soak mode | degradation | 0.7 |
 | `layout.overflow-x` | The document scrolls horizontally at the current viewport | layout | 0.5 |
@@ -545,6 +547,7 @@ Detectors are code only. Each one is a small module with a name, a category, a d
 | `layout.broken-image` | An image failed to load | layout | 0.3 |
 | `layout.small-target` | A tap target is smaller than 24×24 px at a mobile viewport | accessibility | 0.2 |
 | `a11y.violation` | An axe-core rule of serious or critical impact fails on a new surface | accessibility | 0.3 to 0.5 |
+| `a11y.escape-not-closing` | Escape leaves open a dialog, or a panel whose text says Esc closes it | accessibility | 0.6 |
 | `form.accepts-invalid` | A form accepts plainly invalid input and proceeds | form | 0.5 |
 | `form.silent-failure` | A form submission fails with no visible message | form | 0.5 |
 | `form.duplicate-submit` | A double submit produces two identical non-idempotent requests | form | 0.7 |
@@ -971,6 +974,13 @@ apart, clipped or spilling text, low contrast, broken or stretched images.
    reports which face it drew each font stack with (`CSS.getPlatformFontsForNode`), so a web
    font that failed to load is a fact, not a guess. Each fact has an id, the measured value,
    what is expected, its basis (`tokens` or `page`), a selector and up to three boxes.
+   Contrast is read off the screen: the text's box is shot with the text drawn and with it
+   transparent, and both colours come from the pixels, so a fill painted by another layer or
+   text faded by opacity is judged as a person sees it. Text or controls that run past the
+   left or right window edge while nothing between them and the page scrolls are an
+   `offscreen` fact (the page's `overflow-x: hidden` hides them from the scroll check).
+   Dev-server overlays (Next's indicator, Vite's error overlay) are hidden while measuring
+   and shooting.
 2. **Compare** with the project's design reference when there is one (fonts, colours,
    spacing and radii read from the token files `init` asked for), otherwise with what the
    screen itself mostly uses. Departures are raised only against a clear majority.

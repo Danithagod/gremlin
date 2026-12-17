@@ -311,7 +311,8 @@ export type DesignFactKind =
   | "image-distorted"
   | "image-broken"
   | "text-spill"
-  | "height-mismatch";
+  | "height-mismatch"
+  | "offscreen";
 
 export interface DesignBox {
   x: number;
