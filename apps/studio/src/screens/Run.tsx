@@ -123,61 +123,81 @@ function RunHeader({
       : runStatus === "stopped"
         ? "Run stopped"
         : "Run complete";
+  // On phones the status pill shows the short form so the action button stays on the row.
+  const shortLabel = !finished ? label : failed ? "Failed" : runStatus === "stopped" ? "Stopped" : "Complete";
   const views = [
     { id: "review" as const, icon: "live" as const, label: finished ? "Run" : "Live" },
     { id: "map" as const, icon: "map" as const, label: "Map" },
     { id: "degradation" as const, icon: "recorder" as const, label: "Loops" },
   ];
-  const navButton = "flex h-8 items-center gap-1.5 rounded-[10px] px-2.5 text-[13.5px] outline-none focus-visible:ring-2 focus-visible:ring-ring";
+  const navButton = "flex h-8 items-center justify-center gap-1.5 rounded-[10px] px-2 text-[13.5px] outline-none focus-visible:ring-2 focus-visible:ring-ring sm:px-2.5";
+  const actionButton = "flex h-8 w-8 items-center justify-center gap-1.5 rounded-[10px] px-0 lg:h-9 lg:w-auto";
+  const actionLabel = "hidden lg:inline";
 
   return (
     <>
-      <span className="hidden max-w-[260px] truncate text-[14px] text-muted-foreground lg:inline" title={target}>
+      <span className="hidden max-w-[260px] truncate text-[14px] text-muted-foreground xl:inline" title={target}>
         {target ? hostPath(target) : "loading run…"}
       </span>
-      <nav aria-label="Run views" className="segmented">
+      <nav aria-label="Run views" className="segmented shrink-0">
         {views.map((v) => (
-          <button key={v.id} type="button" aria-current={panel === v.id ? "page" : undefined} onClick={() => onPanel(v.id)} className={navButton}>
-            <Icon name={v.icon} className="size-4" />
-            {v.label}
+          <button
+            key={v.id}
+            type="button"
+            aria-label={v.label}
+            title={v.label}
+            aria-current={panel === v.id ? "page" : undefined}
+            onClick={() => onPanel(v.id)}
+            className={cn(navButton, "w-7 min-[360px]:w-8 sm:w-auto")}
+          >
+            <Icon name={v.icon} className="size-4 shrink-0" />
+            <span className={actionLabel}>{v.label}</span>
           </button>
         ))}
-        <button type="button" onClick={onOpenLedger} className={navButton}>
-          <Icon name="ledger" className="size-4" />
-          Ledger
+        <button type="button" aria-label="Ledger" title="Ledger" onClick={onOpenLedger} className={cn(navButton, "w-7 min-[360px]:w-8 sm:w-auto")}>
+          <Icon name="ledger" className="size-4 shrink-0" />
+          <span className={actionLabel}>Ledger</span>
         </button>
       </nav>
-      <span className="flex-1" />
-      <span className={cn("inline-flex h-8 items-center gap-2 rounded-[10px] px-3 text-[13px] font-semibold whitespace-nowrap", tone)}>
-        <span className={cn("size-[7px] rounded-full", !finished ? "blink-dot bg-success" : failed ? "bg-destructive" : "bg-stone")} />
-        <span aria-live="polite">{label}</span>
-        <span className="font-normal tabular-nums opacity-80">
+      <span className="hidden flex-1 sm:block" />
+      <span className={cn("inline-flex h-8 min-w-0 items-center gap-1.5 rounded-[10px] px-1.5 text-[11.5px] font-semibold whitespace-nowrap min-[360px]:px-2 min-[360px]:text-[12px] sm:gap-2 sm:px-3 sm:text-[13px]", tone)}>
+        <span className={cn("size-[7px] shrink-0 rounded-full", !finished ? "blink-dot bg-success" : failed ? "bg-destructive" : "bg-stone")} />
+        <span aria-live="polite" className="truncate">
+          <span className="sm:hidden">{shortLabel}</span>
+          <span className="hidden sm:inline">{label}</span>
+        </span>
+        <span className="shrink-0 font-normal tabular-nums opacity-80">
           · {clock(elapsed)}
-          {budgetMs ? ` of ${clock(budgetMs)}` : ""}
+          {budgetMs ? <span className="hidden md:inline"> of {clock(budgetMs)}</span> : null}
         </span>
       </span>
       {!finished && (
         <button
           type="button"
+          aria-label={stopping ? "Stopping run" : "Stop run"}
+          title="Stop run"
           disabled={stopping}
           onClick={onStop}
-          className="flex h-9 items-center gap-1.5 rounded-[10px] border-[1.5px] border-ring px-3 text-[13.5px] text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60"
+          className={cn(actionButton, "border-[1.5px] border-ring text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60 lg:px-3")}
         >
           {stopping ? <Loader2 className="size-4 animate-spin" /> : <Icon name="stop" className="size-4" />}
-          {stopping ? "Stopping…" : "Stop run"}
+          <span className={actionLabel}>{stopping ? "Stopping…" : "Stop run"}</span>
         </button>
       )}
       {finished && !failed && (
         <button
           type="button"
+          aria-label="Export report"
+          title="Export report"
           disabled={exporting}
           onClick={() => {
             setExporting(true);
             void exportReport(runId).finally(() => setExporting(false));
           }}
-          className="flex h-9 items-center gap-1.5 rounded-[10px] bg-primary px-3.5 text-[13.5px] font-semibold text-primary-foreground outline-none hover:brightness-95 focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60"
+          className={cn(actionButton, "bg-primary text-primary-foreground outline-none hover:brightness-95 focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60 lg:px-3.5")}
         >
-          {exporting ? <Loader2 className="size-4 animate-spin" /> : <Icon name="export" className="size-4" />} Export report
+          {exporting ? <Loader2 className="size-4 animate-spin" /> : <Icon name="export" className="size-4" />}
+          <span className={actionLabel}>Export report</span>
         </button>
       )}
     </>
@@ -258,22 +278,22 @@ function RecorderDock({
   const modelCalls = outboundCalls ?? s.modelCalls;
   const latest = s.samples.at(-1);
   return (
-    <section aria-label="Flight recorder" className="board flex shrink-0 flex-col gap-2 px-3 pt-2.5 pb-3">
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-        <span className="pl-1 text-[14px] font-bold">Flight recorder</span>
-        <span className="hidden items-center gap-3 text-[12px] text-muted-foreground md:inline-flex">
+    <section aria-label="Flight recorder" className="board flex shrink-0 flex-col gap-2 px-2.5 pt-2.5 pb-3 sm:px-3">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 sm:gap-x-4">
+        <span className="pl-1 text-[13.5px] font-bold sm:text-[14px]">Flight recorder</span>
+        <span className="hidden items-center gap-3 text-[12px] text-muted-foreground xl:inline-flex">
           <span className="inline-flex items-center gap-1.5"><span className="h-3 w-1.5 rounded-[2px] bg-stone/75" /> action</span>
           <span className="inline-flex items-center gap-1.5"><span className="h-3 w-1.5 rounded-[2px] bg-stone/30" /> waiting</span>
           <span className="inline-flex items-center gap-1.5"><span className="h-3 w-1.5 rounded-[2px] bg-destructive" /> signal</span>
           <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-3.5 rounded-[3px] bg-oat" /> finding</span>
         </span>
         {latest && (
-          <button type="button" className="hidden gap-1.5 text-[12px] text-muted-foreground tabular-nums hover:text-foreground lg:inline-flex" onClick={onLoops} title="View loop details">
+          <button type="button" className="hidden gap-1.5 text-[12px] text-muted-foreground tabular-nums hover:text-foreground min-[1360px]:inline-flex" onClick={onLoops} title="View loop details">
             Heap {latest.metrics.heapMB} MB · DOM {latest.metrics.domNodes}
           </button>
         )}
         <span className="flex-1" />
-        <span className="text-[12px] text-muted-foreground tabular-nums">
+        <span className="order-last basis-full text-[11.5px] text-muted-foreground tabular-nums sm:order-none sm:basis-auto sm:text-[12px]">
           {s.usedSteps}
           {s.budgets ? ` of ${s.budgets.steps}` : ""} steps · {s.signals.length} signals · {modelCalls}
           {s.budgets ? ` of ${s.budgets.modelCalls}` : ""} calls
@@ -286,12 +306,12 @@ function RecorderDock({
           type="button"
           aria-label="Hide flight recorder"
           onClick={onClose}
-          className="flex size-7 items-center justify-center rounded-[9px] border-[1.5px] border-input outline-none hover:border-ring focus-visible:ring-2 focus-visible:ring-ring"
+          className="flex size-7 shrink-0 items-center justify-center rounded-[9px] border-[1.5px] border-input outline-none hover:border-ring focus-visible:ring-2 focus-visible:ring-ring"
         >
           <Icon name="close" className="size-3.5" />
         </button>
       </div>
-      <div className="tape h-[120px] w-full rounded-[14px] border-[1.5px] border-border">
+      <div className="tape h-[104px] w-full rounded-[14px] border-[1.5px] border-border sm:h-[120px]">
         <FlightRecorder
           steps={s.steps}
           signals={s.signals}
@@ -648,8 +668,8 @@ export function Run({ runId, active, summary, missing, headerSlot, onBack, onOpe
 
   if (missing) {
     return (
-      <main className={cn("flex flex-1 items-center justify-center", !active && "hidden")}>
-        <div className="board flex max-w-md flex-col items-center gap-4 px-6 py-8 text-center">
+      <main className={cn("flex flex-1 items-center justify-center p-4", !active && "hidden")}>
+        <div className="board flex max-w-md flex-col items-center gap-4 px-5 py-7 text-center sm:px-6 sm:py-8">
           <GremlinMark mood="sleep" className="size-14" />
           <div>
             <h1 className="text-[26px] leading-tight font-semibold">This run isn't here.</h1>
@@ -665,9 +685,9 @@ export function Run({ runId, active, summary, missing, headerSlot, onBack, onOpe
     );
   }
 
-  const toolButton = "flex h-8 items-center gap-1.5 rounded-[10px] border-[1.5px] border-input bg-card px-2.5 text-[13px] outline-none hover:border-ring focus-visible:ring-2 focus-visible:ring-ring aria-pressed:bg-muted";
+  const toolButton = "flex h-8 items-center gap-1.5 rounded-[10px] border-[1.5px] border-input bg-card px-2 text-[12.5px] whitespace-nowrap outline-none hover:border-ring focus-visible:ring-2 focus-visible:ring-ring aria-pressed:bg-muted sm:px-2.5 sm:text-[13px]";
   const toolbar = (
-    <>
+    <div role="group" aria-label="Stage controls" className="flex flex-wrap items-center gap-1.5 sm:gap-2">
       <button type="button" aria-pressed={selectedStep < 0 && !finding} onClick={follow} className={toolButton}>
         <Icon name="eye" className="size-4" /> {finished ? "Latest step" : "Follow agent"}
       </button>
@@ -680,7 +700,7 @@ export function Run({ runId, active, summary, missing, headerSlot, onBack, onOpe
             Shortcuts
           </button>
         </TooltipTrigger>
-        <TooltipContent side="bottom" align="end" className="max-w-none p-3">
+        <TooltipContent side="bottom" align="end" className="max-w-[calc(100vw-24px)] p-3">
           <dl className="grid grid-cols-[auto_1fr] items-center gap-x-3 gap-y-1.5 text-[12px]">
             {SHORTCUTS.map(([keys, what]) => (
               <div key={what} className="contents">
@@ -697,7 +717,7 @@ export function Run({ runId, active, summary, missing, headerSlot, onBack, onOpe
           </dl>
         </TooltipContent>
       </Tooltip>
-    </>
+    </div>
   );
 
   const showDetail = Boolean(finding || (detail === "step" && pinnedStep));
@@ -716,7 +736,7 @@ export function Run({ runId, active, summary, missing, headerSlot, onBack, onOpe
   ) : null;
 
   return (
-    <main className={cn("flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto lg:overflow-hidden", !active && "hidden")}>
+    <main className={cn("flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto sm:gap-3 lg:overflow-hidden", !active && "hidden")}>
       {active &&
         headerSlot &&
         createPortal(
@@ -735,7 +755,7 @@ export function Run({ runId, active, summary, missing, headerSlot, onBack, onOpe
         )}
 
       {failed && (
-        <div role="alert" className="board flex shrink-0 items-start gap-2.5 px-4 py-3 text-sm">
+        <div role="alert" className="board flex shrink-0 items-start gap-2.5 px-3 py-2.5 text-sm sm:px-4 sm:py-3">
           <XCircle className="mt-0.5 size-4 shrink-0 text-destructive" />
           <div className="min-w-0">
             <div className="font-semibold text-destructive">The run failed before it finished.</div>
@@ -747,9 +767,15 @@ export function Run({ runId, active, summary, missing, headerSlot, onBack, onOpe
         </div>
       )}
 
-      <div className="flex min-h-0 flex-1 flex-col gap-3 lg:flex-row">
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3">
-          <section aria-label="Activity" className={cn("board flex min-h-[440px] flex-1 flex-col p-2 lg:min-h-0", panel !== "review" && "hidden")}>
+      {/*
+        Large screens lock the run to one viewport: activity left, findings right, both fill
+        the height and scroll inside. Below lg the two stack in the page's own scroll area,
+        so the wrapper must not be height-constrained — otherwise the left column collapses
+        and the stage paints over the findings panel.
+      */}
+      <div className="flex flex-col gap-2 sm:gap-3 lg:min-h-0 lg:flex-1 lg:flex-row">
+        <div className="flex min-w-0 flex-col gap-2 sm:gap-3 lg:min-h-0 lg:flex-1">
+          <section aria-label="Activity" className={cn("board flex h-[380px] shrink-0 flex-col p-2 sm:h-[460px] lg:h-auto lg:min-h-0 lg:shrink lg:flex-1", panel !== "review" && "hidden")}>
             <Activity
               runId={runId}
               selectedStep={selectedStep}
@@ -762,12 +788,12 @@ export function Run({ runId, active, summary, missing, headerSlot, onBack, onOpe
             />
           </section>
           {panel === "map" && (
-            <section aria-label="Map" className="board min-h-[440px] flex-1 overflow-hidden lg:min-h-0">
+            <section aria-label="Map" className="board min-h-[340px] flex-1 sm:min-h-[440px] lg:min-h-0 lg:overflow-hidden">
               <MapView runId={runId} finished={finished} findings={findings} onStep={inspectStep} onFinding={selectFinding} />
             </section>
           )}
           {panel === "degradation" && (
-            <section aria-label="Loops" className="board min-h-[440px] flex-1 overflow-hidden lg:min-h-0">
+            <section aria-label="Loops" className="board min-h-[340px] flex-1 sm:min-h-[440px] lg:min-h-0 lg:overflow-hidden">
               <LoopsView runId={runId} finished={finished} />
             </section>
           )}
@@ -788,7 +814,7 @@ export function Run({ runId, active, summary, missing, headerSlot, onBack, onOpe
           )}
         </div>
 
-        <aside aria-label="Findings and report" className="board flex min-h-[520px] w-full flex-col p-2 lg:min-h-0 lg:w-[380px] lg:shrink-0 xl:w-[420px]">
+        <aside aria-label="Findings and report" className="board flex h-[540px] w-full shrink-0 flex-col p-2 sm:h-[620px] lg:h-auto lg:min-h-0 lg:w-[392px] lg:shrink xl:w-[420px]">
           <RunPanel
             runId={runId}
             summary={summary}

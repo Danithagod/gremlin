@@ -76,20 +76,22 @@ export default function App() {
   const summary = summaryQuery.data ?? null;
   const summaryMissing = summaryQuery.isError;
 
-  // One locked screen: the window never scrolls. Long content scrolls inside its own panel.
+  // One locked screen on large displays: the window never scrolls. Long content scrolls
+  // inside its own panel. On smaller screens the shell stays fixed too; each view scrolls
+  // inside its main area, and the top bar gives the view controls their own row.
   return (
-    <div className="flex h-svh flex-col gap-3 overflow-hidden p-3">
-      <header className="board z-30 flex min-h-[52px] shrink-0 flex-wrap items-center gap-x-3 gap-y-2 py-1.5 pr-2 pl-3">
+    <div className="flex h-svh flex-col gap-2 overflow-hidden p-2 sm:gap-3 sm:p-3">
+      <header className="board z-30 flex min-h-[48px] shrink-0 flex-wrap items-center gap-x-2 gap-y-2 py-1.5 pr-2 pl-2.5 sm:min-h-[52px] sm:gap-x-3 sm:pl-3">
         <button
           onClick={() => setView({ kind: "launch" })}
-          className="gremlin-hover flex items-center gap-2.5 rounded-[10px] px-1 py-1 outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="gremlin-hover flex items-center gap-2 rounded-[10px] px-1 py-1 outline-none focus-visible:ring-2 focus-visible:ring-ring sm:gap-2.5"
           aria-label="Gremlin — back to launch"
         >
-          <GremlinMark className="size-[30px]" />
-          <span className="text-[18px] leading-none font-bold tracking-[-0.01em]">gremlin</span>
+          <GremlinMark className="size-[28px] sm:size-[30px]" />
+          <span className="text-[17px] leading-none font-bold tracking-[-0.01em] sm:text-[18px]">gremlin</span>
         </button>
 
-        <div ref={setHeaderSlot} className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-2">
+        <div ref={setHeaderSlot} className="order-3 flex min-w-0 basis-full flex-wrap items-center gap-x-1.5 gap-y-2 min-[360px]:gap-x-2 sm:order-none sm:flex-1 sm:basis-0 sm:gap-x-3">
           {view.kind === "launch" && <span className="hidden text-[14px] text-muted-foreground md:inline">exploratory tester for web apps</span>}
         </div>
 

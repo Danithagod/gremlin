@@ -69,7 +69,7 @@ function Gauge({ id, label, min, max, value, onChange }: { id: string; label: st
   return (
     <label
       htmlFor={id}
-      className="flex cursor-text flex-col gap-0.5 rounded-[10px] border-[1.5px] border-input bg-card px-3 py-2 transition-colors duration-150 focus-within:border-ring hover:border-ring"
+      className="flex cursor-text flex-col gap-0.5 rounded-[10px] border-[1.5px] border-input bg-card px-2.5 py-2 transition-colors duration-150 focus-within:border-ring hover:border-ring sm:px-3"
     >
       <span className="annotation">{label}</span>
       <Input
@@ -188,13 +188,13 @@ export function Launch({ onStarted, onOpenRun }: { onStarted: (run: RunSummary) 
 
   return (
     <main className="flex min-h-0 flex-1 flex-col overflow-y-auto lg:overflow-hidden">
-      <div className="grid gap-3 lg:h-full lg:grid-cols-[minmax(0,1fr)_380px]">
+      <div className="grid gap-2 sm:gap-3 lg:h-full lg:grid-cols-[minmax(0,1fr)_380px]">
         {/* The one thing to do here: point it at an app and release it. */}
-        <section className="board rise-in flex min-w-0 flex-col overflow-y-auto p-2" style={stagger(0)}>
-          <div className="m-auto flex w-full max-w-[620px] flex-col gap-7 px-4 py-10 sm:px-6">
+        <section className="board rise-in flex min-w-0 flex-col p-2 lg:overflow-y-auto" style={stagger(0)}>
+          <div className="m-auto flex w-full max-w-[620px] flex-col gap-5 px-3.5 py-6 sm:gap-7 sm:px-6 sm:py-10">
             <div className="flex flex-col gap-2.5">
-              <h1 className="text-[30px] leading-[1.08] font-medium text-balance uppercase sm:text-[36px]">Release a gremlin into your app</h1>
-              <p className="text-[15px] leading-relaxed text-muted-foreground">
+              <h1 className="text-[26px] leading-[1.08] font-medium text-balance uppercase sm:text-[32px] lg:text-[36px]">Release a gremlin into your app</h1>
+              <p className="text-[14px] leading-relaxed text-muted-foreground sm:text-[15px]">
                 It clicks through your app like a curious, slightly malicious user and brings back what broke, each problem replayed before you see
                 it.{" "}
                 {!firstTime && (
@@ -208,7 +208,7 @@ export function Launch({ onStarted, onOpenRun }: { onStarted: (run: RunSummary) 
                 )}
               </p>
               {showGuide && !firstTime && (
-                <div className="mt-2 rounded-[14px] bg-paper p-4">
+                <div className="mt-2 rounded-[14px] bg-paper p-3.5 sm:p-4">
                   <HowItWorks />
                 </div>
               )}
@@ -286,7 +286,7 @@ export function Launch({ onStarted, onOpenRun }: { onStarted: (run: RunSummary) 
               </div>
 
               {custom && (
-                <div className="flex flex-col gap-3 rounded-[14px] bg-paper p-3">
+                <div className="flex flex-col gap-3 rounded-[14px] bg-paper p-2.5 sm:p-3">
                   <div className="grid gap-2 sm:grid-cols-2">
                     {MODES.map((m) => {
                       const active = modes.includes(m.id);
@@ -298,7 +298,7 @@ export function Launch({ onStarted, onOpenRun }: { onStarted: (run: RunSummary) 
                           title={active && modes.length === 1 ? "At least one mode stays on" : undefined}
                           onClick={() => toggleMode(m.id)}
                           className={cn(
-                            "flex items-start gap-2.5 rounded-[12px] border-[1.5px] bg-card p-3 text-left outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring",
+                            "flex items-start gap-2.5 rounded-[12px] border-[1.5px] bg-card p-2.5 text-left outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring sm:p-3",
                             active ? "border-ring" : "border-transparent hover:border-input",
                           )}
                         >
@@ -320,14 +320,14 @@ export function Launch({ onStarted, onOpenRun }: { onStarted: (run: RunSummary) 
                       );
                     })}
                   </div>
-                  <div className="grid grid-cols-3 gap-2">
+                  <div className="grid grid-cols-3 gap-1.5 sm:gap-2">
                     <Gauge id="minutes" label="Minutes" min={1} max={60} value={minutes} onChange={(n) => { edited(); setMinutes(n); }} />
                     <Gauge id="steps" label="Steps" min={1} max={2000} value={steps} onChange={(n) => { edited(); setSteps(n); }} />
                     <Gauge id="calls" label="Model calls" min={0} max={1000} value={modelCalls} onChange={(n) => { edited(); setModelCalls(n); }} />
                   </div>
                   <label
                     htmlFor="auth"
-                    className="flex cursor-text flex-col gap-0.5 rounded-[10px] border-[1.5px] border-input bg-card px-3 py-2 transition-colors duration-150 focus-within:border-ring hover:border-ring"
+                    className="flex cursor-text flex-col gap-0.5 rounded-[10px] border-[1.5px] border-input bg-card px-2.5 py-2 transition-colors duration-150 focus-within:border-ring hover:border-ring sm:px-3"
                   >
                     <span className="annotation">
                       Signed-in session <span className="font-normal normal-case tracking-normal">(optional, for apps behind a login)</span>
@@ -384,9 +384,9 @@ export function Launch({ onStarted, onOpenRun }: { onStarted: (run: RunSummary) 
         </section>
 
         {/* Side column: run history, or on first use, how it works. */}
-        <section aria-label={firstTime ? "How it works" : "Run history"} className="board rise-in flex min-h-0 flex-col p-2 lg:h-full" style={stagger(1)}>
+        <section aria-label={firstTime ? "How it works" : "Run history"} className="board rise-in flex min-w-0 flex-col p-2 lg:h-full lg:min-h-0" style={stagger(1)}>
           {firstTime ? (
-            <div className="flex flex-col gap-5 p-4">
+            <div className="flex flex-col gap-5 p-3.5 sm:p-4">
               <div>
                 <h2 className="text-[17px] leading-none font-bold">How it works</h2>
                 <p className="mt-2 text-[13px] text-muted-foreground">
@@ -397,13 +397,13 @@ export function Launch({ onStarted, onOpenRun }: { onStarted: (run: RunSummary) 
             </div>
           ) : (
             <>
-              <div className="flex shrink-0 items-baseline justify-between gap-3 px-3 pt-3 pb-2.5">
+              <div className="flex shrink-0 items-baseline justify-between gap-3 px-2.5 pt-2.5 pb-2 sm:px-3 sm:pt-3 sm:pb-2.5">
                 <h2 className="text-[17px] leading-none font-bold">Run history</h2>
                 <span className="text-[12.5px] text-muted-foreground tabular-nums">
                   {runs.length} run{runs.length === 1 ? "" : "s"}
                 </span>
               </div>
-              <div className="min-h-0 flex-1 overflow-y-auto p-1">
+              <div className="min-h-0 flex-1 p-1 lg:overflow-y-auto">
                 <div className="flex flex-col gap-2">
                   {groups.map(([app, list]) => {
                     const open = expanded[app];

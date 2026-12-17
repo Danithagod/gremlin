@@ -32,7 +32,7 @@ function StatCard({
 }) {
   return (
     <div className="rounded-[20px] bg-card p-1 shadow-soft">
-      <div className="flex h-full flex-col rounded-[16px] bg-paper px-4 py-3.5">
+      <div className="flex h-full flex-col rounded-[16px] bg-paper px-3.5 py-3 sm:px-4 sm:py-3.5">
         <div className="flex items-center gap-2">
           <span
             className={cn(
@@ -42,13 +42,13 @@ function StatCard({
           >
             {icon}
           </span>
-          <span className="annotation truncate">{label}</span>
+          <span className="annotation line-clamp-2 leading-[1.2]">{label}</span>
         </div>
-        <div className="mt-3 truncate text-[32px] leading-none font-semibold tabular-nums" title={value}>
+        <div className="mt-2.5 truncate text-[26px] leading-none font-semibold tabular-nums sm:mt-3 sm:text-[32px]" title={value}>
           {value}
         </div>
         {sub && (
-          <div className="mt-2 truncate font-mono text-[10px] text-muted-foreground" title={sub}>
+          <div className="mt-2 line-clamp-2 font-mono text-[10px] leading-snug text-muted-foreground" title={sub}>
             {sub}
           </div>
         )}
@@ -104,9 +104,9 @@ export function Ledger({ runId, running, missing, headerSlot, onBack, onHome }: 
 
   if (missing) {
     return (
-      <main className="mx-auto flex min-h-0 w-full max-w-[1200px] flex-1 flex-col overflow-y-auto px-4 py-6 sm:px-6">
+      <main className="mx-auto flex min-h-0 w-full max-w-[1200px] flex-1 flex-col overflow-y-auto px-4 py-5 sm:px-6 sm:py-6 lg:px-8">
         <div className="flex flex-1 items-center justify-center">
-          <Card className="board max-w-md items-center gap-4 border-0 px-6 py-8 text-center">
+          <Card className="board max-w-md items-center gap-4 border-0 px-5 py-7 text-center sm:px-6 sm:py-8">
             <GremlinMark mood="sleep" className="size-14" />
             <div>
               <h1 className="text-[26px] leading-tight font-semibold">No ledger for this run.</h1>
@@ -126,17 +126,17 @@ export function Ledger({ runId, running, missing, headerSlot, onBack, onHome }: 
   return (
     // The ledger is a long table: it scrolls inside the locked window, the window does not.
     <main className="min-h-0 flex-1 overflow-y-auto">
-     <div className="mx-auto flex w-full max-w-[1200px] flex-col gap-6 px-4 py-6 sm:px-6">
+     <div className="mx-auto flex w-full max-w-[1200px] flex-col gap-4 px-4 py-5 sm:gap-6 sm:px-6 sm:py-6 lg:px-8">
       {portal}
-      <div className="rise-in flex items-start justify-between gap-6" style={stagger(1)}>
-        <div>
+      <div className="rise-in flex items-start justify-between gap-4 sm:gap-6" style={stagger(1)}>
+        <div className="min-w-0">
           <div className="annotation mb-2 flex items-center gap-1.5">
             <BookOpen className="size-3.5" /> Model ledger
           </div>
-          <h1 className="text-[32px] leading-[1.08] font-medium uppercase sm:text-[40px]">How the gremlin used the model</h1>
+          <h1 className="text-[26px] leading-[1.08] font-medium uppercase sm:text-[34px] lg:text-[40px]">How the gremlin used the model</h1>
           <p className="mt-2 max-w-[62ch] text-sm leading-relaxed text-muted-foreground">
             Every Brain request for run{" "}
-            <span className="rounded-[6px] bg-muted px-1.5 py-0.5 font-mono text-[11px] text-foreground">{runId}</span> — which
+            <span className="rounded-[6px] bg-muted px-1.5 py-0.5 font-mono text-[11px] text-foreground [overflow-wrap:anywhere]">{runId}</span> — which
             open model served it, how many tokens, how fast.
           </p>
         </div>
@@ -144,12 +144,12 @@ export function Ledger({ runId, running, missing, headerSlot, onBack, onHome }: 
       </div>
 
       {error && (
-        <div role="alert" className="rounded-[14px] border-[1.5px] border-destructive/40 bg-destructive/[0.06] px-4 py-3 text-sm text-destructive">
+        <div role="alert" className="rounded-[14px] border-[1.5px] border-destructive/40 bg-destructive/[0.06] px-3.5 py-2.5 text-sm text-destructive sm:px-4 sm:py-3">
           {error}
         </div>
       )}
 
-      <div className="rise-in grid gap-3 sm:grid-cols-2 lg:grid-cols-5" style={stagger(2)}>
+      <div className="rise-in grid grid-cols-2 gap-2.5 sm:grid-cols-3 sm:gap-3 lg:grid-cols-5" style={stagger(2)}>
         <StatCard icon={<Sparkles className="size-3.5" />} value={String(stats.total)} label="model calls" sub="Requests sent to providers" accent />
         <StatCard
           icon={<Gauge className="size-3.5" />}
@@ -179,7 +179,7 @@ export function Ledger({ runId, running, missing, headerSlot, onBack, onHome }: 
 
       {calls.length === 0 && live ? <p role="status">Waiting for model calls…</p> : calls.length === 0 ? (
         <Card className="board rise-in border-[1.5px] border-dashed border-border py-0" style={stagger(3)}>
-          <div className="flex flex-col gap-5 p-6 sm:flex-row sm:items-start">
+          <div className="flex flex-col gap-4 p-4 sm:flex-row sm:items-start sm:gap-5 sm:p-6">
             <GremlinMark mood="sleep" className="size-14 shrink-0" />
             <div className="min-w-0 flex-1">
               <CardHeader className="p-0">
@@ -207,7 +207,7 @@ export function Ledger({ runId, running, missing, headerSlot, onBack, onHome }: 
       ) : (
         <>
           {stats.byModel.length > 0 && (
-            <div className="board rise-in p-4" style={stagger(3)}>
+            <div className="board rise-in p-3.5 sm:p-4" style={stagger(3)}>
               <div className="annotation mb-2 flex items-center justify-between gap-3">
                 <span>which model served the calls</span>
                 <span className="tabular-nums">{stats.total} calls</span>
@@ -237,7 +237,7 @@ export function Ledger({ runId, running, missing, headerSlot, onBack, onHome }: 
           )}
           <Card className="board rise-in gap-0 overflow-hidden border-0 py-0" style={stagger(4)}>
             <div className="overflow-x-auto">
-              <Table>
+              <Table className="min-w-[720px]">
                 <TableHeader>
                   <TableRow className="border-b-2 border-foreground/10 bg-muted/50 hover:bg-muted/50">
                     <TableHead className="annotation h-9">task</TableHead>

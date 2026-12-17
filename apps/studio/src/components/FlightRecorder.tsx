@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { FindingView, MetricSample, SignalView, StepView } from "@/types";
 import { cn } from "@/lib/utils";
 
@@ -30,6 +30,18 @@ function fmtMs(ms: number): string {
 export function FlightRecorder({ steps, signals, findings, samples, onFinding, selected, onSelect, emptyText }: Props) {
   const [hover, setHover] = useState<number | null>(null);
   const area = useRef<HTMLDivElement>(null);
+  const tagRow = useRef<HTMLDivElement>(null);
+  const [rowW, setRowW] = useState(0);
+  // Tag spacing is measured in pixels, so tags stay apart on narrow screens too.
+  useEffect(() => {
+    const el = tagRow.current;
+    if (!el) return;
+    const measure = () => setRowW(el.clientWidth);
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [steps.length]);
   const n = Math.max(steps.length, 1);
   const W = n * UNIT;
 
@@ -65,13 +77,14 @@ export function FlightRecorder({ steps, signals, findings, samples, onFinding, s
       return ((idx + 0.5) / n) * 100;
     };
     const ordered = findings.map((f) => ({ f, left: at(f) })).sort((a, b) => a.left - b.left);
+    const gap = rowW > 0 ? (28 / rowW) * 100 : 3.4;
     let last = -Infinity;
     return ordered.map(({ f, left }) => {
-      const placed = Math.max(left, last + 3.4);
+      const placed = Math.max(left, last + gap);
       last = placed;
       return { f, left: Math.min(placed, 98) };
     });
-  }, [findings, steps, n]);
+  }, [findings, steps, n, rowW]);
 
   const sel = selected < 0 || selected >= steps.length ? steps.length - 1 : selected;
   const shown = hover ?? sel;
@@ -96,17 +109,17 @@ export function FlightRecorder({ steps, signals, findings, samples, onFinding, s
     <div className="flex h-full flex-col px-3 pt-2 pb-1.5 select-none">
       {/* One line of text, in the interface font: the scale, and the step under the playhead. */}
       <div className="flex h-4 items-center gap-3 text-[11.5px] leading-none text-muted-foreground tabular-nums">
-        <span>
-          Step time <span className="text-foreground/80">· tallest {fmtMs(cap)}</span>
+        <span className="shrink-0 whitespace-nowrap">
+          <span className="hidden sm:inline">Step time · </span>tallest <span className="text-foreground/80">{fmtMs(cap)}</span>
         </span>
         {traces.length > 0 && (
-          <span className="hidden items-center gap-3 md:inline-flex">
+          <span className="hidden shrink-0 items-center gap-3 whitespace-nowrap md:inline-flex">
             <span className="inline-flex items-center gap-1"><span className="h-0.5 w-3 rounded bg-[var(--blueprint)]" /> heap</span>
             <span className="inline-flex items-center gap-1"><span className="h-0.5 w-3 rounded bg-warning" /> DOM nodes</span>
           </span>
         )}
         {shownStep && (
-          <span className="ml-auto min-w-0 truncate">
+          <span className="ml-auto min-w-0 truncate whitespace-nowrap">
             <span className="font-semibold text-foreground">Step {shown + 1}</span>
             <span> of {steps.length} · </span>
             <span className="text-foreground/80">{shownStep.actionLabel}</span>
@@ -175,7 +188,7 @@ export function FlightRecorder({ steps, signals, findings, samples, onFinding, s
       </div>
 
       {/* Findings hang below, as small tags; click one to open it. */}
-      <div className="relative mt-1 h-[18px]">
+      <div ref={tagRow} className="relative mt-1 h-[18px]">
         {tags.map(({ f, left }) => {
           const cleared = f.verdict?.decision === "not-a-bug";
           const confirmed = f.verdict?.decision === "bug" || f.status === "confirmed";

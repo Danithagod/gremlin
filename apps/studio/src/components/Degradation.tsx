@@ -59,14 +59,14 @@ export function Degradation({ samples, finished }: { samples: MetricSample[]; fi
   const loops = [...new Set(samples.map((s) => s.loopId))];
   const loop = selected ?? loops.at(-1);
   if (!loop) return (
-    <p className="p-8 text-center text-sm text-muted-foreground">
+    <p className="p-6 text-center text-sm text-muted-foreground sm:p-8">
       {finished ? "No soak samples were recorded. Enable Soak and Explore together to measure repeated actions." :
         "Waiting for a repeated journey. Measurements appear here during Soak."}
     </p>
   );
   const rows = samples.filter((s) => s.loopId === loop);
   return (
-    <section className="space-y-3 p-4">
+    <section className="h-full space-y-3 overflow-y-auto p-3.5 sm:p-4">
       <div className="flex flex-wrap items-center gap-2">
         <h2 className="mr-1 text-[17px] font-bold">Loops</h2>
         {loops.map((id) => (
@@ -75,7 +75,7 @@ export function Degradation({ samples, finished }: { samples: MetricSample[]; fi
             {id}
           </button>
         ))}
-        <span className="ml-auto text-xs text-muted-foreground">Dashed line shows the fitted trend. Drift requires R² above 0.8.</span>
+        <span className="ml-auto text-[11.5px] text-muted-foreground sm:text-xs">Dashed line shows the fitted trend. Drift requires R² above 0.8.</span>
       </div>
       <div className="grid gap-3 md:grid-cols-2">
         {metrics.map((metric) => <Series key={metric.key} metric={metric} samples={rows} />)}

@@ -79,12 +79,12 @@ export function Stage({ runId, step, finding, showBefore, onToggle, emptyHint, t
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-2 pt-1 pb-2.5">
+      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-2 px-1.5 pt-1 pb-2.5 sm:gap-x-3 sm:px-2">
         <span className="annotation flex items-center gap-1.5 text-foreground">
           <span className={cn("size-2 rounded-full", live ? "blink-dot bg-destructive" : finding ? "bg-destructive" : "bg-stone/50")} />
           {live ? "Live" : finding ? "Finding" : "Step"}
         </span>
-        <span className="min-w-0 flex-1 truncate text-[15px] font-semibold" title={heading}>{heading}</span>
+        <span className="min-w-[110px] flex-1 truncate text-[14px] font-semibold sm:min-w-[160px] sm:text-[15px]" title={heading}>{heading}</span>
         {step && !finding && (
           <span className="hidden font-mono text-[11.5px] text-muted-foreground tabular-nums lg:inline">
             {step.durationMs} ms · settle {step.settleMs} ms
@@ -109,25 +109,25 @@ export function Stage({ runId, step, finding, showBefore, onToggle, emptyHint, t
       </div>
 
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-[14px] border-[1.5px] border-border bg-paper">
-        <div className="flex items-center gap-2 bg-muted px-3 py-2">
-          <span aria-hidden className="size-2.5 rounded-full bg-input" />
-          <span aria-hidden className="size-2.5 rounded-full bg-input" />
-          <span className="ml-1 min-w-0 max-w-[460px] flex-1 truncate rounded-[8px] bg-card px-2.5 py-1 font-mono text-[12px] text-muted-foreground">
+        <div className="flex items-center gap-2 bg-muted px-2.5 py-2 sm:px-3">
+          <span aria-hidden className="size-2.5 shrink-0 rounded-full bg-input" />
+          <span aria-hidden className="size-2.5 shrink-0 rounded-full bg-input" />
+          <span className="ml-1 min-w-0 max-w-[460px] flex-1 truncate rounded-[8px] bg-card px-2.5 py-1 font-mono text-[11.5px] text-muted-foreground sm:text-[12px]">
             {url || "about:blank"}
           </span>
           <span className="ml-auto hidden font-mono text-[11.5px] text-muted-foreground sm:inline">Space flips before/after</span>
         </div>
 
-        <div className="stage-bg relative flex min-h-[200px] flex-1 items-center justify-center overflow-hidden p-4">
-          {streaming && <LiveScreen runId={runId} onEnd={() => setStreamEnded(true)} onReady={() => setStreamReady(true)} className="absolute inset-4" />}
+        <div className="stage-bg relative flex min-h-[180px] flex-1 items-center justify-center overflow-hidden p-2.5 sm:min-h-[200px] sm:p-4">
+          {streaming && <LiveScreen runId={runId} onEnd={() => setStreamEnded(true)} onReady={() => setStreamReady(true)} className="absolute inset-2.5 sm:inset-4" />}
           {streamShown ? null : loaded.shown && !loaded.failed ? (
             // A fixed frame: screenshots of different sizes are fitted inside it, so the
             // stage does not jump between steps.
-            <img src={loaded.shown} alt={caption} className="absolute inset-4 h-[calc(100%-2rem)] w-[calc(100%-2rem)] object-contain" />
+            <img src={loaded.shown} alt={caption} className="absolute inset-2.5 h-[calc(100%-1.25rem)] w-[calc(100%-1.25rem)] object-contain sm:inset-4 sm:h-[calc(100%-2rem)] sm:w-[calc(100%-2rem)]" />
           ) : shot && !loaded.failed ? (
             <span className="sr-only">Loading the screenshot</span>
           ) : (
-            <div className="flex max-w-xs flex-col items-center gap-3 text-center text-muted-foreground">
+            <div className="flex max-w-xs flex-col items-center gap-3 px-3 text-center text-muted-foreground">
               {finding ? <Icon name="step" className="size-8 text-stone" /> : <GremlinMark mood="sleep" className="size-11" />}
               <p className="text-[13px] leading-relaxed">
                 {finding
@@ -140,7 +140,7 @@ export function Stage({ runId, step, finding, showBefore, onToggle, emptyHint, t
           )}
 
           {live && step && (
-            <div className="absolute top-3 left-1/2 flex max-w-[80%] -translate-x-1/2 items-center gap-2.5 rounded-[14px] bg-ink py-1.5 pr-3.5 pl-1.5 text-[13px] text-paper shadow-lift dark:bg-[#1d1c25] dark:text-foreground">
+            <div className="absolute top-2.5 left-1/2 flex max-w-[calc(100%-1.25rem)] -translate-x-1/2 items-center gap-2.5 rounded-[14px] bg-ink py-1.5 pr-3.5 pl-1.5 text-[13px] text-paper shadow-lift sm:top-3 sm:max-w-[80%] dark:bg-[#1d1c25] dark:text-foreground">
               <span className="flex size-6 shrink-0 items-center justify-center rounded-[8px] bg-primer text-[#2a2826]">
                 <Icon name="live" className="size-4" />
               </span>
@@ -149,7 +149,7 @@ export function Stage({ runId, step, finding, showBefore, onToggle, emptyHint, t
           )}
 
           {lines.length > 0 && (
-            <div className="absolute bottom-3 left-3 hidden w-[340px] max-w-[calc(100%-24px)] flex-col gap-1 rounded-[14px] border-[1.5px] border-border bg-card/95 px-3.5 py-3 shadow-soft md:flex">
+            <div className="absolute bottom-2.5 left-2.5 hidden w-[340px] max-w-[calc(100%-1.25rem)] flex-col gap-1 rounded-[14px] border-[1.5px] border-border bg-card/95 px-3.5 py-3 shadow-soft sm:bottom-3 sm:left-3 md:flex">
               <span className="annotation">Agent</span>
               {lines.map((line, i) => {
                 const latest = i === lines.length - 1;

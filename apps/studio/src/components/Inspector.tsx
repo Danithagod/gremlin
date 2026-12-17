@@ -98,13 +98,13 @@ export function Inspector({ runId, draft, onEdit, step, finding, signals, logs, 
     const stampedAt = finding.verdict ? new Date(finding.verdict.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : null;
     return (
       <div className="flex h-full min-h-0 flex-col">
-        <div className="flex items-center justify-between gap-2 border-b-[1.5px] border-border px-4 py-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b-[1.5px] border-border px-3 py-2.5 sm:px-4">
           <div className="flex min-w-0 items-center gap-2.5">
-                        <span className="truncate rounded-[8px] bg-muted px-2 py-1 font-mono text-[11px] font-medium text-foreground">
+            <span className="truncate rounded-[8px] bg-muted px-2 py-1 font-mono text-[11px] font-medium text-foreground">
               {finding.id}
             </span>
           </div>
-          <div className="flex shrink-0 items-center gap-1.5">
+          <div className="flex shrink-0 flex-wrap items-center gap-1.5">
             <Badge variant="outline" className={cn("rounded-md font-mono text-[10px] tracking-wide uppercase", severityClass(finding.severity))}>
               {finding.severity}
             </Badge>
@@ -115,7 +115,7 @@ export function Inspector({ runId, draft, onEdit, step, finding, signals, logs, 
         </div>
 
         <ScrollArea className="min-h-0 flex-1">
-          <div className="space-y-4 p-4">
+          <div className="space-y-4 p-3 sm:p-4">
             <div>
               <h3 className="text-[16px] leading-snug font-semibold [overflow-wrap:anywhere]">{finding.title}</h3>
               <p className="annotation mt-1.5">
@@ -225,12 +225,12 @@ export function Inspector({ runId, draft, onEdit, step, finding, signals, logs, 
                   Ignore similar findings when I clear this
                 </label>
               </div>
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                 <Button
                   size="sm"
                   variant="outline"
                   className={cn(
-                    "h-10 justify-start gap-1.5 rounded-[12px] border-[1.5px] px-3 text-[13px] font-medium shadow-none transition-all duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] active:translate-y-px",
+                    "h-10 justify-start gap-1.5 rounded-[12px] border-[1.5px] px-2.5 text-[12.5px] font-medium shadow-none transition-all duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] active:translate-y-px xl:px-3 xl:text-[13px]",
                     decided === "bug"
                       ? "border-destructive bg-destructive text-destructive-foreground hover:bg-destructive/90 hover:text-destructive-foreground"
                       : "border-input bg-paper hover:border-ring hover:bg-card",
@@ -243,7 +243,7 @@ export function Inspector({ runId, draft, onEdit, step, finding, signals, logs, 
                   size="sm"
                   variant="outline"
                   className={cn(
-                    "h-10 justify-start gap-1.5 rounded-[12px] border-[1.5px] px-3 text-[13px] font-medium shadow-none transition-all duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] active:translate-y-px",
+                    "h-10 justify-start gap-1.5 rounded-[12px] border-[1.5px] px-2.5 text-[12.5px] font-medium shadow-none transition-all duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] active:translate-y-px xl:px-3 xl:text-[13px]",
                     decided === "not-a-bug"
                       ? "border-primary bg-primary text-primary-foreground hover:bg-primary/90 hover:text-primary-foreground"
                       : "border-input bg-paper hover:border-ring hover:bg-card",
@@ -256,7 +256,7 @@ export function Inspector({ runId, draft, onEdit, step, finding, signals, logs, 
                   size="sm"
                   variant="outline"
                   className={cn(
-                    "h-10 justify-start gap-1.5 rounded-[12px] border-[1.5px] px-3 text-[13px] font-medium shadow-none transition-all duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] active:translate-y-px",
+                    "h-10 justify-start gap-1.5 rounded-[12px] border-[1.5px] px-2.5 text-[12.5px] font-medium shadow-none transition-all duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] active:translate-y-px xl:px-3 xl:text-[13px]",
                     decided === "duplicate"
                       ? "border-foreground bg-foreground text-background hover:bg-foreground/90 hover:text-background dark:border-foreground dark:bg-foreground dark:text-background dark:hover:bg-foreground/90 dark:hover:text-background"
                       : "border-input bg-paper hover:border-ring hover:bg-card",
@@ -269,7 +269,7 @@ export function Inspector({ runId, draft, onEdit, step, finding, signals, logs, 
                   size="sm"
                   variant="outline"
                   className={cn(
-                    "h-10 justify-start gap-1.5 rounded-[12px] border-[1.5px] px-3 text-[13px] font-medium shadow-none transition-all duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] active:translate-y-px",
+                    "h-10 justify-start gap-1.5 rounded-[12px] border-[1.5px] px-2.5 text-[12.5px] font-medium shadow-none transition-all duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] active:translate-y-px xl:px-3 xl:text-[13px]",
                     decided === "needs-info"
                       ? "border-foreground bg-foreground text-background hover:bg-foreground/90 hover:text-background dark:border-foreground dark:bg-foreground dark:text-background dark:hover:bg-foreground/90 dark:hover:text-background"
                       : "border-input bg-paper hover:border-ring hover:bg-card",
@@ -280,7 +280,7 @@ export function Inspector({ runId, draft, onEdit, step, finding, signals, logs, 
                 </Button>
               </div>
 
-              <div className="mt-3 flex items-center gap-2">
+              <div className="mt-3 flex flex-wrap items-center gap-2">
                 <Button
                   size="sm"
                   variant="secondary"
@@ -290,7 +290,7 @@ export function Inspector({ runId, draft, onEdit, step, finding, signals, logs, 
                 >
                   <RotateCw /> Replay reproduction <kbd className="keycap ml-1.5">R</kbd>
                 </Button>
-                {replayState && <span className="truncate font-mono text-[11px] text-muted-foreground">{replayState}</span>}
+                {replayState && <span className="min-w-0 truncate font-mono text-[11px] text-muted-foreground">{replayState}</span>}
               </div>
             </div>
 
@@ -351,7 +351,7 @@ export function Inspector({ runId, draft, onEdit, step, finding, signals, logs, 
       ) : (
         <>
           {/* The action once, then its facts on one line. */}
-          <div className="px-4 pt-4 pb-3">
+          <div className="px-3 pt-3 pb-3 sm:px-4 sm:pt-4">
             <h3 className="text-[15px] leading-snug font-semibold [overflow-wrap:anywhere]">{step.actionLabel}</h3>
             <p className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[12.5px] text-muted-foreground tabular-nums">
               <span title="Screen before and after">
@@ -373,7 +373,7 @@ export function Inspector({ runId, draft, onEdit, step, finding, signals, logs, 
               <TabsTrigger value="log" className="px-1.5 text-xs">Log</TabsTrigger>
             </TabsList>
             <ScrollArea className="min-h-0 flex-1">
-              <div className="p-4">
+              <div className="p-3 sm:p-4">
                 <TabsContent value="signals" className="mt-0">
                   {stepSignals.length === 0 ? (
                     <p className="text-[13px] text-muted-foreground">No signals on this step. A quiet step is a good step.</p>
@@ -388,7 +388,7 @@ export function Inspector({ runId, draft, onEdit, step, finding, signals, logs, 
                   </pre>
                 </TabsContent>
                 <TabsContent value="timing" className="mt-0">
-                  <dl className="grid grid-cols-3 gap-2">
+                  <dl className="grid grid-cols-1 gap-2 sm:grid-cols-3">
                     {[
                       { label: "slowest input", value: step.interactionMs == null ? "—" : `${step.interactionMs} ms`, hint: step.interactionMs == null ? "none observed" : "worst event" },
                       { label: "step total", value: `${step.durationMs} ms`, hint: "wall clock" },

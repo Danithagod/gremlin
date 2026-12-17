@@ -85,14 +85,14 @@ export function RunMap({ runId, finished, surfaces, steps, findings, onStep, onF
   }, [saved, surfaces, findings, steps]);
 
   const active = graph.points.find((node) => node.id === selected) ?? graph.points[0];
-  if (!active) return <p className="p-6 text-muted-foreground">The map fills in when Gremlin discovers screens.</p>;
+  if (!active) return <p className="p-5 text-sm text-muted-foreground sm:p-6">The map fills in when Gremlin discovers screens.</p>;
   const entry = steps.find((s) => s.afterSurfaceId === active.id && s.screenshotAfter);
   const shot = entry?.screenshotAfter ?? steps.find((s) => s.surfaceId === active.id)?.screenshotBefore;
   const actions = new Map(graph.edges.filter((edge) => edge.from === active.id).map((edge) => [edge.actionLabel + edge.to, edge]));
 
   return (
-    <div className="grid min-h-[360px] gap-0 lg:h-[max(390px,calc(100svh_-_420px))] lg:grid-cols-[minmax(0,1fr)_340px]">
-      <div className="min-w-0 overflow-auto bg-paper" style={{
+    <div className="grid min-h-[340px] gap-0 lg:h-full lg:min-h-0 lg:grid-cols-[minmax(0,1fr)_340px] lg:grid-rows-[minmax(0,1fr)]">
+      <div className="h-[320px] min-w-0 overflow-auto bg-paper sm:h-[380px] lg:h-auto" style={{
         backgroundImage: "radial-gradient(color-mix(in oklch,var(--stone) 22%, transparent) 1px, transparent 1px)",
         backgroundSize: "16px 16px",
       }}>
@@ -124,7 +124,7 @@ export function RunMap({ runId, finished, surfaces, steps, findings, onStep, onF
           ))}
         </div>
       </div>
-      <aside className="space-y-3 overflow-y-auto border-l p-4">
+      <aside className="min-w-0 space-y-3 border-t p-3.5 sm:p-4 lg:overflow-y-auto lg:border-t-0 lg:border-l">
         <div>
           <h3 className="text-[20px] font-semibold [overflow-wrap:anywhere]">{active.id} · {screenName(active)}</h3>
           <p className="font-mono text-[11px] text-muted-foreground [overflow-wrap:anywhere]">{active.url}</p>

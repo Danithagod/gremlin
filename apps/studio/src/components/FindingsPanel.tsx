@@ -85,13 +85,22 @@ export function FindingsPanel({ findings, selectedId, tab, onTab, onVisible, onS
   useEffect(() => onVisible(rows), [onVisible, rows]);
 
   const selectedRow = useRef<HTMLButtonElement>(null);
+  const listRows = useRef<HTMLDivElement>(null);
+  // Keep the selected row visible inside the list's own scroll area only. scrollIntoView
+  // would also scroll ancestor containers, which on stacked screens jumps past the stage.
   useEffect(() => {
-    selectedRow.current?.scrollIntoView({ block: "nearest" });
+    const row = selectedRow.current;
+    const viewport = listRows.current?.closest('[data-slot="scroll-area-viewport"]') as HTMLElement | null;
+    if (!row || !viewport) return;
+    const rowBox = row.getBoundingClientRect();
+    const viewBox = viewport.getBoundingClientRect();
+    if (rowBox.top < viewBox.top) viewport.scrollTop += rowBox.top - viewBox.top - 8;
+    else if (rowBox.bottom > viewBox.bottom) viewport.scrollTop += rowBox.bottom - viewBox.bottom + 8;
   }, [selectedId, tab]);
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div role="tablist" aria-label="Findings" className="segmented grid grid-cols-5">
+      <div role="tablist" aria-label="Findings" className="segmented grid shrink-0 grid-cols-5">
         {TABS.map((t) => {
           const count = t.id === "report" ? null : t.id === "design" ? design.filter((d) => d.basis === "measured").length : counts[t.id];
           return (
@@ -104,14 +113,13 @@ export function FindingsPanel({ findings, selectedId, tab, onTab, onVisible, onS
                 onCloseDetail();
                 onTab(t.id);
               }}
-              className="flex h-9 min-w-0 items-center justify-center gap-1.5 rounded-[10px] text-[13px] font-medium outline-none hover:bg-card/60 focus-visible:ring-2 focus-visible:ring-ring"
+              className="flex h-9 min-w-0 items-center justify-center gap-0.5 rounded-[10px] px-0 text-[12px] font-medium outline-none hover:bg-card/60 focus-visible:ring-2 focus-visible:ring-ring sm:gap-1 sm:px-0.5 sm:text-[12.5px] xl:gap-1.5 xl:text-[13px]"
             >
-              <Icon name={t.icon} className="hidden size-4 xl:block" />
               <span className="truncate">{t.label}</span>
               {count != null && (
                 <span
                   className={cn(
-                    "min-w-[18px] rounded-full px-1.5 text-[11px] leading-[17px] font-bold tabular-nums",
+                    "hidden min-w-[15px] shrink-0 rounded-full px-1 text-[10px] leading-4 font-bold tabular-nums min-[360px]:inline sm:text-[10.5px]",
                     t.id === "bugs" && count > 0 ? "bg-destructive text-destructive-foreground" : "bg-oat text-foreground",
                   )}
                 >
@@ -129,11 +137,11 @@ export function FindingsPanel({ findings, selectedId, tab, onTab, onVisible, onS
             <button
               type="button"
               onClick={onCloseDetail}
-              className="flex h-8 items-center gap-1 rounded-[10px] border-[1.5px] border-input bg-card px-2 text-[13px] outline-none hover:border-ring focus-visible:ring-2 focus-visible:ring-ring"
+              className="flex h-8 shrink-0 items-center gap-1 rounded-[10px] border-[1.5px] border-input bg-card px-2 text-[13px] outline-none hover:border-ring focus-visible:ring-2 focus-visible:ring-ring"
             >
               <Icon name="back" className="size-4" /> Back
             </button>
-            <span className="truncate font-mono text-[12px] text-muted-foreground">{detailTitle}</span>
+            <span className="min-w-0 truncate font-mono text-[12px] text-muted-foreground">{detailTitle}</span>
           </div>
           <div className="min-h-0 flex-1 overflow-hidden rounded-[14px] border-[1.5px] border-border">{detail}</div>
         </div>
@@ -143,10 +151,10 @@ export function FindingsPanel({ findings, selectedId, tab, onTab, onVisible, onS
         <DesignList runId={runId} issues={design} />
       ) : (
         <>
-          <div className="flex items-center gap-2 px-1 pt-3 pb-2">
-            <span className="min-w-0 flex-1 text-[12px] text-muted-foreground">{NOTES[tab]}</span>
+          <div className="flex items-center gap-2 px-1 pt-2.5 pb-2 sm:pt-3">
+            <span className="min-w-0 flex-1 text-[12px] leading-snug text-muted-foreground">{NOTES[tab]}</span>
             <Select value={severity} onValueChange={setSeverity}>
-              <SelectTrigger size="sm" className="h-8 w-[118px] rounded-[10px] border-[1.5px] text-xs shadow-none" aria-label="Filter by severity">
+              <SelectTrigger size="sm" className="h-8 w-[118px] shrink-0 rounded-[10px] border-[1.5px] text-xs shadow-none" aria-label="Filter by severity">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -159,7 +167,7 @@ export function FindingsPanel({ findings, selectedId, tab, onTab, onVisible, onS
             </Select>
           </div>
           <ScrollArea className="min-h-0 flex-1">
-            <div className="flex flex-col gap-2 p-1">
+            <div ref={listRows} className="flex flex-col gap-2 p-1">
               {rows.length === 0 && (
                 <div className="flex flex-col items-center gap-2.5 rounded-[14px] border-[1.5px] border-dashed border-border px-4 py-8 text-center">
                   <GremlinMark mood="sleep" className="size-9" />
@@ -228,7 +236,7 @@ function DesignList({ runId, issues }: { runId: string; issues: DesignIssueView[
   const [open, setOpen] = useState<string | null>(null);
   return (
     <>
-      <div className="px-1 pt-3 pb-2 text-[12px] text-muted-foreground">Measured on the rendered page, then judged by the model</div>
+      <div className="px-1 pt-2.5 pb-2 text-[12px] text-muted-foreground sm:pt-3">Measured on the rendered page, then judged by the model</div>
       <ScrollArea className="min-h-0 flex-1">
         <div className="flex flex-col gap-2 p-1">
           {measured.length === 0 && (
@@ -252,9 +260,9 @@ function DesignList({ runId, issues }: { runId: string; issues: DesignIssueView[
                   className="flex w-full flex-col items-start gap-1.5 rounded-[14px] p-3 text-left outline-none hover:bg-paper focus-visible:ring-2 focus-visible:ring-ring"
                 >
                   <span className="flex w-full items-center gap-2">
-                    <span className={cn("rounded-[6px] px-2 py-0.5 text-[11px] font-bold tracking-[0.02em] uppercase", DESIGN_TAG[d.severity])}>{d.severity}</span>
-                    <span className="font-mono text-[11px] text-muted-foreground">{d.id}</span>
-                    <span className="ml-auto truncate font-mono text-[11px] text-muted-foreground">{d.viewports.join(" · ")}</span>
+                    <span className={cn("shrink-0 rounded-[6px] px-2 py-0.5 text-[11px] font-bold tracking-[0.02em] uppercase", DESIGN_TAG[d.severity])}>{d.severity}</span>
+                    <span className="shrink-0 font-mono text-[11px] text-muted-foreground">{d.id}</span>
+                    <span className="ml-auto min-w-0 truncate font-mono text-[11px] text-muted-foreground">{d.viewports.join(" · ")}</span>
                   </span>
                   <span className="line-clamp-2 text-[14.5px] leading-snug font-semibold [overflow-wrap:anywhere]">{d.title}</span>
                   <span className="text-[12px] text-muted-foreground">

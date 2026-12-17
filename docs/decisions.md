@@ -1496,3 +1496,30 @@ Checks: 148 tests (one browser test flaked under full-suite load and passed alon
 shop eval (`--brain off --bugs b`): 6/14, same misses as before (B01–B04, B07–B09, B11).
 P-006 re-checked on the run's saved snapshots: 3 rows and true on /docs/theming, not
 applied on /docs/getting-started or /docs/examples.
+
+## 17 Dec 2026 (evening): Studio responsiveness pass
+
+Studio now works from 320 px phones to wide desktops with one padding rhythm:
+shell `p-2 sm:p-3` and `gap-2 sm:gap-3`; boards stay `p-2`; inner panels `p-3 sm:p-4`;
+page containers `px-4 py-5 sm:px-6 sm:py-6 lg:px-8`.
+
+- **Breakpoints.** Small (<640): one column, the view controls get their own full-width row
+  under the logo; Run/Map/Loops/Ledger and Stop/Export are icon-only with aria-labels and
+  titles; the status pill shows the short state ("Complete") without the budget. Medium
+  (640–1023): same controls inline, run view stacks stage → recorder → findings in the
+  page's scroll area with bounded panel heights. Large (≥1024): the locked two-column run
+  view (findings panel 392 px at lg, 420 px at xl).
+- **Fixed bugs found on the way.** On stacked layouts the height-constrained flex wrapper
+  collapsed the left column and the stage painted over the findings panel; FindingsPanel's
+  `scrollIntoView` scrolled the page past the stage on open (now scrolls its own list only);
+  the findings tabs truncated labels even on desktop (icons removed, responsive counts, badges
+  hidden under 360 px); the recorder legend/heap line and stage heading squeezed or wrapped
+  at 1024 (legend appears at xl, heap at 1360 px, heading has a minimum width so the toolbar
+  wraps as a unit); recorder finding tags used percentage spacing and overlapped on narrow
+  widths (now measured in pixels with a ResizeObserver); RunMap's fixed viewport-height
+  formula could clip on short windows (now fills its panel); Degradation/Loops scroll inside
+  their panel; ledger run id wraps; stat labels wrap to two lines instead of truncating.
+- **Verified** at 320, 360, 667×375, 768, 1024, 1280, 1440 in light mode: no document
+  overflow, no element spilling the viewport, no overlap, no auto-scroll on open, no cut tab
+  or header labels, inspector verdict buttons fit at every width. Screenshots/diagnostics
+  were run against the built Studio served by `gremlin studio`; `apps/studio` tests pass.
