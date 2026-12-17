@@ -19,12 +19,12 @@ export function tabOf(f: FindingView): Exclude<PanelTab, "report" | "design"> {
   return f.status === "confirmed" ? "bugs" : "review";
 }
 
-const TABS: { id: PanelTab; label: string; icon: "bug" | "review" | "cleared" | "design" | "report" }[] = [
-  { id: "bugs", label: "Bugs", icon: "bug" },
-  { id: "review", label: "Review", icon: "review" },
-  { id: "cleared", label: "Cleared", icon: "cleared" },
-  { id: "design", label: "Design", icon: "design" },
-  { id: "report", label: "Report", icon: "report" },
+const TABS: { id: PanelTab; label: string }[] = [
+  { id: "bugs", label: "Bugs" },
+  { id: "review", label: "Review" },
+  { id: "cleared", label: "Cleared" },
+  { id: "design", label: "Design" },
+  { id: "report", label: "Report" },
 ];
 
 const NOTES: Record<Exclude<PanelTab, "report" | "design">, string> = {
@@ -86,6 +86,7 @@ export function FindingsPanel({ findings, selectedId, tab, onTab, onVisible, onS
 
   const selectedRow = useRef<HTMLButtonElement>(null);
   const listRows = useRef<HTMLDivElement>(null);
+  const detailOpen = detail != null;
   // Keep the selected row visible inside the list's own scroll area only. scrollIntoView
   // would also scroll ancestor containers, which on stacked screens jumps past the stage.
   useEffect(() => {
@@ -96,7 +97,7 @@ export function FindingsPanel({ findings, selectedId, tab, onTab, onVisible, onS
     const viewBox = viewport.getBoundingClientRect();
     if (rowBox.top < viewBox.top) viewport.scrollTop += rowBox.top - viewBox.top - 8;
     else if (rowBox.bottom > viewBox.bottom) viewport.scrollTop += rowBox.bottom - viewBox.bottom + 8;
-  }, [selectedId, tab]);
+  }, [selectedId, tab, detailOpen]);
 
   return (
     <div className="flex h-full min-h-0 flex-col">

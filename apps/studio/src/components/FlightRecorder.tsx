@@ -70,20 +70,27 @@ export function FlightRecorder({ steps, signals, findings, samples, onFinding, s
     return out;
   }, [samples]);
 
-  // Finding tags on one row, nudged right so they never overlap.
+  // Finding tags on one row, nudged right so they never overlap. Positions are in pixels
+  // inside a row that scrolls sideways when the tags no longer fit (narrow screens).
   const tags = useMemo(() => {
+    const width = rowW || 600;
     const at = (f: FindingView) => {
       const idx = f.stepIds.map((id) => steps.findIndex((s) => s.stepId === id)).find((i) => i >= 0) ?? steps.length - 1;
       return ((idx + 0.5) / n) * 100;
     };
     const ordered = findings.map((f) => ({ f, left: at(f) })).sort((a, b) => a.left - b.left);
-    const gap = rowW > 0 ? (28 / rowW) * 100 : 3.4;
+    const maxDigits = Math.max(2, ...findings.map((f) => f.id.replace("GR-", "").length));
+    const tagW = 12 + maxDigits * 6.4;
+    const gapPx = tagW + 4;
     let last = -Infinity;
-    return ordered.map(({ f, left }) => {
-      const placed = Math.max(left, last + gap);
-      last = placed;
-      return { f, left: Math.min(placed, 98) };
+    let maxPx = 0;
+    const placed = ordered.map(({ f, left }) => {
+      const px = Math.max(tagW / 2, (left / 100) * width, last + gapPx);
+      last = px;
+      maxPx = Math.max(maxPx, px);
+      return { f, left: px };
     });
+    return { placed, innerW: Math.max(width, maxPx + tagW / 2 + 2) };
   }, [findings, steps, n, rowW]);
 
   const sel = selected < 0 || selected >= steps.length ? steps.length - 1 : selected;
@@ -188,27 +195,29 @@ export function FlightRecorder({ steps, signals, findings, samples, onFinding, s
       </div>
 
       {/* Findings hang below, as small tags; click one to open it. */}
-      <div ref={tagRow} className="relative mt-1 h-[18px]">
-        {tags.map(({ f, left }) => {
-          const cleared = f.verdict?.decision === "not-a-bug";
-          const confirmed = f.verdict?.decision === "bug" || f.status === "confirmed";
-          const dead = f.status === "not-reproduced";
-          return (
-            <button
-              key={f.id}
-              type="button"
-              title={`${f.id} · ${f.title}`}
-              onClick={() => onFinding(f.id)}
-              className={cn(
-                "absolute top-0 h-[18px] -translate-x-1/2 rounded-[6px] px-1.5 text-[10.5px] leading-[18px] font-bold tabular-nums outline-none transition-transform hover:-translate-y-px focus-visible:ring-2 focus-visible:ring-ring",
-                confirmed ? "bg-destructive text-destructive-foreground" : cleared ? "bg-primer text-[#2a2826]" : dead ? "bg-muted text-muted-foreground" : "bg-oat text-foreground",
-              )}
-              style={{ left: `${left}%` }}
-            >
-              {f.id.replace("GR-", "")}
-            </button>
-          );
-        })}
+      <div ref={tagRow} className="relative mt-1 h-[18px] overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+        <div className="relative h-[18px]" style={{ width: tags.innerW }}>
+          {tags.placed.map(({ f, left }) => {
+            const cleared = f.verdict?.decision === "not-a-bug";
+            const confirmed = f.verdict?.decision === "bug" || f.status === "confirmed";
+            const dead = f.status === "not-reproduced";
+            return (
+              <button
+                key={f.id}
+                type="button"
+                title={`${f.id} · ${f.title}`}
+                onClick={() => onFinding(f.id)}
+                className={cn(
+                  "absolute top-0 h-[18px] -translate-x-1/2 rounded-[6px] px-1.5 text-[10.5px] leading-[18px] font-bold tabular-nums outline-none transition-transform hover:-translate-y-px focus-visible:ring-2 focus-visible:ring-ring",
+                  confirmed ? "bg-destructive text-destructive-foreground" : cleared ? "bg-primer text-[#2a2826]" : dead ? "bg-muted text-muted-foreground" : "bg-oat text-foreground",
+                )}
+                style={{ left }}
+              >
+                {f.id.replace("GR-", "")}
+              </button>
+            );
+          })}
+        </div>
       </div>
     </div>
   );

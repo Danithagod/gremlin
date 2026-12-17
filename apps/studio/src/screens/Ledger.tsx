@@ -42,7 +42,7 @@ function StatCard({
           >
             {icon}
           </span>
-          <span className="annotation line-clamp-2 leading-[1.2]">{label}</span>
+          <span className="annotation leading-[1.2]">{label}</span>
         </div>
         <div className="mt-2.5 truncate text-[26px] leading-none font-semibold tabular-nums sm:mt-3 sm:text-[32px]" title={value}>
           {value}

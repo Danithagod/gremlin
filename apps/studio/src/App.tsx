@@ -5,6 +5,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { GremlinMark } from "@/components/GremlinMark";
 import { Icon } from "@/components/icons";
 import { api } from "./api";
+import { cn } from "./lib/utils";
 import { Launch } from "./screens/Launch";
 import { Run } from "./screens/Run";
 import { Ledger } from "./screens/Ledger";
@@ -91,7 +92,15 @@ export default function App() {
           <span className="text-[17px] leading-none font-bold tracking-[-0.01em] sm:text-[18px]">gremlin</span>
         </button>
 
-        <div ref={setHeaderSlot} className="order-3 flex min-w-0 basis-full flex-wrap items-center gap-x-1.5 gap-y-2 min-[360px]:gap-x-2 sm:order-none sm:flex-1 sm:basis-0 sm:gap-x-3">
+        <div
+          ref={setHeaderSlot}
+          className={cn(
+            "min-w-0",
+            view.kind === "launch"
+              ? "hidden sm:flex sm:flex-1 sm:items-center sm:gap-x-3"
+              : "order-3 flex basis-full flex-wrap items-center gap-x-1.5 gap-y-2 min-[360px]:gap-x-2 sm:order-none sm:flex-1 sm:basis-0 sm:gap-x-3",
+          )}
+        >
           {view.kind === "launch" && <span className="hidden text-[14px] text-muted-foreground md:inline">exploratory tester for web apps</span>}
         </div>
 

@@ -1516,9 +1516,10 @@ page containers `px-4 py-5 sm:px-6 sm:py-6 lg:px-8`.
   hidden under 360 px); the recorder legend/heap line and stage heading squeezed or wrapped
   at 1024 (legend appears at xl, heap at 1360 px, heading has a minimum width so the toolbar
   wraps as a unit); recorder finding tags used percentage spacing and overlapped on narrow
-  widths (now measured in pixels with a ResizeObserver); RunMap's fixed viewport-height
-  formula could clip on short windows (now fills its panel); Degradation/Loops scroll inside
-  their panel; ledger run id wraps; stat labels wrap to two lines instead of truncating.
+  widths (now placed in pixels, 35+ px apart, in a row that scrolls sideways when they do
+  not fit); RunMap's fixed viewport-height formula could clip on short windows (now fills its
+  panel); Degradation/Loops scroll inside their panel; ledger run id wraps; stat labels wrap
+  instead of truncating (only the sub-line stays at two lines).
 - **Verified** at 320, 360, 667×375, 768, 1024, 1280, 1440 in light mode: no document
   overflow, no element spilling the viewport, no overlap, no auto-scroll on open, no cut tab
   or header labels, inspector verdict buttons fit at every width. Screenshots/diagnostics
