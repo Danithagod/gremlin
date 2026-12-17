@@ -23,8 +23,19 @@ export interface RunState {
   stopReason: string | null;
   /** Where the gremlin is about to act, in page pixels (live view cursor) */
   pointer: AgentPointer | null;
-  /** True between a step starting and finishing; false while it looks and decides */
+  /** True between a step starting and finishing */
   acting: boolean;
+  /** Who chose the current or last step: rules (explore, chaos, soak), model, agent or replay */
+  actor: string | null;
+  /** Model requests in flight right now, from model.started until their model.call arrives */
+  modelActive: ActiveModelCall[];
+}
+
+export interface ActiveModelCall {
+  id: string;
+  task: string;
+  /** A screenshot went with the request */
+  vision: boolean;
 }
 
 export interface AgentPointer {
@@ -58,6 +69,8 @@ export const EMPTY: RunState = {
   stopReason: null,
   pointer: null,
   acting: false,
+  actor: null,
+  modelActive: [],
 };
 
 /**
@@ -246,6 +259,8 @@ export function reduce(s: RunState, evt: Record<string, unknown>): RunState {
       return {
         ...s,
         finished: true,
+        acting: false,
+        modelActive: [],
         status,
         error: summary.error ?? null,
         stopReason: summary.stopReason ?? null,
@@ -267,8 +282,14 @@ export function reduce(s: RunState, evt: Record<string, unknown>): RunState {
           seq: (s.pointer?.seq ?? 0) + 1,
         },
       };
-    case "step.started":
-      return s.acting ? s : { ...s, acting: true };
+    case "step.started": {
+      const actor = typeof evt.actor === "string" ? evt.actor : null;
+      return s.acting && s.actor === actor ? s : { ...s, acting: true, actor };
+    }
+    case "model.started": {
+      const call = { id: String(evt.id), task: String(evt.task), vision: Boolean(evt.vision) };
+      return { ...s, modelActive: [...s.modelActive.filter((c) => c.id !== call.id), call] };
+    }
     case "phase.changed":
       return { ...s, phase: String(evt.phase) };
     case "surface.discovered":
@@ -332,6 +353,8 @@ export function reduce(s: RunState, evt: Record<string, unknown>): RunState {
       return { ...s, findings: [...others, f] };
     }
     case "model.call": {
+      const done = (evt.call as { id?: string } | undefined)?.id;
+      if (done && s.modelActive.some((c) => c.id === done)) s = { ...s, modelActive: s.modelActive.filter((c) => c.id !== done) };
       if ((evt.call as { cached: boolean })?.cached) return s;
       // The budget heartbeat may reserve an in-flight request before its event arrives.
       const providerEvents = s.providerEvents + 1;

@@ -7,8 +7,8 @@ import fs from "node:fs";
 import path from "node:path";
 import type { Finding, RunConfig, RunState, Verdict } from "@gremlin/core";
 import { RunStore, defaultBaseDir, isFinalRunState, redactDeep } from "@gremlin/core";
-import { createBrain } from "@gremlin/brain";
-import { Engine, defaultBudgets, addIgnoreRules, writeReport } from "@gremlin/engine";
+import { createBrain, type ModelAdapter } from "@gremlin/brain";
+import { Engine, defaultBudgets, addIgnoreRules, writeReport, AgentCommandError, type AgentCommand } from "@gremlin/engine";
 import { createWebTarget, verifyRepro } from "@gremlin/target-web";
 
 export interface RunSummary {
@@ -52,12 +52,26 @@ export class BusyError extends Error {
   }
 }
 
+/** Thrown by startRun when no model is configured: Gremlin never runs without one. */
+export class NoModelError extends Error {
+  constructor() {
+    super("Gremlin needs a model. Set GREMLIN_LLM_API_KEY in the environment or this project's .env, then restart the Gremlin server.");
+  }
+}
+
+export interface RunManagerOptions {
+  /** Tests only: a model adapter to use instead of one built from the environment. */
+  adapter?: ModelAdapter;
+}
+
 export class RunManager {
   private baseDir: string;
   private live = new Map<string, LiveRun>();
+  private adapter?: ModelAdapter;
 
-  constructor(baseDir = defaultBaseDir(process.cwd())) {
+  constructor(baseDir = defaultBaseDir(process.cwd()), opts: RunManagerOptions = {}) {
     this.baseDir = baseDir;
+    this.adapter = opts.adapter;
     fs.mkdirSync(path.join(baseDir, "cache"), { recursive: true });
     fs.mkdirSync(path.join(baseDir, "evals"), { recursive: true });
   }
@@ -153,17 +167,20 @@ export class RunManager {
     headed?: boolean;
     authFile?: string;
   }): Promise<RunSummary> {
+    if (!this.modelAvailable()) throw new NoModelError();
     const busy = [...this.live.values()].find((r) => !isFinalRunState(r.summary.state));
     if (busy) throw new BusyError(busy.summary.runId);
     const startUrl = new URL(input.url);
+    // An agent session is exclusive: the agent chooses every step.
+    const agent = input.modes?.includes("agent") ?? false;
     const config: RunConfig = {
       url: input.url,
       // Same default as the CLI (PRD 15.1): explore, chaos and soak; mission is opt-in.
-      modes: input.modes?.length ? input.modes : ["explore", "chaos", "soak"],
+      modes: agent ? ["agent"] : input.modes?.length ? input.modes : ["explore", "chaos", "soak"],
       budgets: defaultBudgets({
-        steps: input.steps ?? 250,
-        timeMs: input.timeMs ?? 5 * 60_000,
-        modelCalls: input.modelCalls ?? 400,
+        steps: input.steps ?? (agent ? 1000 : 250),
+        timeMs: input.timeMs ?? (agent ? 30 * 60_000 : 5 * 60_000),
+        modelCalls: Math.max(1, input.modelCalls ?? 400),
       }),
       allowDestructive: input.allowDestructive ?? false,
       allowedOrigins: [startUrl.origin],
@@ -190,8 +207,10 @@ export class RunManager {
     this.live.set(store.runId, live);
 
     const brain = createBrain({
+      adapter: this.adapter,
       totalCalls: config.budgets.modelCalls,
       cacheDir: path.join(this.baseDir, "cache"),
+      onCallStart: (start) => this.broadcast(live, { type: "model.started", ...start }),
       onCall: (call) => {
         summary.modelCalls += 1;
         this.broadcast(live, { type: "model.call", call });
@@ -287,6 +306,27 @@ export class RunManager {
     if (live.frame) send(live.frame);
     live.frameWatchers.add(send);
     return () => live.frameWatchers.delete(send);
+  }
+
+  /** True when a model is configured. Gremlin does not run without one. */
+  modelAvailable(): boolean {
+    if (this.adapter) return true;
+    return Boolean(process.env.GREMLIN_LLM_API_KEY) && process.env.GREMLIN_BRAIN?.toLowerCase() !== "off";
+  }
+
+  /** Send a command to a running agent session; resolves with its result. */
+  async agentCommand(runId: string, cmd: AgentCommand): Promise<unknown> {
+    const live = this.live.get(runId);
+    if (!live) {
+      if (this.readSummary(runId)) throw new AgentCommandError("closed", "This session has finished. Start a new one with gremlin_open.");
+      throw new AgentCommandError("invalid-input", `No run ${runId}.`);
+    }
+    if (!live.engine.agent) throw new AgentCommandError("invalid-input", "That run is not an agent session. Start one with gremlin_open.");
+    if (isFinalRunState(live.summary.state) || live.engine.agent.isClosed()) {
+      throw new AgentCommandError("closed", "This session has finished. Start a new one with gremlin_open.");
+    }
+    if (cmd.op === "finish" && live.summary.state !== "stopping") live.summary.state = "finishing";
+    return live.engine.agent.send(cmd);
   }
 
   stopRun(runId: string): boolean {

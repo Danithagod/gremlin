@@ -42,6 +42,8 @@ export interface BrainOptions {
   cacheDir?: string;
   adapter?: ModelAdapter | null;
   onCall?: (call: ModelCall) => void;
+  /** A request is about to go out (not for cached answers): which task, and whether a screenshot goes with it. */
+  onCallStart?: (start: { id: string; task: string; vision: boolean; phase: string }) => void;
   log?: (level: "info" | "warn" | "error", message: string) => void;
 }
 
@@ -51,6 +53,7 @@ export class GremlinBrain implements Brain {
   private adapter: ModelAdapter | null;
   private cacheDir: string | null;
   private onCall?: (call: ModelCall) => void;
+  private onCallStart?: BrainOptions["onCallStart"];
   private log: (level: "info" | "warn" | "error", message: string) => void;
   private inFlight = 0;
   private readonly queue: (() => void)[] = [];
@@ -62,6 +65,7 @@ export class GremlinBrain implements Brain {
     this.adapter = opts.adapter ?? null;
     this.cacheDir = opts.cacheDir ?? null;
     this.onCall = opts.onCall;
+    this.onCallStart = opts.onCallStart;
     this.log = opts.log ?? (() => {});
     if (!this.adapter) {
       this.state.off = true;
@@ -177,6 +181,7 @@ export class GremlinBrain implements Brain {
         // the retry asks for the answer without reasoning (docs/spikes.md, reasoning effort).
         const reasoningEffort = truncated ? "none" as const : undefined;
         truncated = false;
+        this.onCallStart?.({ id: call.id, task: task.name, vision: Boolean(images), phase: task.phase });
         try {
           const res = await this.adapter.complete({
             system: redact(task.system), user: redact(user), maxTokens, timeoutMs, reasoningEffort,

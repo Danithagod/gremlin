@@ -8,7 +8,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Signal } from "@gremlin/core";
-import type { Action, ReproScripts } from "@gremlin/core";
+import type { Action, FlagCheck, ReproScripts } from "@gremlin/core";
 import { SETTLE_INIT_SCRIPT } from "./settle.js";
 import { inspectLayout } from "./layout.js";
 
@@ -170,6 +170,8 @@ export function generateReproScript(args: {
         return "  expect(timeout).toBe(true);";
       case "page.crash":
         return "  expect(crashed).toBe(true);";
+      case "agent.flagged":
+        return agentCheckCode(detail.check as FlagCheck | undefined, String(detail.expected ?? ""));
       default:
         return "  test.skip(true, 'No automated assertion available for this observation');";
     }
@@ -430,4 +432,49 @@ test(${JSON.stringify(findingId + " " + title)} + ' #' + attempt, async ({ page 
   expect(grew, 'the loop should keep growing ' + METRIC).toBeGreaterThan(THRESHOLD);
 });
 `;
+}
+
+/**
+ * The check an agent gave with a flag, as test code. The check states the correct
+ * behaviour; the bug reproduces when it does not hold, so the test expects it to fail.
+ */
+export function agentCheckCode(check: FlagCheck | undefined, expected: string): string {
+  if (!check) return "  test.skip(true, 'The flag has no check');";
+  const q = (v: unknown) => JSON.stringify(v);
+  const locate = (c: { role?: string; name?: string; css?: string }) =>
+    c.css ? `page.locator(${q(c.css)})` : `page.getByRole(${q(c.role ?? "button")} as any${c.name ? `, { name: ${q(c.name)} }` : ""})`;
+  let holds: string;
+  switch (check.kind) {
+    case "text":
+      holds = `(await page.locator('body').innerText()).includes(${q(check.text)})`;
+      if (check.shouldBe === "absent") holds = `!${holds}`;
+      break;
+    case "element": {
+      const loc = `${locate(check)}.first()`;
+      holds = {
+        visible: `await ${loc}.isVisible().catch(() => false)`,
+        hidden: `!(await ${loc}.isVisible().catch(() => false))`,
+        enabled: `await ${loc}.isEnabled({ timeout: 2000 }).catch(() => false)`,
+        disabled: `await ${loc}.isDisabled({ timeout: 2000 }).catch(() => false)`,
+      }[check.shouldBe];
+      break;
+    }
+    case "count":
+      holds = `(await ${locate(check)}.count()) === ${Number(check.equals)}`;
+      break;
+    case "value": {
+      const loc = `${locate(check)}.first()`;
+      holds = `((await ${loc}.inputValue({ timeout: 2000 }).catch(() => null)) ?? (await ${loc}.innerText({ timeout: 2000 }).catch(() => ""))).trim() === ${q(check.equals)}`;
+      break;
+    }
+    case "url":
+      holds = `page.url().includes(${q(check.contains)})`;
+      break;
+    default:
+      return "  test.skip(true, 'Unknown check kind');";
+  }
+  return `  // The agent's expectation: ${expected.replace(/[\r\n\u2028\u2029]/g, " ").slice(0, 200)}
+  await page.waitForTimeout(500);
+  const holds = ${holds};
+  expect(holds, ${q(`expected: ${expected}`.slice(0, 300))}).toBe(false);`;
 }

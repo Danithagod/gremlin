@@ -1,8 +1,11 @@
 /**
  * The MCP server end to end (PRD §15.2, §15.4): a real MCP client from the SDK, the real
- * project server on a temp folder, and the demo shop. No model calls (modelCalls: 0), so it
- * needs no key. Checks the tool list and schemas, every error code it can reach, the state
- * rules, and the whole loop: run → wait → findings → finding → replay → verdict → report.
+ * project server on a temp folder, and the demo shop. Gremlin never runs without a model, so
+ * the test server gets a stand-in adapter (tests only) that answers every request with
+ * nothing usable: the brain then uses its code-only answers, and no key is needed. Checks the
+ * tool list and schemas, every error code it can reach, the state rules, the run loop
+ * (run → wait → findings → finding → replay → verdict → report) and an agent session
+ * (open → observe → act → flag → finish → findings).
  */
 
 import fs from "node:fs";
@@ -25,10 +28,19 @@ let shop: ChildProcess;
 let launches = 0;
 const closers: (() => void)[] = [];
 
+/** Stands in for the model in tests: every answer is empty, so tasks fall back to code. */
+type ModelAdapter = NonNullable<NonNullable<ConstructorParameters<typeof RunManager>[1]>["adapter"]>;
+const standIn: ModelAdapter = {
+  name: "test-stand-in",
+  async complete() {
+    return { text: "", finishReason: "stop", servedModel: "test", promptTokens: 0, completionTokens: 0, generationMs: 1 };
+  },
+};
+
 async function launch(): Promise<string> {
   launches += 1;
   const token = newToken();
-  const { url, port, close } = await serveStudio(new RunManager(baseDir), { port: 4390, token });
+  const { url, port, close } = await serveStudio(new RunManager(baseDir, { adapter: standIn }), { port: 4390, token });
   closers.push(close);
   writeServerInfo(baseDir, { url, port, pid: process.pid, version: "test", token, startedAt: new Date().toISOString() });
   return url;
@@ -72,11 +84,16 @@ afterAll(() => {
 });
 
 describe("tool list", () => {
-  it("lists exactly the ten tools, each with input and output schemas", async () => {
+  it("lists exactly the fifteen tools, each with input and output schemas", async () => {
     const { tools } = await client.listTools();
     expect(tools.map((t) => t.name).sort()).toEqual([
+      "gremlin_act",
       "gremlin_finding",
       "gremlin_findings",
+      "gremlin_finish",
+      "gremlin_flag",
+      "gremlin_observe",
+      "gremlin_open",
       "gremlin_replay",
       "gremlin_report",
       "gremlin_run",
@@ -95,6 +112,8 @@ describe("tool list", () => {
     expect(byName.gremlin_run!.inputSchema.required).toEqual(["url"]);
     expect(byName.gremlin_finding!.inputSchema.required).toEqual(["runId", "findingId"]);
     expect(byName.gremlin_verdict!.inputSchema.required).toEqual(["runId", "findingId", "decision"]);
+    expect(byName.gremlin_open!.inputSchema.required).toEqual(["url"]);
+    expect(byName.gremlin_flag!.inputSchema.required).toEqual(["runId", "title", "expected", "actual", "check"]);
   });
 
   it("started the project server once and wrote server.json", async () => {
@@ -125,6 +144,29 @@ describe("errors", () => {
   it("rejects arguments outside the schema", async () => {
     const r = await call(client, "gremlin_run", { url: SHOP, minutes: 0 });
     expect(r.isError).toBe(true);
+    expect((await call(client, "gremlin_run", { url: SHOP, modelCalls: 0 })).isError).toBe(true);
+  });
+
+  it("refuses to run without a model", async () => {
+    const saved = { key: process.env.GREMLIN_LLM_API_KEY, brain: process.env.GREMLIN_BRAIN };
+    delete process.env.GREMLIN_LLM_API_KEY;
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gremlin-nomodel-"));
+    const token = newToken();
+    const { url, port, close } = await serveStudio(new RunManager(dir), { port: 4392, token });
+    closers.push(close);
+    writeServerInfo(dir, { url, port, pid: process.pid, version: "test", token, startedAt: new Date().toISOString() });
+    const server = createMcpServer({ baseDir: dir, version: "test", launchServer: async () => url });
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    await server.connect(a);
+    const bare = new Client({ name: "test", version: "1" });
+    await bare.connect(b);
+    try {
+      expect(errorCode(await call(bare, "gremlin_run", { url: SHOP }))).toBe("no-model");
+      expect(errorCode(await call(bare, "gremlin_open", { url: SHOP }))).toBe("no-model");
+    } finally {
+      if (saved.key !== undefined) process.env.GREMLIN_LLM_API_KEY = saved.key;
+      if (saved.brain !== undefined) process.env.GREMLIN_BRAIN = saved.brain;
+    }
   });
 });
 
@@ -132,10 +174,9 @@ describe("the loop", () => {
   let runId = "";
 
   it("starts a run and refuses a second one while it goes", async () => {
-    const r = await call(client, "gremlin_run", { url: SHOP, modes: ["explore", "chaos"], minutes: 1, steps: 40, modelCalls: 0 });
+    const r = await call(client, "gremlin_run", { url: SHOP, modes: ["explore", "chaos"], minutes: 1, steps: 40 });
     expect(r.isError).toBeFalsy();
     runId = String(r.structuredContent!.runId);
-    expect(r.structuredContent!.model).toBe("off");
     expect(String(r.structuredContent!.studioUrl)).toContain(`?run=${runId}`);
     expect(["starting", "running"]).toContain(r.structuredContent!.state);
 
@@ -205,4 +246,59 @@ describe("the loop", () => {
     const runs = await call(client, "gremlin_runs", { limit: 5 });
     expect((runs.structuredContent!.runs as { runId: string }[])[0]!.runId).toBe(runId);
   }, 180_000);
+});
+
+describe("an agent session", () => {
+  let runId = "";
+  type Obs = { actions: { id: string; label: string; kind: string }[]; screenshot: string | null; url: string; text: string };
+
+  it("opens the app and shows the first screen with a screenshot", async () => {
+    const r = await call(client, "gremlin_open", { url: SHOP, minutes: 5 });
+    expect(r.isError, r.content[0]?.text).toBeFalsy();
+    runId = String(r.structuredContent!.runId);
+    const obs = r.structuredContent as unknown as Obs;
+    expect(obs.actions.some((a) => a.label === 'Click "View details"')).toBe(true);
+    expect(obs.screenshot && fs.existsSync(obs.screenshot)).toBe(true);
+    expect(r.content.some((c) => c.type === "image")).toBe(true);
+    expect(errorCode(await call(client, "gremlin_run", { url: SHOP }))).toBe("busy");
+  }, 60_000);
+
+  it("acts on the agent's choices and refuses unknown actions", async () => {
+    expect(errorCode(await call(client, "gremlin_act", { runId, actionId: "nope" }))).toBe("invalid-input");
+    const obs = (await call(client, "gremlin_observe", { runId, screenshot: false })).structuredContent as unknown as Obs;
+    expect(obs.screenshot).toBeNull();
+    const search = obs.actions.find((a) => a.kind === "fill" && /search/i.test(a.label));
+    expect(search).toBeTruthy();
+    // Bug F05 (search is case-sensitive): "aurora" finds nothing.
+    const act = await call(client, "gremlin_act", { runId, actionId: search!.id, value: "aurora" });
+    expect(act.isError, act.content[0]?.text).toBeFalsy();
+    expect(act.structuredContent!.actionLabel).toBe('Fill "Search" with aurora');
+  }, 60_000);
+
+  it("flags what the agent saw, with a check Gremlin can replay", async () => {
+    const real = await call(client, "gremlin_flag", {
+      runId, title: "Lower-case search finds nothing", expected: "Searching aurora lists the Aurora Lamp", actual: "No products",
+      severity: "medium", check: { kind: "text", text: "Aurora Lamp", shouldBe: "visible" },
+    });
+    expect(real.isError, real.content[0]?.text).toBeFalsy();
+    // A wrong claim: the heading is there, so its check holds and it must not be confirmed.
+    const wrong = await call(client, "gremlin_flag", {
+      runId, title: "Products heading is missing", expected: "The page shows All products", actual: "No heading",
+      check: { kind: "text", text: "All products", shouldBe: "visible" },
+    });
+    expect(wrong.isError).toBeFalsy();
+  });
+
+  it("finishes, then confirms only the real bug", async () => {
+    const fin = await call(client, "gremlin_finish", { runId });
+    expect(fin.isError, fin.content[0]?.text).toBeFalsy();
+    expect(errorCode(await call(client, "gremlin_act", { runId, reload: true }))).toBe("closed");
+    let r: Result;
+    do r = await call(client, "gremlin_wait", { runId });
+    while (r.structuredContent!.timedOut);
+    expect(r.structuredContent!.state).toBe("completed");
+    const all = (await call(client, "gremlin_findings", { runId })).structuredContent!.findings as { title: string; status: string }[];
+    expect(all.find((f) => f.title === "Lower-case search finds nothing")?.status).toBe("confirmed");
+    expect(all.find((f) => f.title === "Products heading is missing")?.status).not.toBe("confirmed");
+  }, 240_000);
 });

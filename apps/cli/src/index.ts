@@ -97,6 +97,20 @@ function parseDuration(text: string): number {
   }
 }
 
+/** Gremlin never runs without a model (decisions, 17 Dec 2026). */
+function requireModel(llmCalls?: unknown): void {
+  const key = Boolean(process.env.GREMLIN_LLM_API_KEY);
+  const off = process.env.GREMLIN_BRAIN?.toLowerCase() === "off";
+  if (!key || off) {
+    console.error("Gremlin needs a model. Put GREMLIN_LLM_API_KEY=... in this project's .env (keep .env out of git) or the environment.");
+    process.exit(2);
+  }
+  if (llmCalls !== undefined && Number(llmCalls) < 1) {
+    console.error("--llm-calls must be at least 1: Gremlin always runs with its model.");
+    process.exit(2);
+  }
+}
+
 const program = new Command();
 
 program.name("gremlin").description("An exploratory tester for web apps").version(VERSION);
@@ -116,6 +130,7 @@ program
   .option("--headed", "show the browser window")
   .option("--config <file>", "load options from a JSON config file")
   .action(async (url: string, opts: Record<string, unknown>) => {
+    requireModel(opts.llmCalls);
     let fileOpts: Partial<Record<string, unknown>> = {};
     if (opts.config) {
       fileOpts = JSON.parse(fs.readFileSync(opts.config as string, "utf8")) as Record<string, unknown>;
@@ -315,7 +330,7 @@ program
         "",
         process.env.GREMLIN_LLM_API_KEY
           ? "Model key: set."
-          : "Model key: not set. Put GREMLIN_LLM_API_KEY=... in this project's .env (keep .env out of git), or Gremlin runs without a model.",
+          : "Model key: not set. Gremlin needs one: put GREMLIN_LLM_API_KEY=... in this project's .env (keep .env out of git).",
         "Watch runs live with: npx gremlin-test studio",
       ].join("\n"),
     );
@@ -380,6 +395,7 @@ program
   .option("--bugs <set>", "planted sets to turn on: b (detector set, default), f, on (both) or off")
   .option("--app <name>", "demo app: buggy-shop (default), buggy-ledger or market")
   .action(async (opts: Record<string, unknown>) => {
+    requireModel(opts.llmCalls);
     const { loadBugs, scoreFindings, formatEval, startShop, loadFunctional, scoreFunctional, formatFunctional } = await import("@gremlin/engine");
     const app = String(opts.app ?? "buggy-shop");
     if (!["buggy-shop", "buggy-ledger", "market"].includes(app)) throw new Error("--app must be buggy-shop, buggy-ledger or market");

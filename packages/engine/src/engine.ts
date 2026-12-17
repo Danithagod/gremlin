@@ -18,6 +18,7 @@ import { StepLog } from "./steps.js";
 import { runFindingsPipeline } from "./pipeline.js";
 import { Oracle } from "./oracle.js";
 import { runExercise } from "./exercise.js";
+import { AgentSession } from "./agent-session.js";
 
 export interface EngineOptions {
   config: RunConfig;
@@ -56,6 +57,8 @@ export class Engine {
   private steps = new StepLog();
   private verify: NonNullable<EngineOptions["verify"]>;
   private count = 0;
+  /** Set when the run is an agent session (mode "agent"): the server feeds it commands. */
+  readonly agent: AgentSession | null;
 
   constructor(opts: EngineOptions) {
     this.config = opts.config;
@@ -63,6 +66,7 @@ export class Engine {
     this.brain = opts.brain;
     this.onEvent = opts.onEvent;
     this.verify = opts.verify ?? (async () => ({ attempts: 0, reproduced: 0 }));
+    this.agent = opts.config.modes.includes("agent") ? new AgentSession() : null;
     this.target =
       typeof opts.target === "function" ? opts.target((event) => this.emit(event)) : opts.target;
   }
@@ -136,6 +140,26 @@ export class Engine {
       });
       const checked = oracle.wrap(this.target);
 
+      // Agent session: the agent chooses every step; nothing else picks steps in this run.
+      if (this.agent) {
+        this.emit({ type: "phase.changed", phase: "agent" });
+        const session = await this.agent.run({
+          target: checked,
+          graph: this.graph,
+          storeRoot: this.store.root,
+          emit: (e) => this.emit(e),
+          log: (m, level) => this.log(m, level),
+          elapsed: () => Date.now() - this.startedAt,
+          shouldStop: stopped,
+          signals: () => this.signals,
+          addSignal: (s) => this.signals.push(s),
+          beginTrail: () => this.steps.beginTrail(),
+          recordStep: (step) => this.steps.add(step),
+          idleMs: Number(process.env.GREMLIN_AGENT_IDLE_MS ?? 10 * 60_000),
+        });
+        this.log(`Agent session finished (${session.reason}): ${session.steps} step(s)`);
+      }
+
       if (config.modes.includes("explore")) {
         this.emit({ type: "phase.changed", phase: "explore" });
         explore = await runExplore({
@@ -198,7 +222,7 @@ export class Engine {
 
       // Contract exercise (PRD v2 §10A.6): try each active contract at least twice, from
       // different states. Runs only when the model has written properties.
-      if (oracle.checker.active().some((p) => p.kind !== "invariant") && !stopped()) {
+      if (!this.agent && oracle.checker.active().some((p) => p.kind !== "invariant") && !stopped()) {
         this.emit({ type: "phase.changed", phase: "exercise" });
         const ex = await runExercise({
           target: checked,

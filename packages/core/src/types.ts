@@ -13,7 +13,9 @@ export type Category =
   | "form"
   | "navigation"
   | "dead-control"
-  | "functional";
+  | "functional"
+  /** Measured drift from the project's design system (design review) */
+  | "design";
 
 export type Risk = "safe" | "destructive" | "external" | "unknown";
 
@@ -146,7 +148,11 @@ export interface Budgets {
   perSurfaceActions: number;
 }
 
-export type ModeName = "explore" | "chaos" | "soak" | "mission";
+/**
+ * "agent": a coding agent chooses every step through the MCP tools (an agent session);
+ * Gremlin records, checks and verifies. The other modes pick steps themselves.
+ */
+export type ModeName = "explore" | "chaos" | "soak" | "mission" | "agent";
 
 export interface RunConfig {
   url: string;
@@ -239,7 +245,21 @@ export interface Target {
   reset(): Promise<void>;
   close(): Promise<void>;
   clip?(stepId: string, outFile: string): Promise<boolean>;
+  /** A screenshot of the screen as it is now, for an agent to look at. */
+  capture?(outFile: string): Promise<boolean>;
 }
+
+/**
+ * What an agent says the screen should show, in a form Gremlin can check by itself when it
+ * replays the steps. It states the correct behaviour: the bug is confirmed when it fails.
+ * An element is found by role and accessible name, or by CSS selector.
+ */
+export type FlagCheck =
+  | { kind: "text"; text: string; shouldBe: "visible" | "absent" }
+  | { kind: "element"; role?: string; name?: string; css?: string; shouldBe: "visible" | "hidden" | "enabled" | "disabled" }
+  | { kind: "count"; role?: string; name?: string; css?: string; equals: number }
+  | { kind: "value"; role?: string; name?: string; css?: string; equals: string }
+  | { kind: "url"; contains: string };
 
 /**
  * Detectors that describe the screen a step landed on, not what the step did. A broken

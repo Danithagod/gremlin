@@ -218,6 +218,8 @@ export async function runExplore(ctx: ExploreContext): Promise<ExploreResult> {
     const stepId = `st_${String(steps + 1).padStart(3, "0")}_${randomUUID().slice(0, 4)}`;
     ctx.emit({
       type: "step.started",
+      // Who chose this step: the explore frontier's rules, not a model.
+      actor: "rules",
       stepId,
       surfaceId: currentSurface.id,
       actionId: item.action.id,

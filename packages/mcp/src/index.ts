@@ -6,6 +6,7 @@
  * results with isError and one of a closed set of codes, never thrown.
  */
 
+import fs from "node:fs";
 import path from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
@@ -22,6 +23,9 @@ export const ERROR_CODES = [
   "not-finished",
   "no-repro",
   "server-unavailable",
+  "no-model",
+  "closed",
+  "step-failed",
 ] as const;
 export type ErrorCode = (typeof ERROR_CODES)[number];
 
@@ -45,6 +49,36 @@ const MODES = ["explore", "chaos", "soak", "mission"] as const;
 const runState = z.enum(RUN_STATES as [RunState, ...RunState[]]);
 const usage = z.object({ used: z.number(), limit: z.number().nullable() });
 
+const signalList = z
+  .array(z.object({ detector: z.string(), message: z.string(), stepId: z.string() }))
+  .describe("Problems Gremlin's detectors and model saw since you last heard: errors, failed requests, dead controls, slow interactions, layout and accessibility issues");
+
+export const observationShape = {
+  surfaceId: z.string(),
+  url: z.string(),
+  text: z.string().describe("The screen as text: roles, names and visible text"),
+  actions: z
+    .array(z.object({ id: z.string(), label: z.string(), kind: z.string(), risk: z.string() }))
+    .describe("What can be done on this screen; pass an id to gremlin_act"),
+  signals: signalList,
+  screenshot: z.string().nullable().describe("Absolute path of the screenshot (also attached as an image)"),
+};
+
+const locatorFields = {
+  role: z.string().optional().describe("ARIA role, e.g. button, link, heading, textbox"),
+  name: z.string().optional().describe("Accessible name (the visible label)"),
+  css: z.string().optional().describe("CSS selector, when role and name are not enough"),
+};
+
+/** The machine-checkable expectation behind a flag (core FlagCheck). */
+export const flagCheck = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("text"), text: z.string().min(1), shouldBe: z.enum(["visible", "absent"]) }),
+  z.object({ kind: z.literal("element"), ...locatorFields, shouldBe: z.enum(["visible", "hidden", "enabled", "disabled"]) }),
+  z.object({ kind: z.literal("count"), ...locatorFields, equals: z.number().int().min(0) }),
+  z.object({ kind: z.literal("value"), ...locatorFields, equals: z.string() }),
+  z.object({ kind: z.literal("url"), contains: z.string().min(1) }),
+]);
+
 export const statusShape = {
   runId: z.string(),
   state: runState,
@@ -65,15 +99,65 @@ export const schemas = {
       modes: z.array(z.enum(MODES)).min(1).optional().describe("Default: explore, chaos, soak"),
       minutes: z.number().int().min(1).max(60).optional().describe("Time budget in minutes (default 5)"),
       steps: z.number().int().min(1).max(2000).optional().describe("Step budget (default 250)"),
-      modelCalls: z.number().int().min(0).max(500).optional().describe("Model call budget (default 400; 0 runs without the model)"),
+      modelCalls: z.number().int().min(1).max(500).optional().describe("Model call budget (default 400). Gremlin always runs with its model."),
     },
     output: {
       runId: z.string(),
       state: runState,
       url: z.string(),
-      model: z.enum(["on", "off"]).describe("off when no model key is set: detectors only"),
       studioUrl: z.string().describe("Open this to watch the run live"),
     },
+  },
+  gremlin_open: {
+    input: {
+      url: z.string().describe("The app's local address, e.g. http://localhost:3000"),
+      minutes: z.number().int().min(1).max(120).optional().describe("Session time limit (default 30). The session also ends after 10 idle minutes."),
+      allowDestructive: z.boolean().optional().describe("Allow deleting, paying, signing out and similar actions (default false)"),
+    },
+    output: { runId: z.string(), studioUrl: z.string(), ...observationShape },
+  },
+  gremlin_observe: {
+    input: {
+      runId: z.string(),
+      screenshot: z.boolean().optional().describe("Attach a screenshot of the screen (default true)"),
+    },
+    output: observationShape,
+  },
+  gremlin_act: {
+    input: {
+      runId: z.string(),
+      actionId: z.string().optional().describe("An action id from gremlin_observe"),
+      value: z.string().max(2000).optional().describe("For a fill action: the text to type instead of Gremlin's default"),
+      option: z.string().max(500).optional().describe("For a select action: the option to choose"),
+      goto: z.string().max(2000).optional().describe("Open a path or URL on the same app, e.g. /settings"),
+      reload: z.boolean().optional().describe("Reload the page"),
+      press: z.string().max(40).optional().describe("Press a key, e.g. Escape, Enter, Tab"),
+    },
+    output: {
+      stepId: z.string(),
+      actionLabel: z.string(),
+      changedScreen: z.boolean(),
+      url: z.string(),
+      durationMs: z.number(),
+      settleMs: z.number(),
+      actionError: z.string().nullable().describe("Set when the action itself failed, e.g. the element was covered or gone"),
+      signals: signalList,
+    },
+  },
+  gremlin_flag: {
+    input: {
+      runId: z.string(),
+      title: z.string().min(3).max(200).describe("What is wrong, as a user would say it"),
+      expected: z.string().min(3).max(1000),
+      actual: z.string().min(3).max(1000),
+      severity: z.enum(SEVERITIES).optional(),
+      check: flagCheck.describe("What the screen should show if the app were right. Gremlin replays your steps and confirms the bug when this check fails 3 of 3 times."),
+    },
+    output: { flagged: z.literal(true), stepId: z.string(), note: z.string() },
+  },
+  gremlin_finish: {
+    input: { runId: z.string() },
+    output: { runId: z.string(), state: runState, studioUrl: z.string() },
   },
   gremlin_status: { input: { runId: z.string() }, output: statusShape },
   gremlin_wait: {
@@ -339,9 +423,12 @@ export function createMcpServer(opts: McpOptions): McpServer {
     { name: "gremlin", version: opts.version },
     {
       instructions:
-        "Gremlin explores a web app you own in a real browser and reports bugs that reproduce. The loop: gremlin_run with the app's local URL, " +
-        "gremlin_wait until final, gremlin_findings with status=confirmed, gremlin_finding for steps and the repro script, fix the code, then gremlin_replay " +
-        "to confirm the fix. Give the user the studioUrl so they can watch the run live.",
+        "Gremlin is a test harness for the web app you are building, run on its local dev server. You drive a real browser; Gremlin watches every step " +
+        "(errors, failed requests, dead controls, slow interactions, layout, accessibility), its own model checks what each screen should do, and every bug " +
+        "is reproduced in fresh browsers before it counts. The loop: gremlin_open with the app's local URL (give the user the studioUrl to watch live), " +
+        "gremlin_observe, gremlin_act on the screens you changed, gremlin_flag anything wrong with a check Gremlin can test, gremlin_finish, gremlin_wait, " +
+        "gremlin_findings with status=confirmed, gremlin_finding for steps and the repro script, fix the code, then gremlin_replay to confirm the fix. " +
+        "gremlin_run instead lets Gremlin explore on its own with its model.",
     },
   );
   const read = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false };
@@ -359,7 +446,6 @@ export function createMcpServer(opts: McpOptions): McpServer {
     async ({ url, modes, minutes, steps, modelCalls }) => {
       try {
         const target = checkTargetUrl(url);
-        const status = await backend.call<{ keySet: boolean; brain: string }>("GET", "/api/status");
         const summary = await backend.call<RunSummary>("POST", "/api/runs", {
           url: target.href,
           modes,
@@ -371,10 +457,138 @@ export function createMcpServer(opts: McpOptions): McpServer {
           runId: summary.runId,
           state: stateOf(summary),
           url: summary.url,
-          model: (status.keySet && status.brain !== "off" && modelCalls !== 0 ? "on" : "off") as "on" | "off",
           studioUrl: `${backend.studioUrl.replace(/\/$/, "")}/?run=${summary.runId}`,
         };
         return ok(`Run ${data.runId} started on ${data.url}. Watch it live: ${data.studioUrl}. Next: gremlin_wait.`, data);
+      } catch (err) {
+        return fail(err);
+      }
+    },
+  );
+
+
+  const openWorld = { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false };
+  const agentCall = <T>(runId: string, body: Record<string, unknown>) =>
+    backend.call<T>("POST", `/api/runs/${encodeURIComponent(runId)}/agent`, body);
+  type Observation = z.infer<z.ZodObject<typeof observationShape>>;
+  /** Observation result: absolute screenshot path, and the screenshot attached as an image. */
+  const observed = (runId: string, obs: Observation, extra: Record<string, unknown>, line: string) => {
+    const abs = obs.screenshot ? path.join(backend.runsDir, runId, obs.screenshot) : null;
+    const data = { ...extra, ...obs, screenshot: abs };
+    const result = ok(line, data);
+    if (abs && fs.existsSync(abs)) {
+      (result.content as { type: string; text?: string; data?: string; mimeType?: string }[]).push({
+        type: "image", data: fs.readFileSync(abs).toString("base64"), mimeType: "image/png",
+      });
+    }
+    return result;
+  };
+  const signalLine = (signals: { detector: string; message: string }[]) =>
+    signals.length ? ` ${signals.length} signal(s): ${signals.map((s) => s.detector).join(", ")}.` : "";
+
+  server.registerTool(
+    "gremlin_open",
+    {
+      title: "Open an agent session",
+      description:
+        "Open the app you are building in a browser Gremlin watches, and see the first screen (text, actions, screenshot). You choose every step with gremlin_act; " +
+        "Gremlin records each one with evidence and checks it. Finish with gremlin_finish. One session or run at a time per project.",
+      inputSchema: schemas.gremlin_open.input,
+      outputSchema: schemas.gremlin_open.output,
+      annotations: openWorld,
+    },
+    async ({ url, minutes, allowDestructive }) => {
+      try {
+        const target = checkTargetUrl(url);
+        const summary = await backend.call<RunSummary>("POST", "/api/runs", { url: target.href, modes: ["agent"], time: minutes, allowDestructive });
+        const studioUrl = `${backend.studioUrl.replace(/\/$/, "")}/?run=${summary.runId}`;
+        const obs = await agentCall<Observation>(summary.runId, { op: "observe" });
+        return observed(summary.runId, obs, { runId: summary.runId, studioUrl },
+          `Session ${summary.runId} open on ${obs.url}. Watch: ${studioUrl}. ${obs.actions.length} actions on this screen.${signalLine(obs.signals)}`);
+      } catch (err) {
+        return fail(err);
+      }
+    },
+  );
+
+  server.registerTool(
+    "gremlin_observe",
+    {
+      title: "Look at the screen",
+      description: "The current screen of an agent session: its text, the actions you can take (ids for gremlin_act), new signals, and a screenshot.",
+      inputSchema: schemas.gremlin_observe.input,
+      outputSchema: schemas.gremlin_observe.output,
+      annotations: read,
+    },
+    async ({ runId, screenshot }) => {
+      try {
+        const obs = await agentCall<Observation>(runId, { op: "observe", screenshot: screenshot ?? true });
+        return observed(runId, obs, {}, `${obs.url}: ${obs.actions.length} actions.${signalLine(obs.signals)}`);
+      } catch (err) {
+        return fail(err);
+      }
+    },
+  );
+
+  server.registerTool(
+    "gremlin_act",
+    {
+      title: "Take one step",
+      description:
+        "Do one thing in an agent session: an action id from gremlin_observe (with value for a fill or option for a select), or goto, reload or press. " +
+        "Returns what happened and any signals Gremlin raised. Destructive actions are refused unless the session allows them.",
+      inputSchema: schemas.gremlin_act.input,
+      outputSchema: schemas.gremlin_act.output,
+      annotations: openWorld,
+    },
+    async ({ runId, ...step }) => {
+      try {
+        const r = await agentCall<{ stepId: string; actionLabel: string; changedScreen: boolean; url: string; durationMs: number; settleMs: number; actionError: string | null; signals: { detector: string; message: string; stepId: string }[] }>(
+          runId, { op: "act", ...step },
+        );
+        return ok(`${r.actionLabel}: ${r.actionError ? `failed (${r.actionError.split("\n")[0]})` : r.changedScreen ? `now on ${r.url}` : "same screen"}.${signalLine(r.signals)}`, r);
+      } catch (err) {
+        return fail(err);
+      }
+    },
+  );
+
+  server.registerTool(
+    "gremlin_flag",
+    {
+      title: "Report a bug you saw",
+      description:
+        "Report something wrong on the current screen, after the step that showed it. Give a check that states what the screen should show if the app were right; " +
+        "when the session finishes, Gremlin replays your steps in three fresh browsers and confirms the bug only if the check fails every time.",
+      inputSchema: schemas.gremlin_flag.input,
+      outputSchema: schemas.gremlin_flag.output,
+      annotations: openWorld,
+    },
+    async ({ runId, ...flag }) => {
+      try {
+        const r = await agentCall<{ flagged: true; stepId: string; note: string }>(runId, { op: "flag", ...flag });
+        return ok(`Flagged "${flag.title}" at ${r.stepId}. ${r.note}`, r);
+      } catch (err) {
+        return fail(err);
+      }
+    },
+  );
+
+  server.registerTool(
+    "gremlin_finish",
+    {
+      title: "Finish an agent session",
+      description: "End an agent session. Gremlin then triages the signals, reproduces each bug three times and writes the findings. Call gremlin_wait next.",
+      inputSchema: schemas.gremlin_finish.input,
+      outputSchema: schemas.gremlin_finish.output,
+      annotations: openWorld,
+    },
+    async ({ runId }) => {
+      try {
+        await agentCall(runId, { op: "finish" });
+        const summary = await backend.summary(runId);
+        const data = { runId, state: stateOf(summary), studioUrl: `${backend.studioUrl.replace(/\/$/, "")}/?run=${runId}` };
+        return ok(`Session ${runId} is finishing: Gremlin is verifying what it found. Next: gremlin_wait.`, data);
       } catch (err) {
         return fail(err);
       }

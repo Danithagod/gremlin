@@ -6,7 +6,8 @@ import { Hono, type Context } from "hono";
 import { streamSSE } from "hono/streaming";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { resolveBrainKind } from "@gremlin/brain";
-import { BusyError, type RunManager } from "./run-manager.js";
+import { BusyError, NoModelError, type RunManager } from "./run-manager.js";
+import { AgentCommandError, type AgentCommand } from "@gremlin/engine";
 
 export function createApp(manager: RunManager, opts: { studioDir?: string; fontDir?: string; token?: string } = {}) {
   const app = new Hono();
@@ -49,8 +50,27 @@ export function createApp(manager: RunManager, opts: { studioDir?: string; fontD
       return c.json(summary, 201);
     } catch (err) {
       if (err instanceof BusyError) return c.json({ error: err.message, code: "busy", runId: err.runId }, 409);
+      if (err instanceof NoModelError) return c.json({ error: err.message, code: "no-model" }, 412);
       const message = err instanceof Error ? err.message : String(err);
       return c.json({ error: `Could not start the run: ${message}`, code: "invalid-input" }, 400);
+    }
+  });
+
+  // Agent sessions (PRD §15.2): the agent sends one command at a time and gets its result.
+  app.post("/api/runs/:id/agent", async (c) => {
+    const body = (await c.req.json().catch(() => null)) as AgentCommand | null;
+    const ops = ["observe", "act", "flag", "finish"];
+    if (!body || !ops.includes(String((body as { op?: unknown }).op))) {
+      return c.json({ error: `Send {"op": ${ops.map((o) => `"${o}"`).join(" | ")}, ...}.`, code: "invalid-input" }, 400);
+    }
+    try {
+      return c.json(await manager.agentCommand(c.req.param("id"), body));
+    } catch (err) {
+      if (err instanceof AgentCommandError) {
+        return c.json({ error: err.message, code: err.code }, err.code === "closed" ? 409 : err.code === "not-allowed" ? 403 : 400);
+      }
+      const message = err instanceof Error ? err.message : String(err);
+      return c.json({ error: `The step failed: ${message.split("\n")[0]}`, code: "step-failed" }, 500);
     }
   });
 

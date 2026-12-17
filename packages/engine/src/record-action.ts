@@ -7,7 +7,8 @@ export async function recordAction(
   action: Action, surfaceId: string, stepId = "rp_" + randomUUID().slice(0, 8),
 ) {
   const fields = {stepId, surfaceId, actionLabel: action.label};
-  ctx.emit({type: "step.started", ...fields, actionId: action.id, depth: 0});
+  // Replays (rp_) retrace a known path; chaos, exercise and soak pick steps by rule.
+  ctx.emit({type: "step.started", ...fields, actor: stepId.startsWith("rp_") ? "replay" : "rules", actionId: action.id, depth: 0});
   const obs = await ctx.target.perform(action, stepId);
   ctx.emit({
     type: "step.completed", ...fields, afterSurfaceId: obs.after, durationMs: obs.durationMs,

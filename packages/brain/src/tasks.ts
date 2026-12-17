@@ -193,10 +193,10 @@ export function triageTask(input: TriageInput): BrainTask<z.infer<typeof triageS
         candidates[0] ?? { detector: "unknown", message: "signal", weight: 0 },
       );
       const severity: Severity = worst.weight >= 0.8 ? "critical" : worst.weight >= 0.5 ? "medium" : "low";
-      const category: Category = ({
+      const category: Exclude<Category, "design"> = ({
         net: "network", nav: "navigation", control: "dead-control", layout: "layout", a11y: "accessibility",
         perf: "performance", form: "form", soak: "degradation", page: "crash",
-      } as Record<string, Category>)[worst.detector.split(".")[0]!] ?? "error";
+      } as Record<string, Exclude<Category, "design">>)[worst.detector.split(".")[0]!] ?? "error";
       return {
         isBug: actionable.length > 0,
         confidence: Math.min(1, worst.weight),

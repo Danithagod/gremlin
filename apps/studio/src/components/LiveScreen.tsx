@@ -3,33 +3,53 @@ import { shallow, useRunSelect } from "@/useRun";
 
 const VERB: Record<string, string> = { click: "Clicking", type: "Typing", select: "Choosing" };
 
+/** Who chose the step, as shown beside the cursor. */
+const ACTOR: Record<string, string> = { rules: "rules", model: "model", agent: "agent", replay: "replay" };
+
+/** What a model task is doing, in words. Names come from the brain's task names. */
+const TASK: Record<string, string> = {
+  "judge-step": "judging the last step",
+  "spec-surface": "writing what this screen should do",
+  "label-surface": "naming this screen",
+  "mission-step": "choosing the next step",
+  "propose-missions": "planning journeys",
+  triage: "triaging a signal",
+  adjudicate: "checking a broken expectation",
+  "write-steps": "writing repro steps",
+  "summarize-run": "summarising the run",
+  "design-review": "reviewing the design",
+};
+
 /**
- * The gremlin's cursor and attention over the live view. It glides to each element before
- * acting on it, rings the element, ripples on the action, and while the gremlin looks at
- * the result and decides what to do next, a soft scan passes over the page.
+ * The gremlin's cursor over the live view. Every cue comes from a real event:
+ * - the cursor and ring sit on the element the browser is about to act on (agent.pointer,
+ *   measured just before the click, fill or select); the short glide between two real
+ *   positions is the only animation that does not correspond to anything;
+ * - the label names the action and who chose it (step.started actor: rules, model, agent);
+ * - "Looking" shows only while a model request with a screenshot is in flight, and
+ *   "Thinking" while one without a screenshot is (model.started until model.call).
  * Positions are percentages of the page, so they line up with the frame at any size.
  */
 function AgentOverlay({ runId }: { runId: string }) {
-  const { pointer, acting } = useRunSelect(runId, (s) => ({ pointer: s.pointer, acting: s.acting }), shallow);
-  const [looking, setLooking] = useState(false);
-
-  // "Looking" only after a short pause, so quick steps do not flash the scan on and off.
-  useEffect(() => {
-    if (acting) {
-      setLooking(false);
-      return;
-    }
-    const t = setTimeout(() => setLooking(true), 450);
-    return () => clearTimeout(t);
-  }, [acting]);
+  const { pointer, acting, actor, modelActive } = useRunSelect(
+    runId,
+    (s) => ({ pointer: s.pointer, acting: s.acting, actor: s.actor, modelActive: s.modelActive }),
+    shallow,
+  );
+  const seeing = modelActive.find((c) => c.vision);
+  const thinking = modelActive[0];
+  const call = seeing ?? thinking;
 
   const pct = (v: number, of: number) => `${Math.max(0, Math.min(100, (v / Math.max(of, 1)) * 100))}%`;
   const cx = pointer ? pct(pointer.x + pointer.w / 2, pointer.vw) : "50%";
   const cy = pointer ? pct(pointer.y + pointer.h / 2, pointer.vh) : "45%";
+  const label = acting || !call
+    ? `${VERB[pointer?.kind ?? ""] ?? "Acting"}${actor && ACTOR[actor] ? ` · ${ACTOR[actor]}` : ""}`
+    : `${seeing ? "Model looking" : "Model thinking"} · ${TASK[call.task] ?? call.task}`;
 
   return (
     <div aria-hidden className="pointer-events-none absolute inset-0 overflow-hidden">
-      {looking && <div className="agent-scan absolute inset-x-0 h-1/4" />}
+      {seeing && <div className="agent-scan absolute inset-x-0 h-1/4" />}
 
       {pointer && (
         <div
@@ -39,14 +59,16 @@ function AgentOverlay({ runId }: { runId: string }) {
         />
       )}
 
-      <div className="agent-cursor absolute" style={{ left: cx, top: cy, opacity: pointer ? 1 : 0 }}>
+      <div className="agent-cursor absolute" style={{ left: cx, top: cy, opacity: pointer || call ? 1 : 0 }}>
         {pointer && <span key={`ripple-${pointer.seq}`} className="agent-ripple absolute -top-4 -left-4 size-8 rounded-full" />}
         <svg viewBox="0 0 20 22" className="relative size-[22px] drop-shadow-[0_2px_3px_rgba(0,0,0,0.3)]">
           <path d="M2 1.5 2 17.5 6.6 13.4 9.6 20.2 12.6 18.9 9.7 12.2 16 12.2Z" fill="#2a2826" stroke="#fff" strokeWidth="1.6" strokeLinejoin="round" />
         </svg>
-        <span className="absolute top-5 left-4 rounded-[8px] bg-primer px-2 py-0.5 text-[11.5px] font-bold whitespace-nowrap text-[#2a2826] shadow-soft">
-          {looking ? "Looking…" : (VERB[pointer?.kind ?? ""] ?? "Working")}
-        </span>
+        {(pointer || call) && (
+          <span className="absolute top-5 left-4 rounded-[8px] bg-primer px-2 py-0.5 text-[11.5px] font-bold whitespace-nowrap text-[#2a2826] shadow-soft">
+            {label}
+          </span>
+        )}
       </div>
     </div>
   );

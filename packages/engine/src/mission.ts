@@ -146,6 +146,8 @@ export async function runMission(opts: MissionOptions): Promise<MissionResult> {
       const stepId = `ms_${missionIndex + 1}_${String(i + 1).padStart(2, "0")}_${randomUUID().slice(0, 4)}`;
       opts.emit({
         type: "step.started",
+        // The model chose this action (mission-step task).
+        actor: "model",
         stepId,
         surfaceId: current.id,
         actionId: action.id,

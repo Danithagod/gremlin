@@ -103,6 +103,7 @@ export async function runFindingsPipeline(opts: PipelineOptions): Promise<Findin
     // Prefer a chaos/mission step for stateful detectors: its trail rebuilds the cart or
     // form state that a bare explore replay lacks.
     const offending =
+      cluster.signals.find((s) => s.detector === "agent.flagged") ??
       cluster.signals.find((s) => statefulDetectors.has(s.detector) && !s.stepId.startsWith("st_")) ??
       cluster.signals.find(s => s.detector === "perf.slow-interaction") ??
       cluster.signals.reduce((best,s) => s.weight > best.weight ? s : best);
@@ -180,6 +181,18 @@ export async function runFindingsPipeline(opts: PipelineOptions): Promise<Findin
           triaged.set(cluster, await adjudicate(item.offending, cluster));
           continue;
         }
+        if (item.offending.detector === "agent.flagged") {
+          // The agent made the claim and gave a check; reproduction decides, not triage.
+          const d = item.offending.data as { title: string; expected: string; actual: string; severity?: Severity };
+          triaged.set(cluster, {
+            value: {
+              isBug: true, confidence: 0.9, severity: d.severity ?? "medium", category: "functional",
+              title: d.title, expected: d.expected, actual: d.actual,
+              dedupeKey: `agent|${d.title.toLowerCase().replace(/\s+/g, " ").trim()}`,
+            },
+          });
+          continue;
+        }
         const cheap = cluster.weight < triageFloor;
         const result = cheap || expired() ? { value: item.task.fallback() } : await brain.run(item.task);
         // PRD v2 12.2: a cluster below the weight floor skips the model and is kept only
@@ -200,7 +213,7 @@ export async function runFindingsPipeline(opts: PipelineOptions): Promise<Findin
     }
 
     const findingId = `GR-${String(findings.length + 1).padStart(3, "0")}`;
-    const dedupeKey = offending.detector.startsWith("spec.")
+    const dedupeKey = offending.detector.startsWith("spec.") || offending.detector === "agent.flagged"
       ? result.value.dedupeKey
       : dedupeKeyFor(result.value.category, result.value.title, cluster.primaryDetector);
 
@@ -270,7 +283,8 @@ export async function runFindingsPipeline(opts: PipelineOptions): Promise<Findin
     } else if (opts.scripts && offendingStep) {
       // A property reads the whole screen, so its script replays the exact recorded trail:
       // a shortened path can reach the same screen in a different state.
-      const chain = offending.detector.startsWith("spec.") ? steps.trailTo(offendingStep.stepId) : reproChain(offendingStep, graph, steps);
+      const exact = offending.detector.startsWith("spec.") || offending.detector === "agent.flagged";
+      const chain = exact ? steps.trailTo(offendingStep.stepId) : reproChain(offendingStep, graph, steps);
       const spec = opts.scripts.generateReproScript({
         findingId,
         title: finding.title,

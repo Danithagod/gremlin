@@ -69,7 +69,8 @@ export function clusterSignals(signals: Signal[]): SignalCluster[] {
   // several detectors, e.g. perf.slow-interaction + perf.long-task on the same clicks).
   const bySteps = new Map<string, SignalCluster>();
   for (const cluster of [...byKey.values()]) {
-    if (!cluster.stepIds.length || cluster.primaryDetector.startsWith("spec.") || isScreenLevel(cluster.primaryDetector)) continue;
+    // An agent's flag is its own claim with its own check: never merged with detector signals.
+    if (!cluster.stepIds.length || cluster.primaryDetector.startsWith("spec.") || cluster.primaryDetector === "agent.flagged" || isScreenLevel(cluster.primaryDetector)) continue;
     const key = [...cluster.stepIds].sort().join("|");
     const host = bySteps.get(key);
     if (!host) {

@@ -454,8 +454,8 @@
 /* The gremlin's cursor over the live view (LiveScreen). */
 .agent-cursor {
   transition:
-    left 420ms cubic-bezier(0.22, 1, 0.36, 1),
-    top 420ms cubic-bezier(0.22, 1, 0.36, 1),
+    left 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    top 180ms cubic-bezier(0.22, 1, 0.36, 1),
     opacity 200ms ease-out;
 }
 .agent-ring {
@@ -472,7 +472,7 @@
 }
 .agent-ripple {
   background: color-mix(in oklab, var(--primer) 55%, transparent);
-  animation: agent-ripple 700ms 380ms ease-out both;
+  animation: agent-ripple 600ms 120ms ease-out both;
 }
 @keyframes agent-ripple {
   0% { opacity: 0.9; transform: scale(0.3); }

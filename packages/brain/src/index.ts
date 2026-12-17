@@ -26,6 +26,7 @@ export interface CreateBrainOptions {
   cacheDir?: string;
   adapter?: ModelAdapter | null;
   onCall?: ConstructorParameters<typeof GremlinBrain>[0]["onCall"];
+  onCallStart?: ConstructorParameters<typeof GremlinBrain>[0]["onCallStart"];
   log?: ConstructorParameters<typeof GremlinBrain>[0]["log"];
   env?: NodeJS.ProcessEnv;
 }

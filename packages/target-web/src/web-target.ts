@@ -642,6 +642,17 @@ export class WebTarget implements Target {
     this.detectors.saveHar(this.opts.storeDir);
   }
 
+  async capture(outFile: string): Promise<boolean> {
+    if (!this.page) return false;
+    try {
+      fs.mkdirSync(path.dirname(outFile), { recursive: true });
+      await this.page.screenshot({ path: outFile, timeout: 10_000 });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   async clip(stepId: string, outFile: string): Promise<boolean> {
     return this.recording.clip(stepId, outFile);
   }
