@@ -14,7 +14,9 @@ import {
   type RunConfig,
 } from "@gremlin/core";
 import { createBrain, checkBrainConnection } from "@gremlin/brain";
-import { Engine, defaultBudgets, precision, reviews } from "@gremlin/engine";
+import {
+  Engine, defaultBudgets, precision, reviews, readProjectConfig, writeDesignConfig, loadDesignReference, suggestTokenFiles,
+} from "@gremlin/engine";
 import { createWebTarget, verifyRepro } from "@gremlin/target-web";
 import { RunManager, serveStudio, findServer, newToken, writeServerInfo, clearServerInfo } from "@gremlin/server";
 import { spawn, spawnSync } from "node:child_process";
@@ -128,6 +130,7 @@ program
   .option("--allow-origin <origin>", "additional allowed origin (repeatable)", (v, prev: string[]) => [...prev, v], [])
   .option("--allow-destructive", "exercise destructive-looking actions")
   .option("--headed", "show the browser window")
+  .option("--design-pages <n>", "pages to review for design after exploring (default 3, 0 for none)")
   .option("--config <file>", "load options from a JSON config file")
   .action(async (url: string, opts: Record<string, unknown>) => {
     requireModel(opts.llmCalls);
@@ -163,6 +166,7 @@ program
       authFile: (opts.auth as string) ?? (fileOpts.auth as string | undefined),
       loginFile: (opts.login as string) ?? (fileOpts.login as string | undefined),
       vision: process.env.GREMLIN_VISION !== "off",
+      designPages: opts.designPages !== undefined ? Number(opts.designPages) : 3,
     };
 
     if (config.allowDestructive) {
@@ -299,7 +303,11 @@ program
   .description("Connect Gremlin to your coding agent (OpenCode) as an MCP server")
   .option("--global", "add it to the agent's global config instead of this project")
   .option("--print", "only print the setup, change nothing")
-  .action((opts: Record<string, unknown>) => {
+  .option("--tokens <files>", "comma-separated files with your design tokens (CSS variables, Tailwind config, JSON tokens, a taste canvas)")
+  .option("--references <files>", "comma-separated pictures of how screens should look")
+  .option("--design-notes <text>", "design rules in words, e.g. \"Inter for text, 8px grid, radius 10 on cards\"")
+  .option("--no-design", "skip the design reference questions")
+  .action(async (opts: Record<string, unknown>) => {
     // The key is never written into the agent's config: the server reads GREMLIN_LLM_API_KEY
     // from the environment, or from this project's .env.
     const command = ["npx", "gremlin-test", "mcp"];
@@ -334,7 +342,53 @@ program
         "Watch runs live with: npx gremlin-test studio",
       ].join("\n"),
     );
+    if (!opts.print && opts.design !== false) await askDesignReference(opts);
   });
+
+/**
+ * Design review compares screens with the project's own design (decisions, 17 Dec 2026), so
+ * init asks for it: token files, reference pictures, notes. Flags answer without questions.
+ */
+async function askDesignReference(opts: Record<string, unknown>): Promise<void> {
+  const root = process.cwd();
+  const split = (v: unknown) => String(v ?? "").split(",").map((x) => x.trim()).filter(Boolean);
+  const current = readProjectConfig(root).design ?? {};
+  let tokens = opts.tokens !== undefined ? split(opts.tokens) : undefined;
+  let references = opts.references !== undefined ? split(opts.references) : undefined;
+  let notes = opts.designNotes !== undefined ? String(opts.designNotes) : undefined;
+  const asked = tokens === undefined && references === undefined && notes === undefined;
+  if (asked) {
+    if (!process.stdin.isTTY) {
+      console.log("\nDesign reference: not set. Give it with --tokens, --references and --design-notes, or ask your agent to call gremlin_design_reference.");
+      return;
+    }
+    const suggestions = suggestTokenFiles(root);
+    const rl = (await import("node:readline/promises")).createInterface({ input: process.stdin, output: process.stdout });
+    try {
+      console.log("\nDesign review compares each screen with your design system. Tell Gremlin where it is (Enter to skip a question).");
+      const t = await rl.question(
+        `Files with your design tokens${suggestions.length ? ` [${suggestions.join(", ")}]` : ""}${current.tokens?.length ? ` (now: ${current.tokens.join(", ")})` : ""}: `,
+      );
+      tokens = t.trim() === "" ? (current.tokens?.length ? current.tokens : suggestions) : t.trim().toLowerCase() === "none" ? [] : split(t);
+      const r = await rl.question("Pictures of how screens should look (paths, comma-separated): ");
+      references = r.trim() ? split(r) : current.references ?? [];
+      const n = await rl.question("Design rules in words (fonts, grid, radii): ");
+      notes = n.trim() || current.notes || "";
+    } finally {
+      rl.close();
+    }
+  }
+  const missing = [...(tokens ?? []), ...(references ?? [])].filter((rel) => !fs.existsSync(path.resolve(root, rel)));
+  writeDesignConfig(root, { tokens: tokens ?? current.tokens, references: references ?? current.references, notes: notes ?? current.notes });
+  const ref = loadDesignReference(root);
+  console.log(
+    ref
+      ? `\nDesign reference saved in gremlin.config.json: ${ref.fonts.length} font(s) (${ref.fonts.slice(0, 4).join(", ") || "none"}), ${ref.colors.length} colour(s), ` +
+          `${ref.spacing.length} spacing and ${ref.radii.length} radius value(s), ${ref.images.length} picture(s).`
+      : "\nNo design reference: design review will compare each screen with what the screen itself mostly uses.",
+  );
+  if (missing.length) console.log(`Not found: ${missing.join(", ")}`);
+}
 
 program
   .command("report")
@@ -425,6 +479,8 @@ program
         allowedOrigins: [new URL(shop.url).origin],
         headed: Boolean(opts.headed),
         vision: process.env.GREMLIN_VISION !== "off",
+        // Eval scores functional bugs against a known list; design review is measured on its own.
+        designPages: 0,
       };
       const cwd = process.cwd();
       const baseDir = defaultBaseDir(cwd);

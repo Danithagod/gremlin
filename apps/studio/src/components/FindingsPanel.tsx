@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import type { FindingView, SurfaceView } from "@/types";
+import type { DesignIssueView, FindingView, SurfaceView } from "@/types";
+import { artifactUrl } from "@/api";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { GremlinMark } from "@/components/GremlinMark";
@@ -7,10 +8,10 @@ import { Icon } from "@/components/icons";
 import { statusLabel } from "@/lib/findings";
 import { cn } from "@/lib/utils";
 
-export type PanelTab = "bugs" | "review" | "cleared" | "report";
+export type PanelTab = "bugs" | "review" | "cleared" | "design" | "report";
 
 /** Which list a finding belongs in: a verdict wins, then replay status. */
-export function tabOf(f: FindingView): Exclude<PanelTab, "report"> {
+export function tabOf(f: FindingView): Exclude<PanelTab, "report" | "design"> {
   const decision = f.verdict?.decision;
   if (decision === "not-a-bug" || decision === "duplicate") return "cleared";
   if (decision === "bug") return "bugs";
@@ -18,14 +19,15 @@ export function tabOf(f: FindingView): Exclude<PanelTab, "report"> {
   return f.status === "confirmed" ? "bugs" : "review";
 }
 
-const TABS: { id: PanelTab; label: string; icon: "bug" | "review" | "cleared" | "report" }[] = [
+const TABS: { id: PanelTab; label: string; icon: "bug" | "review" | "cleared" | "design" | "report" }[] = [
   { id: "bugs", label: "Bugs", icon: "bug" },
   { id: "review", label: "Review", icon: "review" },
   { id: "cleared", label: "Cleared", icon: "cleared" },
+  { id: "design", label: "Design", icon: "design" },
   { id: "report", label: "Report", icon: "report" },
 ];
 
-const NOTES: Record<Exclude<PanelTab, "report">, string> = {
+const NOTES: Record<Exclude<PanelTab, "report" | "design">, string> = {
   bugs: "Reproduced in fresh browsers, or stamped a bug by you",
   review: "Seen but not confirmed: your call",
   cleared: "Stamped not a bug, or a duplicate",
@@ -33,7 +35,7 @@ const NOTES: Record<Exclude<PanelTab, "report">, string> = {
 
 const SEVERITY_ORDER: Record<string, number> = { critical: 0, high: 1, medium: 2, low: 3 };
 
-const TAG: Record<Exclude<PanelTab, "report">, { text: string; className: string }> = {
+const TAG: Record<Exclude<PanelTab, "report" | "design">, { text: string; className: string }> = {
   bugs: { text: "Bug", className: "bg-destructive text-destructive-foreground" },
   review: { text: "Review", className: "bg-oat text-foreground" },
   cleared: { text: "Cleared", className: "bg-primer/45 text-foreground dark:bg-primer/25" },
@@ -62,9 +64,11 @@ interface Props {
   detailTitle: string;
   onCloseDetail: () => void;
   report: ReportData;
+  runId: string;
+  design: DesignIssueView[];
 }
 
-export function FindingsPanel({ findings, selectedId, tab, onTab, onVisible, onSelect, detail, detailTitle, onCloseDetail, report }: Props) {
+export function FindingsPanel({ findings, selectedId, tab, onTab, onVisible, onSelect, detail, detailTitle, onCloseDetail, report, runId, design }: Props) {
   const [severity, setSeverity] = useState("all");
   const counts = useMemo(() => {
     const c = { bugs: 0, review: 0, cleared: 0 };
@@ -73,7 +77,7 @@ export function FindingsPanel({ findings, selectedId, tab, onTab, onVisible, onS
   }, [findings]);
 
   const rows = useMemo(() => {
-    if (tab === "report") return [];
+    if (tab === "report" || tab === "design") return [];
     return findings
       .filter((f) => tabOf(f) === tab && (severity === "all" || f.severity === severity))
       .sort((a, b) => (SEVERITY_ORDER[a.severity] ?? 9) - (SEVERITY_ORDER[b.severity] ?? 9));
@@ -87,9 +91,9 @@ export function FindingsPanel({ findings, selectedId, tab, onTab, onVisible, onS
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div role="tablist" aria-label="Findings" className="segmented grid grid-cols-4">
+      <div role="tablist" aria-label="Findings" className="segmented grid grid-cols-5">
         {TABS.map((t) => {
-          const count = t.id === "report" ? null : counts[t.id];
+          const count = t.id === "report" ? null : t.id === "design" ? design.filter((d) => d.basis === "measured").length : counts[t.id];
           return (
             <button
               key={t.id}
@@ -135,6 +139,8 @@ export function FindingsPanel({ findings, selectedId, tab, onTab, onVisible, onS
         </div>
       ) : tab === "report" ? (
         <Report report={report} counts={counts} />
+      ) : tab === "design" ? (
+        <DesignList runId={runId} issues={design} />
       ) : (
         <>
           <div className="flex items-center gap-2 px-1 pt-3 pb-2">
@@ -200,6 +206,106 @@ export function FindingsPanel({ findings, selectedId, tab, onTab, onVisible, onS
         </>
       )}
     </div>
+  );
+}
+
+const DESIGN_TAG: Record<DesignIssueView["severity"], string> = {
+  high: "bg-destructive text-destructive-foreground",
+  medium: "bg-oat text-foreground",
+  low: "bg-muted text-muted-foreground",
+};
+
+/**
+ * Design issues: each rests on measured facts the model cited, shown with the numbers and an
+ * outlined crop. What the model saw with nothing measured behind it is listed apart, as opinion.
+ */
+function DesignList({ runId, issues }: { runId: string; issues: DesignIssueView[] }) {
+  const measured = useMemo(
+    () => issues.filter((i) => i.basis === "measured").sort((a, b) => (SEVERITY_ORDER[a.severity] ?? 9) - (SEVERITY_ORDER[b.severity] ?? 9)),
+    [issues],
+  );
+  const opinions = issues.filter((i) => i.basis === "opinion");
+  const [open, setOpen] = useState<string | null>(null);
+  return (
+    <>
+      <div className="px-1 pt-3 pb-2 text-[12px] text-muted-foreground">Measured on the rendered page, then judged by the model</div>
+      <ScrollArea className="min-h-0 flex-1">
+        <div className="flex flex-col gap-2 p-1">
+          {measured.length === 0 && (
+            <div className="flex flex-col items-center gap-2.5 rounded-[14px] border-[1.5px] border-dashed border-border px-4 py-8 text-center">
+              <GremlinMark mood="sleep" className="size-9" />
+              <p className="max-w-[30ch] text-[13px] leading-relaxed text-muted-foreground">
+                {issues.length === 0
+                  ? "No design review yet. Runs review their main pages after exploring; in a session, the agent calls gremlin_design."
+                  : "Nothing measured out of line."}
+              </p>
+            </div>
+          )}
+          {measured.map((d) => {
+            const expanded = open === d.id;
+            return (
+              <div key={d.id} className={cn("rounded-[14px] border-[1.5px] bg-card", expanded ? "border-ring" : "border-border")}>
+                <button
+                  type="button"
+                  aria-expanded={expanded}
+                  onClick={() => setOpen(expanded ? null : d.id)}
+                  className="flex w-full flex-col items-start gap-1.5 rounded-[14px] p-3 text-left outline-none hover:bg-paper focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  <span className="flex w-full items-center gap-2">
+                    <span className={cn("rounded-[6px] px-2 py-0.5 text-[11px] font-bold tracking-[0.02em] uppercase", DESIGN_TAG[d.severity])}>{d.severity}</span>
+                    <span className="font-mono text-[11px] text-muted-foreground">{d.id}</span>
+                    <span className="ml-auto truncate font-mono text-[11px] text-muted-foreground">{d.viewports.join(" · ")}</span>
+                  </span>
+                  <span className="line-clamp-2 text-[14.5px] leading-snug font-semibold [overflow-wrap:anywhere]">{d.title}</span>
+                  <span className="text-[12px] text-muted-foreground">
+                    {pathOf(d.url)} · {d.facts.length} measurement{d.facts.length === 1 ? "" : "s"}
+                    {d.facts.some((f) => f.basis === "tokens") ? " · against your tokens" : ""}
+                  </span>
+                </button>
+                {expanded && (
+                  <div className="flex flex-col gap-2.5 px-3 pb-3">
+                    {d.crop && (
+                      <a href={artifactUrl(runId, d.crop)} target="_blank" rel="noreferrer" className="block overflow-hidden rounded-[10px] border-[1.5px] border-border bg-paper">
+                        <img src={artifactUrl(runId, d.crop)} alt={`${d.id}: the elements, outlined`} className="block h-auto w-full" />
+                      </a>
+                    )}
+                    <ul className="flex flex-col gap-1.5">
+                      {d.facts.map((f) => (
+                        <li key={f.id} className="rounded-[10px] bg-paper px-2.5 py-2 text-[12.5px] leading-snug">
+                          <span className="mr-1.5 font-mono text-[11px] text-muted-foreground">{f.kind}</span>
+                          {f.message}
+                          <span className="mt-0.5 block truncate font-mono text-[11px] text-muted-foreground">{f.selector}</span>
+                        </li>
+                      ))}
+                    </ul>
+                    {d.why && <p className="text-[13px] leading-relaxed text-muted-foreground">{d.why}</p>}
+                    {d.fix && (
+                      <p className="text-[13px] leading-relaxed">
+                        <span className="annotation mr-1.5">Fix</span>
+                        {d.fix}
+                      </p>
+                    )}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+          {opinions.length > 0 && (
+            <div className="mt-2 rounded-[14px] border-[1.5px] border-dashed border-border p-3">
+              <div className="annotation mb-1.5">Opinions · nothing measured</div>
+              <ul className="flex flex-col gap-1.5">
+                {opinions.map((o) => (
+                  <li key={o.id} className="text-[13px] leading-snug">
+                    <span className="font-semibold">{o.title}</span>
+                    {o.why && <span className="text-muted-foreground"> — {o.why}</span>}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </div>
+      </ScrollArea>
+    </>
   );
 }
 

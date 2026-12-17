@@ -164,6 +164,8 @@ export interface RunConfig {
   authFile?: string;
   loginFile?: string;
   vision: boolean;
+  /** Pages to review for design in runs Gremlin drives itself (default 3; 0 turns it off) */
+  designPages?: number;
 }
 
 // ---------------------------------------------------------------------------
@@ -247,6 +249,13 @@ export interface Target {
   clip?(stepId: string, outFile: string): Promise<boolean>;
   /** A screenshot of the screen as it is now, for an agent to look at. */
   capture?(outFile: string): Promise<boolean>;
+  /** Design review (web): measured facts, a screenshot from the top, an outlined crop. */
+  designFacts?(tokens: DesignTokens | null): Promise<DesignFacts>;
+  designShot?(outFile: string, maxHeight?: number): Promise<boolean>;
+  designCrop?(boxes: DesignBox[], label: string, outFile: string): Promise<boolean>;
+  setViewport?(width: number, height: number): Promise<void>;
+  /** Where the target is now (for design review and agent sessions) */
+  currentUrl?(): string;
 }
 
 /**
@@ -283,4 +292,112 @@ export const FINAL_RUN_STATES: readonly RunState[] = ["completed", "stopped", "f
 
 export function isFinalRunState(state: RunState): boolean {
   return FINAL_RUN_STATES.includes(state);
+}
+
+// ---------------------------------------------------------------------------
+// Design review: measured facts about a rendered screen, never a model's impression.
+// ---------------------------------------------------------------------------
+
+export type DesignFactKind =
+  | "font-fallback"
+  | "font-outlier"
+  | "type-scale"
+  | "spacing-off-grid"
+  | "color-outlier"
+  | "radius-outlier"
+  | "misaligned"
+  | "clipped-text"
+  | "contrast"
+  | "image-distorted"
+  | "image-broken"
+  | "text-spill"
+  | "height-mismatch";
+
+export interface DesignBox {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/** One measured departure from the screen's own system or the project's tokens. */
+export interface DesignFact {
+  id: string;
+  kind: DesignFactKind;
+  /** What was measured, in a sentence with the numbers */
+  message: string;
+  /** The measured value, e.g. "Arial", "13px", "#3b82f6", "6px" */
+  value: string;
+  /** What the rest of the screen or the tokens use instead */
+  expected: string;
+  /** Where the expectation came from */
+  basis: "tokens" | "page";
+  /** A selector that finds the element again, and a short text sample */
+  selector: string;
+  sample: string;
+  /** Page coordinates (CSS pixels) of up to three affected elements */
+  boxes: DesignBox[];
+  /** How many elements share this departure */
+  count: number;
+}
+
+export interface DesignFacts {
+  url: string;
+  viewport: { width: number; height: number };
+  /** Full page height, and how much of it the screenshot shows (it stops at a limit) */
+  pageHeight: number;
+  shotHeight?: number;
+  /** What the screen mostly uses, for the model and the report */
+  system: {
+    fonts: { family: string; rendered: string; count: number }[];
+    sizes: { px: number; count: number }[];
+    colors: { hex: string; count: number }[];
+    radii: { px: number; count: number }[];
+    spacingGrid: number | null;
+  };
+  facts: DesignFact[];
+}
+
+/** What the project says its design is (gremlin.config.json "design"), read from its files. */
+export interface DesignReference {
+  /** Files the values came from, relative to the project */
+  sources: string[];
+  fonts: string[];
+  colors: string[];
+  /** Spacing and radius values from the tokens, in px */
+  spacing: number[];
+  radii: number[];
+  /** Pictures of how it should look (paths), and free notes from the user */
+  images: string[];
+  notes: string;
+}
+
+/** The parts of a design reference the measurement compares against. */
+export interface DesignTokens {
+  fonts: string[];
+  colors: string[];
+  spacing: number[];
+  radii: number[];
+}
+
+/**
+ * One design issue on one screen. "measured" issues rest on measured facts the model cited;
+ * "opinion" issues are what the model saw with no measurement behind them, kept apart and
+ * never counted as findings.
+ */
+export interface DesignIssue {
+  id: string; // "DS-003"
+  title: string;
+  severity: "high" | "medium" | "low";
+  basis: "measured" | "opinion";
+  why: string;
+  fix: string;
+  url: string;
+  /** Viewports it was measured at, e.g. ["1280x800", "390x844"] */
+  viewports: string[];
+  facts: DesignFact[];
+  /** Run-relative paths: an outlined crop, and the screenshot the model saw */
+  crop: string | null;
+  shot: string | null;
+  verdict?: "bug" | "not-a-bug";
 }

@@ -19,6 +19,8 @@ import { runFindingsPipeline } from "./pipeline.js";
 import { Oracle } from "./oracle.js";
 import { runExercise } from "./exercise.js";
 import { AgentSession } from "./agent-session.js";
+import { DesignLog, canReviewDesign, reviewDesign } from "./design-review.js";
+import { loadDesignReference } from "./design-reference.js";
 
 export interface EngineOptions {
   config: RunConfig;
@@ -59,6 +61,8 @@ export class Engine {
   private count = 0;
   /** Set when the run is an agent session (mode "agent"): the server feeds it commands. */
   readonly agent: AgentSession | null;
+  /** Design issues found in this run (design.json) */
+  readonly design: DesignLog;
 
   constructor(opts: EngineOptions) {
     this.config = opts.config;
@@ -67,6 +71,7 @@ export class Engine {
     this.onEvent = opts.onEvent;
     this.verify = opts.verify ?? (async () => ({ attempts: 0, reproduced: 0 }));
     this.agent = opts.config.modes.includes("agent") ? new AgentSession() : null;
+    this.design = new DesignLog(opts.store.root);
     this.target =
       typeof opts.target === "function" ? opts.target((event) => this.emit(event)) : opts.target;
   }
@@ -90,6 +95,51 @@ export class Engine {
   }
   private log(message: string, level: "info" | "warn" | "error" = "info"): void {
     this.emit({ type: "log", level, message });
+  }
+
+  /** Review the design of the screen the target is on now. */
+  private reviewDesignNow(phone: boolean) {
+    return reviewDesign({
+      target: this.target,
+      brain: this.brain,
+      log: this.design,
+      storeRoot: this.store.root,
+      reference: loadDesignReference(path.dirname(this.store.baseDir)),
+      phone,
+      emit: (e) => this.emit(e),
+    });
+  }
+
+  /** Visit up to `pages` distinct pages the run reached (start page first) and review each. */
+  private async reviewMainPages(pages: number, deadlineAt: number, stopped: () => boolean): Promise<void> {
+    const seen = new Set<string>();
+    const urls: string[] = [];
+    for (const node of [...this.graph.nodesList()].sort((a, b) => a.depth - b.depth || b.visitCount - a.visitCount)) {
+      let key = node.url;
+      try {
+        const u = new URL(node.url);
+        key = u.pathname.replace(/\/\d+(?=\/|$)/g, "/:n") + u.hash.replace(/\d+/g, "n");
+      } catch {
+        continue;
+      }
+      if (seen.has(key)) continue;
+      seen.add(key);
+      urls.push(node.url);
+    }
+    for (const url of urls.slice(0, pages)) {
+      if (stopped() || Date.now() >= deadlineAt || this.brain.budget().used >= this.config.budgets.modelCalls) break;
+      try {
+        const u = new URL(url);
+        await this.target.perform({
+          id: `nav_goto_${u.pathname}`, kind: "navigate", label: `Open ${u.pathname}${u.hash}`, risk: "safe",
+          payload: { locator: { strategy: "css", css: "body" }, key: "goto", url: `${u.pathname}${u.search}${u.hash}` },
+        });
+        const r = await this.reviewDesignNow(urls.indexOf(url) === 0);
+        this.log(`Design: ${u.pathname}${u.hash} has ${r.issues.length} measured issue(s), ${r.opinions.length} opinion(s)`);
+      } catch (err) {
+        this.log(`Design review of ${url} failed: ${err instanceof Error ? err.message : String(err)}`, "warn");
+      }
+    }
   }
 
   async run(): Promise<RunResult> {
@@ -156,6 +206,7 @@ export class Engine {
           beginTrail: () => this.steps.beginTrail(),
           recordStep: (step) => this.steps.add(step),
           idleMs: Number(process.env.GREMLIN_AGENT_IDLE_MS ?? 10 * 60_000),
+          reviewDesign: canReviewDesign(this.target) ? (phone) => this.reviewDesignNow(phone) : null,
         });
         this.log(`Agent session finished (${session.reason}): ${session.steps} step(s)`);
       }
@@ -314,6 +365,13 @@ export class Engine {
         );
       }
 
+      // Design review of the main pages (autonomous runs; in agent sessions the agent asks).
+      const designPages = config.designPages ?? 3;
+      if (!this.agent && designPages > 0 && canReviewDesign(this.target) && !stopped() && Date.now() < end - 60_000) {
+        this.emit({ type: "phase.changed", phase: "design" });
+        await this.reviewMainPages(designPages, end - 45_000, stopped);
+      }
+
       // Findings pipeline: triage, dedupe, reproduce, verify (PRD 12).
       if (this.signals.length) {
         this.emit({ type: "phase.changed", phase: "triage" });
@@ -382,6 +440,7 @@ export class Engine {
       surfaces: this.graph.nodesList().length,
       signals: this.signals.length,
       findings: findings.length,
+      designIssues: this.design.issues.filter((i) => i.basis === "measured").length,
       modelCalls: this.brain.budget().used,
       durationMs,
     };

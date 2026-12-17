@@ -319,7 +319,7 @@ function RunPanel({
   failed,
   outboundCalls,
   ...rest
-}: Omit<Parameters<typeof FindingsPanel>[0], "report"> & {
+}: Omit<Parameters<typeof FindingsPanel>[0], "report" | "design"> & {
   runId: string;
   summary: RunSummary | null;
   finished: boolean;
@@ -360,7 +360,8 @@ function RunPanel({
       exportHref: finished && !failed ? `/api/report/${runId}` : null,
     };
   }, [totals, rest.findings, summary, outboundCalls, finished, failed, runId]);
-  return <FindingsPanel {...rest} tab={tab} report={report} />;
+  const design = useRunSelect(runId, (s) => s.design);
+  return <FindingsPanel {...rest} runId={runId} tab={tab} report={report} design={design} />;
 }
 
 const emptyReport = { steps: "0", screens: 0, modelCalls: "0", elapsed: "", summaryText: "", surfaces: [], exportHref: null };

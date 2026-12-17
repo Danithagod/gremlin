@@ -59,7 +59,7 @@ export function createApp(manager: RunManager, opts: { studioDir?: string; fontD
   // Agent sessions (PRD §15.2): the agent sends one command at a time and gets its result.
   app.post("/api/runs/:id/agent", async (c) => {
     const body = (await c.req.json().catch(() => null)) as AgentCommand | null;
-    const ops = ["observe", "act", "flag", "finish"];
+    const ops = ["observe", "act", "flag", "design", "finish"];
     if (!body || !ops.includes(String((body as { op?: unknown }).op))) {
       return c.json({ error: `Send {"op": ${ops.map((o) => `"${o}"`).join(" | ")}, ...}.`, code: "invalid-input" }, 400);
     }
@@ -185,6 +185,19 @@ export function createApp(manager: RunManager, opts: { studioDir?: string; fontD
 
   app.get("/api/runs/:id/graph", (c) => c.json(manager.graph(c.req.param("id"))));
   app.get("/api/runs/:id/findings", (c) => c.json({ findings: manager.findings(c.req.param("id")) }));
+  app.get("/api/runs/:id/design", (c) => c.json({ issues: manager.designIssues(c.req.param("id")) }));
+  // The project's design reference (gremlin.config.json "design"), and files that look like tokens.
+  app.get("/api/design-reference", (c) => c.json(manager.designReference()));
+  app.put("/api/design-reference", async (c) => {
+    const body = (await c.req.json().catch(() => null)) as { tokens?: unknown; references?: unknown; notes?: unknown } | null;
+    const list = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : undefined);
+    if (!body) return c.json({ error: "Send {tokens?, references?, notes?}.", code: "invalid-input" }, 400);
+    try {
+      return c.json(manager.setDesignReference({ tokens: list(body.tokens), references: list(body.references), notes: typeof body.notes === "string" ? body.notes : undefined }));
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : String(err), code: "invalid-input" }, 400);
+    }
+  });
   app.get("/api/runs/:id/ledger", (c) => c.json({ calls: manager.ledger(c.req.param("id")) }));
 
   app.get("/api/findings/:findingId", (c) => {

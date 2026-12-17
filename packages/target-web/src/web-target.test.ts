@@ -164,3 +164,33 @@ it("runs a trusted local page setup, detects slow interactions and blocks naviga
     fs.rmSync(dir, { recursive: true, force: true });
   }
 }, 20_000);
+
+it("reports a declared web font that Chrome did not draw", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gremlin-font-"));
+  const server = createServer((req, res) => {
+    if (req.url !== "/") { res.writeHead(404); res.end(); return; }
+    res.writeHead(200, { "content-type": "text/html" });
+    res.end(`<html lang="en"><title>Fonts</title><style>
+      @font-face{font-family:Brandface;src:url(/missing.woff2) format("woff2")}
+      body{font-family:Arial,sans-serif} h1{font-family:Brandface,Georgia,serif}
+      </style><body><h1>Heading in the brand face</h1><p>Body text</p></body></html>`);
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  if (!address || typeof address === "string") throw Error("No port assigned");
+  const origin = "http://127.0.0.1:" + address.port;
+  const target = createWebTarget({ storeDir: dir, emit: () => {}, writeSurface: () => {} });
+  try {
+    await target.open({ url: origin, allowedOrigins: [origin], headed: false, vision: false, allowDestructive: false, perSurfaceActionCap: 20 });
+    const facts = await target.designFacts(null);
+    const fallback = facts.facts.find((f) => f.kind === "font-fallback");
+    expect(fallback?.expected).toBe("brandface");
+    expect(fallback?.value).toMatch(/georgia/i);
+    expect(fallback?.selector).toBe("h1");
+    expect(facts.system.fonts.find((f) => f.family === "arial")?.rendered).toMatch(/arial/i);
+    expect(await target.designCrop(fallback!.boxes, "F1", path.join(dir, "crop.png"))).toBe(true);
+  } finally {
+    await target.close();
+    server.close();
+  }
+}, 30_000);

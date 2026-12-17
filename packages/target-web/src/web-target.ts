@@ -22,10 +22,15 @@ import {
   type TargetConfig,
   type WebActionPayload,
   type WebSurfacePayload,
+  type DesignBox,
+  type DesignTokens,
+  type DesignFactKind,
+  type DesignFacts,
 } from "@gremlin/core";
 import { chromium, type Browser, type BrowserContext, type Page } from "playwright";
 import { enumerateActions, skippedActions, type EnumerateOptions } from "./actions.js";
 import { inspectLayout } from "./layout.js";
+import { measureDesign, settleForDesign, drawOverlay, clearOverlay } from "./design.js";
 import { Recording, publicUrl } from "./evidence.js";
 import { webScripts } from "./repro.js";
 import { DetectorHost } from "./detectors.js";
@@ -640,6 +645,109 @@ export class WebTarget implements Target {
     }
     await this.browser?.close().catch(() => undefined);
     this.detectors.saveHar(this.opts.storeDir);
+  }
+
+  /**
+   * Design facts for the screen as it is now (design review). Waits for fonts and animations,
+   * measures twice 700 ms apart and keeps only facts seen both times, then asks Chrome which
+   * font it actually drew each declared font stack with.
+   */
+  async designFacts(tokens: DesignTokens | null): Promise<DesignFacts> {
+    const page = this.page!;
+    await page.evaluate(settleForDesign, 3000).catch(() => false);
+    const first = await page.evaluate(measureDesign, { tokens });
+    await page.waitForTimeout(700);
+    const raw = await page.evaluate(measureDesign, { tokens });
+    const key = (f: { kind: string; selector: string; value: string }) => `${f.kind}|${f.selector}|${f.value}`;
+    const seen = new Set(first.facts.map(key));
+    const stable = raw.facts.filter((f) => seen.has(key(f)));
+
+    // The face Chrome drew each stack with (CSS.getPlatformFontsForNode).
+    const rendered = new Map<string, string>();
+    try {
+      const cdp = this.cdp!;
+      await cdp.send("DOM.enable");
+      await cdp.send("CSS.enable");
+      const { root } = await cdp.send("DOM.getDocument", { depth: 0 });
+      for (const p of raw.fontProbes) {
+        const { nodeId } = await cdp.send("DOM.querySelector", { nodeId: root.nodeId, selector: `[data-gremlin-font-probe="${p.probe}"]` });
+        if (!nodeId) continue;
+        const { fonts } = await cdp.send("CSS.getPlatformFontsForNode", { nodeId });
+        const top = [...fonts].sort((a, b) => b.glyphCount - a.glyphCount)[0];
+        if (top) rendered.set(p.probe, top.familyName);
+      }
+      await cdp.send("CSS.disable").catch(() => undefined);
+    } catch {
+      // No CDP font data: the fallback check is skipped, the rest stands.
+    } finally {
+      await page.evaluate(() => document.querySelectorAll("[data-gremlin-font-probe]").forEach((el) => el.removeAttribute("data-gremlin-font-probe"))).catch(() => undefined);
+    }
+
+    const generic = /^(serif|sans-serif|monospace|cursive|fantasy|system-ui|ui-[a-z-]+|-apple-system|blinkmacsystemfont)$/i;
+    const tokenFonts = (tokens?.fonts ?? []).map((f) => f.toLowerCase());
+    const facts: DesignFacts["facts"] = stable.map((f) => ({ ...f, kind: f.kind as DesignFactKind, id: "" }));
+    for (const p of raw.fontProbes) {
+      const got = rendered.get(p.probe);
+      if (!got || generic.test(p.first)) continue;
+      // Only a face the page loads (@font-face) or the tokens name is a promise the page made.
+      const promised = raw.webFonts.includes(p.first) || tokenFonts.includes(p.first);
+      const matches = got.toLowerCase().replace(/\s+/g, "").includes(p.first.replace(/\s+/g, "")) || p.first.replace(/\s+/g, "").includes(got.toLowerCase().replace(/\s+/g, ""));
+      if (promised && !matches) {
+        facts.unshift({
+          id: "", kind: "font-fallback", basis: tokenFonts.includes(p.first) ? "tokens" : "page",
+          message: `${p.count} text element(s) ask for "${p.first}" but Chrome drew them in "${got}": the font did not load or is not installed`,
+          value: got, expected: p.first, selector: p.selector, sample: p.sample, boxes: [p.box], count: p.count,
+        });
+      }
+    }
+    facts.forEach((f, i) => (f.id = `F${i + 1}`));
+    return {
+      url: raw.url,
+      viewport: raw.viewport,
+      pageHeight: raw.pageHeight,
+      system: {
+        fonts: raw.fontProbes.map((p) => ({ family: p.first, rendered: rendered.get(p.probe) ?? "unknown", count: p.count })),
+        ...raw.system,
+      },
+      facts,
+    };
+  }
+
+  /** A screenshot of the page from the top, at most maxHeight tall, for the design review. */
+  async designShot(outFile: string, maxHeight = 2400): Promise<boolean> {
+    const page = this.page!;
+    try {
+      fs.mkdirSync(path.dirname(outFile), { recursive: true });
+      const size = await page.evaluate(() => ({ w: document.documentElement.clientWidth, h: document.documentElement.scrollHeight }));
+      await page.screenshot({ path: outFile, fullPage: true, clip: { x: 0, y: 0, width: size.w, height: Math.min(size.h, maxHeight) }, timeout: 15_000 });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /** Evidence crop: the boxes outlined and labelled, with some room around them. */
+  async designCrop(boxes: DesignBox[], label: string, outFile: string): Promise<boolean> {
+    const page = this.page!;
+    if (!boxes.length) return false;
+    try {
+      fs.mkdirSync(path.dirname(outFile), { recursive: true });
+      await page.evaluate(drawOverlay, { boxes, label });
+      const size = await page.evaluate(() => ({ w: document.documentElement.scrollWidth, h: document.documentElement.scrollHeight }));
+      const pad = 32;
+      const x0 = Math.max(0, Math.min(...boxes.map((b) => b.x)) - pad);
+      const y0 = Math.max(0, Math.min(...boxes.map((b) => b.y)) - pad - 24);
+      const x1 = Math.min(size.w, Math.max(...boxes.map((b) => b.x + b.w)) + pad);
+      const y1 = Math.min(size.h, Math.max(...boxes.map((b) => b.y + b.h)) + pad);
+      const width = Math.max(160, Math.min(x1 - x0, 1400));
+      const height = Math.max(80, Math.min(y1 - y0, 900));
+      await page.screenshot({ path: outFile, fullPage: true, clip: { x: x0, y: y0, width, height }, timeout: 15_000 });
+      return true;
+    } catch {
+      return false;
+    } finally {
+      await page.evaluate(clearOverlay).catch(() => undefined);
+    }
   }
 
   async capture(outFile: string): Promise<boolean> {

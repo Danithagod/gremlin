@@ -6,7 +6,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import type { Finding } from "@gremlin/core";
+import type { DesignIssue, Finding } from "@gremlin/core";
 
 const GREMLIN_SVG = `<svg class="mark" viewBox="0 0 44 44" aria-hidden="true">
   <circle cx="22" cy="22" r="21" fill="#2a2826"/>
@@ -116,6 +116,60 @@ export interface ReportInput {
   unexercised: { label: string; reason: string }[];
   ledger: { task: string; servedModel: string | null; latencyMs: number; tokensPerSec: number | null; cached: boolean; ok: boolean }[];
   config: unknown;
+  /** Design issues; read from design.json in the run folder when not given */
+  design?: DesignIssue[];
+}
+
+function readDesign(runFolder: string): DesignIssue[] {
+  const file = path.join(runFolder, "design.json");
+  try {
+    return fs.existsSync(file) ? (JSON.parse(fs.readFileSync(file, "utf8")) as { issues: DesignIssue[] }).issues : [];
+  } catch {
+    return [];
+  }
+}
+
+function designHtml(issues: DesignIssue[]): string {
+  const measured = issues.filter((i) => i.basis === "measured");
+  const opinions = issues.filter((i) => i.basis === "opinion");
+  if (!issues.length) return `<p class="muted">No design issues: either nothing was measured out of line, or no page was reviewed.</p>`;
+  const order = { high: 0, medium: 1, low: 2 } as const;
+  const cards = measured
+    .slice()
+    .sort((a, b) => order[a.severity] - order[b.severity])
+    .map((i) => {
+      const facts = i.facts
+        .map((f) => `<li><span class="mono">${escapeHtml(f.kind)}</span> ${escapeHtml(f.message)} <span class="mono muted">${escapeHtml(f.selector)}</span></li>`)
+        .join("");
+      const page = (() => {
+        try {
+          const u = new URL(i.url);
+          return u.pathname + u.hash;
+        } catch {
+          return i.url;
+        }
+      })();
+      const tone = i.severity === "high" ? "red" : i.severity === "medium" ? "yellow" : "grey";
+      return `<article class="finding">
+        <div class="tag ${tone}"><span class="id">${escapeHtml(i.id)}</span> design · ${escapeHtml(i.severity)}</div>
+        <h3>${escapeHtml(i.title)}</h3>
+        <div class="meta">${escapeHtml(page)} · ${escapeHtml(i.viewports.join(", "))}${i.verdict ? ` · reviewed: ${escapeHtml(i.verdict)}` : ""}</div>
+        <div class="grid2">
+          <div class="box"><h4>Why it matters</h4>${escapeHtml(i.why || "—")}</div>
+          <div class="box"><h4>Fix</h4>${escapeHtml(i.fix || "—")}</div>
+        </div>
+        <h4 class="annotation">Measured</h4>
+        <ol class="steps">${facts}</ol>
+        ${i.crop ? `<div class="evidence"><div class="shot"><img src="${escapeHtml(webPath(i.crop))}" alt="${escapeHtml(i.id)} outlined"><span>${escapeHtml(webPath(i.crop))}</span></div></div>` : ""}
+      </article>`;
+    })
+    .join("");
+  const ops = opinions.length
+    ? `<table><thead><tr><th>Opinion (nothing measured)</th><th>Why</th><th>Page</th></tr></thead><tbody>${opinions
+        .map((o) => `<tr><td>${escapeHtml(o.title)}</td><td>${escapeHtml(o.why)}</td><td class="mono">${escapeHtml(o.url)}</td></tr>`)
+        .join("")}</tbody></table>`
+    : "";
+  return `<p class="lede">Each issue rests on measurements from the rendered page (computed styles and layout, taken twice); the model judged which are real and grouped them. What it saw without a measurement is listed apart as opinion.</p>${cards || `<p class="muted">No measured design issues.</p>`}${ops}`;
 }
 
 export function buildReportHtml(input: ReportInput): string {
@@ -125,6 +179,7 @@ export function buildReportHtml(input: ReportInput): string {
   const realBugs = reviewed.filter((f) => f.verdict?.decision === "bug");
   const precision = reviewed.length ? Math.round((realBugs.length / reviewed.length) * 100) : null;
 
+  const design = input.design ?? readDesign(input.runFolder);
   const findingsHtml = input.findings
     .map((f) => {
       const shots = f.evidence
@@ -194,6 +249,7 @@ ${CSS}
 <div class="counts">
   <div class="count hot"><b>${confirmed.length}</b><span>confirmed</span></div>
   <div class="count"><b>${flaky.length}</b><span>flaky</span></div>
+  ${design.length ? `<div class="count"><b>${design.filter((i) => i.basis === "measured").length}</b><span>design issues</span></div>` : ""}
   <div class="count"><b>${input.totals.surfaces}</b><span>screens</span></div>
   <div class="count"><b>${input.totals.steps}</b><span>steps</span></div>
   <div class="count"><b>${(input.totals.durationMs / 60000).toFixed(1)}m</b><span>run time</span></div>
@@ -204,6 +260,9 @@ ${CSS}
 
 <h2>Findings</h2>
 ${findingsHtml || `<p class="muted">No findings were raised in this run.</p>`}
+
+<h2>Design</h2>
+${designHtml(design)}
 
 <h2>Deliberately not exercised</h2>
 ${

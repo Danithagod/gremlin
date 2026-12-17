@@ -104,3 +104,18 @@ export interface BudgetView {
   timeMs: number;
   modelCalls: number;
 }
+
+/** A design issue (design.json, "design.issue" events). */
+export interface DesignIssueView {
+  id: string;
+  title: string;
+  severity: "high" | "medium" | "low";
+  basis: "measured" | "opinion";
+  why: string;
+  fix: string;
+  url: string;
+  viewports: string[];
+  facts: { id: string; kind: string; message: string; value: string; expected: string; basis: "tokens" | "page"; selector: string; sample: string }[];
+  crop: string | null;
+  shot: string | null;
+}

@@ -3,7 +3,7 @@
 import type { z } from "zod";
 import type { ModelCall } from "@gremlin/core";
 
-export type PhaseShare = "explore" | "chaos" | "mission" | "triage" | "report" | "spec" | "judge" | "adjudicate";
+export type PhaseShare = "explore" | "chaos" | "mission" | "triage" | "report" | "spec" | "judge" | "adjudicate" | "design";
 
 export interface BudgetState {
   total: number;
@@ -56,7 +56,8 @@ export interface Brain {
 /** Split of the model budget by use (PRD v2 11.3). Triage and adjudicate are protected. */
 export function defaultShares(total: number): Record<PhaseShare, { total: number; used: number }> {
   const pct: Record<PhaseShare, number> = {
-    spec: 0.25, judge: 0.25, adjudicate: 0.12, explore: 0.1, chaos: 0.03, mission: 0.08, triage: 0.12, report: 0.05,
+    // design: the design review's own share, so judging steps cannot spend it (decisions, 17 Dec 2026).
+    spec: 0.22, judge: 0.22, adjudicate: 0.11, explore: 0.1, chaos: 0.03, mission: 0.08, triage: 0.11, design: 0.08, report: 0.05,
   };
   const shares = {} as Record<PhaseShare, { total: number; used: number }>;
   let assigned = 0;

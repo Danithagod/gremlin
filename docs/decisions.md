@@ -1260,3 +1260,48 @@ Gremlin is tried on his other projects.
 
 Open: Gremlin does not close an overlay that covers its target and reports the timeout as a
 finding ("did not complete"). Real sites with chat widgets will hit this.
+
+## 17 Dec 2026: Gremlin is a harness for coding agents, always with a model, with design review (Danish's direction)
+
+Danish: Gremlin must never run without a model; it is primarily a harness that a coding agent
+uses to test the UI it is building, during development, on local apps (deployments come much
+later). The live view must show only what really happens. Playwright alone has no taste, so
+Gremlin should review the visual design with proper guardrails. His answers to the four
+questions: (1) both modes, agent-driven steps first, Gremlin's own runs second; (2) ask for
+design tokens or references at init; (3) Gremlin's own vision model reviews with a critic
+prompt, and the screenshot also goes to the agent; (4) design issues get their own Studio tab
+and report section.
+
+- **Model required.** `run` and `eval` exit 2 without a key, with `GREMLIN_BRAIN=off` or with
+  `--llm-calls` below 1. The server refuses runs and sessions without one (`no-model`, 412).
+  Tests inject a stand-in adapter (`new RunManager(dir, { adapter })`) that answers nothing
+  usable, so they exercise the code-only fallbacks without a key.
+- **Honest live view.** The 450 ms "Looking" timer is gone. The cursor label comes from
+  `step.started` (now with `actor`: agent, model, rules or replay) and from `model.started`
+  (new: sent just before a request goes out, with the task and whether a screenshot is
+  attached) and `model.call`. The scan band shows only while a request with a screenshot is in
+  flight. In explore, chaos and soak the rules choose steps, and the label says so.
+- **Agent sessions** (`modes: ["agent"]`): `gremlin_open`, `observe` (text, action ids, new
+  signals, a screenshot as image content), `act`, `flag`, `finish`. Every step is recorded and
+  checked like any other. A flag is an `agent.flagged` signal with a check (text, element,
+  count, value or url, stating the correct behaviour); triage takes it as a bug without asking
+  the model, and the repro script asserts the check, so a wrong claim is refuted by replay.
+  Sessions finish after 10 idle minutes.
+- **Design review** (PRD §15.5): measurements first, then a model review that may only cite
+  them; unmeasured observations are opinions, kept apart. Design review has its own 8% share of
+  the call budget, taken from spec (25→22%), judge (25→22%), adjudicate (12→11%) and triage
+  (12→11%), so judging steps cannot spend it. Runs Gremlin drives review up to 3 pages after
+  exploring; `eval` sets this to 0, since it scores functional bugs.
+- **On the demo shop** (one model call, no reference): first version measured 3 facts; the
+  model judged the 17px wordmark intentional, raised the near-white and the 2 px control-height
+  mismatch, and listed the broken product image and the overflowing boot title as opinions,
+  plus a false "footer cut off" (the screenshot stops at 2400 px). Broken images and text
+  spilling out of its box are now measured facts, and the prompt says where the screenshot
+  stops. Second probe: both planted bugs became high-severity measured issues with concrete
+  fixes, the wordmark was still judged intentional, and the false opinion was gone.
+- **MCP:** 17 tools (`gremlin_design`, `gremlin_design_reference` added). Error codes add
+  `no-model`, `closed`, `step-failed`.
+
+Open: the design reference is read from token files with simple parsers (CSS custom properties,
+`font-family`, Tailwind `fontFamily`/`borderRadius`, JSON tokens by key name); a project whose
+tokens live elsewhere (CSS-in-JS, a Figma export) should use notes or reference pictures for now.

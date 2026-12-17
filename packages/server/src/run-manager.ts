@@ -5,10 +5,13 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import type { Finding, RunConfig, RunState, Verdict } from "@gremlin/core";
+import type { DesignIssue, DesignReference, Finding, RunConfig, RunState, Verdict } from "@gremlin/core";
 import { RunStore, defaultBaseDir, isFinalRunState, redactDeep } from "@gremlin/core";
 import { createBrain, type ModelAdapter } from "@gremlin/brain";
-import { Engine, defaultBudgets, addIgnoreRules, writeReport, AgentCommandError, type AgentCommand } from "@gremlin/engine";
+import {
+  Engine, defaultBudgets, addIgnoreRules, writeReport, AgentCommandError, type AgentCommand,
+  readProjectConfig, writeDesignConfig, loadDesignReference, suggestTokenFiles, type DesignConfig,
+} from "@gremlin/engine";
 import { createWebTarget, verifyRepro } from "@gremlin/target-web";
 
 export interface RunSummary {
@@ -347,6 +350,37 @@ export class RunManager {
     if (live && live.findingsById.size) return [...live.findingsById.values()];
     const file = path.join(this.runsDir(), runId, "findings.json");
     return fs.existsSync(file) ? (JSON.parse(fs.readFileSync(file, "utf8")) as { findings: Finding[] }).findings : [];
+  }
+
+  designIssues(runId: string): DesignIssue[] {
+    const live = this.live.get(runId);
+    if (live) return live.engine.design.issues;
+    const file = path.join(this.runsDir(), runId, "design.json");
+    return fs.existsSync(file) ? (JSON.parse(fs.readFileSync(file, "utf8")) as { issues: DesignIssue[] }).issues : [];
+  }
+
+  /** The project folder: the one that holds .gremlin */
+  projectRoot(): string {
+    return path.dirname(this.baseDir);
+  }
+
+  designReference(): { config: DesignConfig; reference: DesignReference | null; suggestions: string[]; missing: string[] } {
+    const root = this.projectRoot();
+    const config = readProjectConfig(root).design ?? {};
+    const missing = [...(config.tokens ?? []), ...(config.references ?? [])].filter((rel) => !fs.existsSync(path.resolve(root, rel)));
+    return { config, reference: loadDesignReference(root), suggestions: suggestTokenFiles(root), missing };
+  }
+
+  /** Replace the parts given; paths must stay inside the project. */
+  setDesignReference(next: DesignConfig): ReturnType<RunManager["designReference"]> {
+    const root = this.projectRoot();
+    const current = readProjectConfig(root).design ?? {};
+    for (const rel of [...(next.tokens ?? []), ...(next.references ?? [])]) {
+      const abs = path.resolve(root, rel);
+      if (path.relative(root, abs).startsWith("..") || path.isAbsolute(path.relative(root, abs))) throw new Error(`${rel} is outside the project folder.`);
+    }
+    writeDesignConfig(root, { tokens: next.tokens ?? current.tokens, references: next.references ?? current.references, notes: next.notes ?? current.notes });
+    return this.designReference();
   }
 
   ledger(runId: string): unknown[] {

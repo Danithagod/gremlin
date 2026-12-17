@@ -15,6 +15,7 @@ export type AgentCommand =
   | { op: "observe"; screenshot?: boolean }
   | { op: "act"; actionId?: string; value?: string; option?: string; goto?: string; reload?: boolean; press?: string }
   | { op: "flag"; title: string; expected: string; actual: string; severity?: Severity; check: FlagCheck }
+  | { op: "design"; phone?: boolean }
   | { op: "finish" };
 
 /** Thrown back to the caller as an error with a stable code. */
@@ -69,6 +70,8 @@ export interface AgentSessionContext {
   recordStep(step: Parameters<import("./steps.js").StepLog["add"]>[0]): StepRecord;
   /** Finish on its own after this long without a command */
   idleMs: number;
+  /** Design review of the screen as it is now; null when the target cannot measure design */
+  reviewDesign: ((phone: boolean) => Promise<unknown>) | null;
 }
 
 const MAX_ACTIONS = 120;
@@ -191,6 +194,9 @@ export class AgentSession {
           heard = ctx.signals().length;
           return { flagged: true, stepId: lastStepId, note: "Recorded. Gremlin replays the steps three times in fresh browsers when the session finishes." };
         }
+        case "design":
+          if (!ctx.reviewDesign) throw new AgentCommandError("invalid-input", "This target cannot measure design.");
+          return await ctx.reviewDesign(cmd.phone === true);
         case "finish":
           return { finishing: true };
       }

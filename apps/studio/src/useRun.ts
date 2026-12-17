@@ -1,10 +1,11 @@
 import { useCallback, useRef, useSyncExternalStore } from "react";
-import type { BudgetView, MetricSample, FindingView, SignalView, StepView, SurfaceView } from "./types";
+import type { BudgetView, DesignIssueView, MetricSample, FindingView, SignalView, StepView, SurfaceView } from "./types";
 
 export interface RunState {
   steps: StepView[];
   signals: SignalView[];
   findings: FindingView[];
+  design: DesignIssueView[];
   surfaces: SurfaceView[];
   phase: string;
   logs: string[];
@@ -54,6 +55,7 @@ export const EMPTY: RunState = {
   steps: [],
   signals: [],
   findings: [],
+  design: [],
   surfaces: [],
   phase: "launch",
   logs: [],
@@ -351,6 +353,10 @@ export function reduce(s: RunState, evt: Record<string, unknown>): RunState {
       const f = evt.finding as FindingView;
       const others = s.findings.filter((x) => x.id !== f.id);
       return { ...s, findings: [...others, f] };
+    }
+    case "design.issue": {
+      const d = evt.issue as DesignIssueView;
+      return { ...s, design: [...s.design.filter((x) => x.id !== d.id), d] };
     }
     case "model.call": {
       const done = (evt.call as { id?: string } | undefined)?.id;

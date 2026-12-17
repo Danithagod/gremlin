@@ -155,6 +155,49 @@ export const schemas = {
     },
     output: { flagged: z.literal(true), stepId: z.string(), note: z.string() },
   },
+  gremlin_design: {
+    input: {
+      runId: z.string(),
+      phone: z.boolean().optional().describe("Also measure and review at a phone size (390×844); the viewport is put back after"),
+    },
+    output: {
+      url: z.string(),
+      factsMeasured: z.number().int(),
+      basis: z.enum(["tokens", "page"]).describe("tokens: compared with the project's design reference; page: with what the screen itself mostly uses"),
+      modelReviewed: z.boolean().describe("False when the model gave no usable answer: every measured fact is then listed as its own issue"),
+      screenshot: z.string().nullable().describe("Absolute path of the screenshot the model saw"),
+      issues: z.array(
+        z.object({
+          id: z.string(),
+          title: z.string(),
+          severity: z.enum(["high", "medium", "low"]),
+          why: z.string(),
+          fix: z.string(),
+          viewports: z.array(z.string()),
+          facts: z.array(z.object({ kind: z.string(), message: z.string(), selector: z.string(), value: z.string(), expected: z.string() })),
+          crop: z.string().nullable().describe("Absolute path of a crop with the elements outlined"),
+        }),
+      ),
+      opinions: z.array(z.object({ title: z.string(), why: z.string() })).describe("What the model saw with no measurement behind it: worth a look, not a finding"),
+      intentional: z.array(z.object({ fact: z.string(), reason: z.string() })).describe("Measured departures the model judged deliberate"),
+    },
+  },
+  gremlin_design_reference: {
+    input: {
+      tokens: z.array(z.string()).optional().describe("Project-relative files holding design tokens: CSS with custom properties, a Tailwind config, a JSON token file, a taste canvas"),
+      references: z.array(z.string()).optional().describe("Project-relative pictures (PNG, JPEG, WebP) of how screens should look"),
+      notes: z.string().max(4000).optional().describe("Rules in words, e.g. 'Headings in Fraunces, body in Inter; 8px grid; radius 10 on cards'"),
+    },
+    output: {
+      configured: z.boolean(),
+      tokens: z.array(z.string()),
+      references: z.array(z.string()),
+      notes: z.string(),
+      read: z.object({ fonts: z.array(z.string()), colors: z.number().int(), spacing: z.array(z.number()), radii: z.array(z.number()), images: z.number().int() }).nullable(),
+      suggestions: z.array(z.string()).describe("Files in the project that look like design tokens"),
+      missing: z.array(z.string()).describe("Configured files that do not exist"),
+    },
+  },
   gremlin_finish: {
     input: { runId: z.string() },
     output: { runId: z.string(), state: runState, studioUrl: z.string() },
@@ -292,7 +335,7 @@ class Backend {
   }
 
   /** Call the server; one retry after finding (or restarting) it, if the connection fails. */
-  async call<T>(method: "GET" | "POST", route: string, body?: unknown): Promise<T> {
+  async call<T>(method: "GET" | "POST" | "PUT", route: string, body?: unknown): Promise<T> {
     for (let attempt = 0; ; attempt++) {
       const info = await this.ensure();
       let res: Response;
@@ -426,7 +469,7 @@ export function createMcpServer(opts: McpOptions): McpServer {
         "Gremlin is a test harness for the web app you are building, run on its local dev server. You drive a real browser; Gremlin watches every step " +
         "(errors, failed requests, dead controls, slow interactions, layout, accessibility), its own model checks what each screen should do, and every bug " +
         "is reproduced in fresh browsers before it counts. The loop: gremlin_open with the app's local URL (give the user the studioUrl to watch live), " +
-        "gremlin_observe, gremlin_act on the screens you changed, gremlin_flag anything wrong with a check Gremlin can test, gremlin_finish, gremlin_wait, " +
+        "gremlin_observe, gremlin_act on the screens you changed, gremlin_flag anything wrong with a check Gremlin can test, gremlin_design on screens you changed to catch visual drift (fonts, spacing, colours, alignment), gremlin_finish, gremlin_wait, " +
         "gremlin_findings with status=confirmed, gremlin_finding for steps and the repro script, fix the code, then gremlin_replay to confirm the fix. " +
         "gremlin_run instead lets Gremlin explore on its own with its model.",
     },
@@ -568,6 +611,104 @@ export function createMcpServer(opts: McpOptions): McpServer {
       try {
         const r = await agentCall<{ flagged: true; stepId: string; note: string }>(runId, { op: "flag", ...flag });
         return ok(`Flagged "${flag.title}" at ${r.stepId}. ${r.note}`, r);
+      } catch (err) {
+        return fail(err);
+      }
+    },
+  );
+
+  server.registerTool(
+    "gremlin_design",
+    {
+      title: "Review the design of this screen",
+      description:
+        "Measure the current screen of an agent session for design drift, then have Gremlin's model review it: fonts that fell back or do not belong, " +
+        "sizes off the type scale, spacing off the grid, near-miss colours, mismatched radii and control heights, 1-3 px misalignment, clipped text, low contrast, " +
+        "stretched images. Every issue cites what was measured; things seen with no measurement are listed apart as opinions. Compared with the project's design " +
+        "reference when one is set (gremlin_design_reference), else with what the screen mostly uses. Returns the screenshot and outlined crops.",
+      inputSchema: schemas.gremlin_design.input,
+      outputSchema: schemas.gremlin_design.output,
+      annotations: openWorld,
+    },
+    async ({ runId, phone }) => {
+      try {
+        type Fact = { kind: string; message: string; selector: string; value: string; expected: string; basis: string };
+        type Issue = { id: string; title: string; severity: "high" | "medium" | "low"; why: string; fix: string; viewports: string[]; facts: Fact[]; crop: string | null; shot: string | null };
+        const r = await agentCall<{ url: string; issues: Issue[]; opinions: Issue[]; intentional: { fact: { message: string }; reason: string }[]; factsMeasured: number; usedModel: boolean }>(
+          runId,
+          { op: "design", phone: phone === true },
+        );
+        const runDir = path.join(backend.runsDir, runId);
+        const abs = (rel: string | null) => (rel ? path.join(runDir, rel) : null);
+        const shot = abs(r.issues[0]?.shot ?? r.opinions[0]?.shot ?? null);
+        const data = {
+          url: r.url,
+          factsMeasured: r.factsMeasured,
+          basis: (r.issues.some((i) => i.facts.some((f) => f.basis === "tokens")) ? "tokens" : "page") as "tokens" | "page",
+          modelReviewed: r.usedModel,
+          screenshot: shot,
+          issues: r.issues.map((i) => ({
+            id: i.id, title: i.title, severity: i.severity, why: i.why, fix: i.fix, viewports: i.viewports,
+            facts: i.facts.map((f) => ({ kind: f.kind, message: f.message, selector: f.selector, value: f.value, expected: f.expected })),
+            crop: abs(i.crop),
+          })),
+          opinions: r.opinions.map((o) => ({ title: o.title, why: o.why })),
+          intentional: r.intentional.map((i) => ({ fact: i.fact.message, reason: i.reason })),
+        };
+        const lines = data.issues.map((i) => `${i.id} [${i.severity}] ${i.title}${i.fix ? ` — fix: ${i.fix}` : ""}`);
+        const text =
+          `${data.factsMeasured} fact(s) measured on ${data.url}; ${data.issues.length} issue(s), ${data.opinions.length} opinion(s).` +
+          (lines.length ? `\n${lines.join("\n")}` : "") +
+          (data.modelReviewed ? "" : "\nThe model gave no usable answer, so each measured fact is listed as its own issue.");
+        const images: { type: "image"; data: string; mimeType: string }[] = [];
+        for (const file of [shot, ...data.issues.slice(0, 3).map((i) => i.crop)]) {
+          if (file && fs.existsSync(file)) images.push({ type: "image", data: fs.readFileSync(file).toString("base64"), mimeType: "image/png" });
+        }
+        return { content: [{ type: "text" as const, text }, ...images], structuredContent: data };
+      } catch (err) {
+        return fail(err);
+      }
+    },
+  );
+
+  server.registerTool(
+    "gremlin_design_reference",
+    {
+      title: "Get or set the project's design reference",
+      description:
+        "What design review compares screens with: token files (CSS variables, Tailwind config, JSON tokens, a taste canvas), pictures of how screens should look, " +
+        "and notes. Call with no arguments to read it. If nothing is configured, ask the user which files hold their tokens (suggestions lists likely ones) and " +
+        "whether they have reference pictures, then call again with them. Saved in gremlin.config.json.",
+      inputSchema: schemas.gremlin_design_reference.input,
+      outputSchema: schemas.gremlin_design_reference.output,
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    },
+    async (args) => {
+      try {
+        type Ref = {
+          config: { tokens?: string[]; references?: string[]; notes?: string };
+          reference: { fonts: string[]; colors: string[]; spacing: number[]; radii: number[]; images: string[] } | null;
+          suggestions: string[];
+          missing: string[];
+        };
+        const change = args.tokens !== undefined || args.references !== undefined || args.notes !== undefined;
+        const r = change ? await backend.call<Ref>("PUT", "/api/design-reference", args) : await backend.call<Ref>("GET", "/api/design-reference");
+        const data = {
+          configured: Boolean(r.reference),
+          tokens: r.config.tokens ?? [],
+          references: r.config.references ?? [],
+          notes: r.config.notes ?? "",
+          read: r.reference
+            ? { fonts: r.reference.fonts, colors: r.reference.colors.length, spacing: r.reference.spacing, radii: r.reference.radii, images: r.reference.images.length }
+            : null,
+          suggestions: r.suggestions,
+          missing: r.missing,
+        };
+        const text = data.read
+          ? `Design reference: ${data.read.fonts.length} font(s), ${data.read.colors} colour(s), ${data.read.spacing.length} spacing and ${data.read.radii.length} radius value(s), ${data.read.images} picture(s).` +
+            (data.missing.length ? ` Missing: ${data.missing.join(", ")}.` : "")
+          : `No design reference set. Ask the user for their token files${data.suggestions.length ? ` (likely: ${data.suggestions.join(", ")})` : ""} and reference pictures, then call again with them.`;
+        return ok(text, data);
       } catch (err) {
         return fail(err);
       }

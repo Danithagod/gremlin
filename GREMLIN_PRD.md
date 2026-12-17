@@ -838,11 +838,17 @@ gremlin run <url> [options]      Run against a URL and write a run folder
   --allow-origin <origin>        additional allowed origin (repeatable)
   --allow-destructive            exercise destructive-looking actions
   --headed                       show the browser window
+  --design-pages <n>             pages to review for design after exploring (default 3, 0 for none)
   --config <file>                load options from a config file
 gremlin studio [--port <n>]      Start this project's server and open the UI; attaches if one runs
   --detach                       start it in the background and return
 gremlin stop                     Stop this project's background server
-gremlin init [--global]          Add Gremlin to OpenCode as an MCP server (never writes the key)
+gremlin init [--global]          Add Gremlin to OpenCode as an MCP server (never writes the key),
+                                 then ask for the design reference (gremlin.config.json "design")
+  --tokens <files>               token files: CSS variables, Tailwind config, JSON tokens, a taste canvas
+  --references <files>           pictures of how screens should look
+  --design-notes <text>          design rules in words
+  --no-design                    skip the design questions
 gremlin report <runId> [--open]  Export the static HTML report
 gremlin replay <findingId>       Re-run a finding's reproduction script
 gremlin eval                     Run against the demo app and score against planted bugs
@@ -852,18 +858,35 @@ gremlin mcp                      Start the MCP server on stdio
 
 `gremlin doctor` must report clearly, without printing the key: whether the key variable is set, whether a one-token `auto` request succeeds, and which model served it.
 
+**A model is required** (decision, 17 Dec 2026). `run` and `eval` exit with code 2 when
+`GREMLIN_LLM_API_KEY` is not set, when `GREMLIN_BRAIN=off`, or with `--llm-calls` below 1; the
+server refuses to start a run or a session without one (`no-model`, HTTP 412).
+
 ### 15.2 MCP tools
 
 Every tool declares an input and an output schema and returns `structuredContent` plus the
 same JSON as text. Errors are results with `isError` and text `Error [<code>]: <message>`,
 with no structured content (MCP clients check it against the output schema even on errors).
 Codes, a closed set: `not-found`, `invalid-url`, `invalid-input`, `not-allowed`, `busy`,
-`not-finished`, `no-repro`, `server-unavailable`. Finding IDs repeat across runs, so every
-finding tool takes `runId`.
+`not-finished`, `no-repro`, `server-unavailable`, `no-model`, `closed`, `step-failed`. Finding
+IDs repeat across runs, so every finding tool takes `runId`.
+
+**Agent sessions are the main path** (decision, 17 Dec 2026). The coding agent that is
+building the app drives the browser step by step; Gremlin performs each step, records it with
+its evidence, runs every detector and its own model's checks on it, and when the session
+finishes it triages, reproduces and verifies like any run. `gremlin_run`, where Gremlin picks
+the steps with its own model, stays as the second way.
 
 | Tool | Arguments | Returns |
 |---|---|---|
-| `gremlin_run` | `url`, optional `modes`, `minutes`, `steps`, `modelCalls` | `runId`, `state`, `url`, `model` (on/off), `studioUrl` |
+| `gremlin_open` | `url`, optional `minutes` (default 30), `allowDestructive` | `runId`, `studioUrl`, and the first observation |
+| `gremlin_observe` | `runId`, optional `screenshot` (default true) | URL, the screen as text, actions with ids, new signals, a screenshot (also as image content) |
+| `gremlin_act` | `runId`, and `actionId` (with `value` or `option` for fields) or `goto`, `reload`, `press` | Step id, whether the screen changed, URL, timings, new signals |
+| `gremlin_flag` | `runId`, `title`, `expected`, `actual`, `check`, optional `severity` | Recorded; the `check` (text, element, count, value or url) is what replay tests |
+| `gremlin_design` | `runId`, optional `phone` | Design issues citing measurements, opinions, intentional departures, screenshot and outlined crops (§15.5) |
+| `gremlin_design_reference` | optional `tokens`, `references`, `notes` | The design reference and what was read from it, likely token files, missing files |
+| `gremlin_finish` | `runId` | The state; triage and verification follow |
+| `gremlin_run` | `url`, optional `modes`, `minutes`, `steps`, `modelCalls` (at least 1) | `runId`, `state`, `url`, `studioUrl` |
 | `gremlin_status` | `runId` | State, phase, budgets used against limits, findings by status, `studioUrl` |
 | `gremlin_wait` | `runId`, optional `timeoutSeconds` (default 45) | The status once final, or `timedOut: true` |
 | `gremlin_findings` | `runId`, optional `status`, `minSeverity`, `limit` | ID, title, severity, status, category, what happened, verdict |
@@ -874,9 +897,11 @@ finding tool takes `runId`.
 | `gremlin_runs` | optional `limit` | Recent runs |
 | `gremlin_report` | `runId` | Path of the static HTML report |
 
-Tool descriptions and the server's instructions tell the agent the intended loop: run, wait,
-read confirmed findings, fix, replay to confirm the fix. `gremlin_run` accepts local addresses
-only, unless an origin is listed in `GREMLIN_ALLOW_ORIGINS`.
+Tool descriptions and the server's instructions tell the agent the intended loop: open the
+app's local dev URL, observe, act on the screens it changed, flag what is wrong with a check,
+review the design of those screens, finish, wait, read confirmed findings, fix, replay to
+confirm the fix. `gremlin_open` and `gremlin_run` accept local addresses only, unless an
+origin is listed in `GREMLIN_ALLOW_ORIGINS`.
 
 ### 15.3 HTTP API
 
@@ -889,6 +914,10 @@ POST /api/runs/:id/stop             stop a run
 GET  /api/runs/:id/graph            surfaces and edges
 GET  /api/runs/:id/findings         findings
 GET  /api/runs/:id/ledger           model calls and totals
+POST /api/runs/:id/agent            an agent session command: {op: observe | act | flag | design | finish, ...}
+GET  /api/runs/:id/design           design issues
+GET  /api/design-reference          the design reference, what was read from it, likely token files
+PUT  /api/design-reference          set tokens, references, notes (paths inside the project)
 GET  /api/findings/:id              one finding
 POST /api/findings/:id/verdict      record a verdict
 POST /api/findings/:id/replay       re-run the reproduction
@@ -897,7 +926,7 @@ GET  /api/runs/:id/live             live view frames (SSE)
 GET  /artifacts/:runId/*            evidence files, read-only
 ```
 
-Write routes (`POST`) need the header `x-gremlin-token` with the token from
+Write routes (`POST`, `PUT`) need the header `x-gremlin-token` with the token from
 `.gremlin/server.json`; the Studio page receives it in a meta tag.
 
 ### 15.4 One server per project, run states, and the package
@@ -926,7 +955,38 @@ through MCP need a final state, else `not-finished`.
 Third-party packages are ordinary dependencies. The key is read from
 `GREMLIN_LLM_API_KEY`, from the environment or from `GREMLIN_` lines in the project's `.env`.
 `scripts/install-test.mjs` installs the tarball with npm and with Bun into fresh folders and
-drives the installed binary over stdio MCP through the whole loop.
+drives the installed binary over stdio MCP: without a key it checks the tool list, the design
+reference tool and the `no-model` refusal; with a key, a whole agent session (open, act, flag,
+design, finish, wait, findings, replay, report).
+
+### 15.5 Design review (decision, 17 Dec 2026)
+
+Detectors and Playwright see whether the app works, not whether it looks right. Design review
+catches drift a designer would: the wrong typeface, a size off the type scale, spacing off the
+grid, a colour that is almost the palette's, mismatched radii or control heights, edges 1–3 px
+apart, clipped or spilling text, low contrast, broken or stretched images.
+
+1. **Measure** (`packages/target-web`). After fonts load and animations settle, computed
+   styles and layout are read twice, 700 ms apart; only facts seen both times count. Chrome
+   reports which face it drew each font stack with (`CSS.getPlatformFontsForNode`), so a web
+   font that failed to load is a fact, not a guess. Each fact has an id, the measured value,
+   what is expected, its basis (`tokens` or `page`), a selector and up to three boxes.
+2. **Compare** with the project's design reference when there is one (fonts, colours,
+   spacing and radii read from the token files `init` asked for), otherwise with what the
+   screen itself mostly uses. Departures are raised only against a clear majority.
+3. **Review** (`packages/brain`, task `design-review`, its own 8% share of the call budget).
+   The model sees the screenshot, the facts, the reference and its pictures. Guardrail: an
+   issue must cite fact ids; ids that do not exist are dropped, and an issue left with none is
+   dropped. What it sees with no measurement behind it is an **opinion**, listed apart and never
+   counted. It may mark a fact intentional (a wordmark, a status colour). Without a usable
+   answer each fact stands as its own issue.
+4. **Viewports.** Optionally again at 390×844; the same facts at both sizes are one issue.
+5. **Evidence.** An outlined, labelled crop of the cited elements, and the screenshot.
+
+Design issues (`DS-001`…) live in `design.json` in the run folder, the Studio's Design tab and
+the report's Design section, apart from findings. In agent sessions the agent calls
+`gremlin_design`; runs Gremlin drives itself review up to `--design-pages` pages after
+exploring (the first also at phone size).
 
 ---
 
@@ -1232,6 +1292,19 @@ Acceptance:
 - Record the eval numbers. Write the README: what it is, how to run it, results, limitations, disclosures.
 - Capture the redacted Nexus usage screenshot and the ledger screen.
 - Record the demo video (section 23). Submit on HackerSquad on Sunday night, not Monday morning.
+
+### 19.6a M7: agent harness and design review (Thu 17 Dec)
+
+- A model is required everywhere (§15.1); the live view shows only real activity: the agent
+  cursor and labels come from `step.started` (with its actor: agent, model, rules, replay) and
+  `model.started`/`model.call` events, never from timers.
+- Agent sessions over MCP (§15.2) with `gremlin_open`, `observe`, `act`, `flag`, `finish`.
+  A flag carries a check; its repro script asserts the check, so replay confirms or refutes it.
+- Design review (§15.5), the design reference at `init`, the Design tab and report section.
+- **Acceptance:** all tests pass; on the demo shop an agent session confirms a flagged bug and
+  refuses a wrong flag; design review measures planted drift on a fixture page and nothing on a
+  consistent one, detects a web font that did not load, and on the shop the model cites only
+  measured facts; the install test passes with npm and Bun.
 
 ### 19.7 Cut lines
 

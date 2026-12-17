@@ -62,7 +62,9 @@ const errorCode = (r: Result) => errorCodeOf(r);
 let client: Client;
 
 beforeAll(async () => {
-  baseDir = fs.mkdtempSync(path.join(os.tmpdir(), "gremlin-mcp-"));
+  // The project folder is the parent of .gremlin (gremlin.config.json is written there).
+  baseDir = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "gremlin-mcp-")), ".gremlin");
+  fs.mkdirSync(baseDir);
   shop = spawn(process.execPath, [path.join(ROOT, "apps", "buggy-shop", "server.mjs")], {
     env: { ...process.env, PORT: String(SHOP_PORT), BUGS: "on" },
     stdio: ["ignore", "pipe", "ignore"],
@@ -84,10 +86,12 @@ afterAll(() => {
 });
 
 describe("tool list", () => {
-  it("lists exactly the fifteen tools, each with input and output schemas", async () => {
+  it("lists exactly the seventeen tools, each with input and output schemas", async () => {
     const { tools } = await client.listTools();
     expect(tools.map((t) => t.name).sort()).toEqual([
       "gremlin_act",
+      "gremlin_design",
+      "gremlin_design_reference",
       "gremlin_finding",
       "gremlin_findings",
       "gremlin_finish",
@@ -288,6 +292,29 @@ describe("an agent session", () => {
     });
     expect(wrong.isError).toBeFalsy();
   });
+
+  it("reviews the design of the screen it is on", async () => {
+    const ref = await call(client, "gremlin_design_reference", {});
+    expect(ref.structuredContent!.configured).toBe(false);
+    const set = await call(client, "gremlin_design_reference", { notes: "Body text 16px; 8px grid; radius 10 on cards" });
+    expect(set.structuredContent!.configured).toBe(true);
+    expect(fs.existsSync(path.join(path.dirname(baseDir), "gremlin.config.json"))).toBe(true);
+    expect(errorCode(await call(client, "gremlin_design_reference", { tokens: ["../outside.css"] }))).toBe("invalid-input");
+
+    const r = await call(client, "gremlin_design", { runId, phone: true });
+    expect(r.isError, r.content[0]?.text).toBeFalsy();
+    const d = r.structuredContent as { factsMeasured: number; modelReviewed: boolean; screenshot: string | null; issues: { facts: unknown[]; viewports: string[]; crop: string | null }[] };
+    // The stand-in model answers nothing usable: every measured fact stands as its own issue.
+    expect(d.modelReviewed).toBe(false);
+    expect(d.issues.length).toBeGreaterThan(0);
+    expect(d.issues.every((i) => i.facts.length === 1)).toBe(true);
+    expect(new Set(d.issues.flatMap((i) => i.viewports))).toEqual(new Set(["1280x800", "390x844"]));
+    expect(d.screenshot && fs.existsSync(d.screenshot)).toBe(true);
+    expect(r.content.filter((c) => c.type === "image").length).toBeGreaterThan(0);
+    // The viewport was put back.
+    const obs = await call(client, "gremlin_observe", { runId, screenshot: false });
+    expect(obs.isError).toBeFalsy();
+  }, 120_000);
 
   it("finishes, then confirms only the real bug", async () => {
     const fin = await call(client, "gremlin_finish", { runId });

@@ -8,7 +8,7 @@ import { cn } from "@/lib/utils";
 type Name =
   | "live" | "map" | "ledger" | "bug" | "review" | "cleared" | "report" | "recorder" | "pause"
   | "eye" | "stop" | "export" | "back" | "sun" | "moon" | "replay" | "close" | "step" | "launch"
-  | "flag" | "chaos" | "shield" | "arrow";
+  | "flag" | "chaos" | "shield" | "arrow" | "design";
 
 const PATHS: Record<Name, { fill?: string; d: string }> = {
   live: { fill: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z", d: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM10 8.5l5 3.5-5 3.5z" },
@@ -33,6 +33,7 @@ const PATHS: Record<Name, { fill?: string; d: string }> = {
   chaos: { fill: "M13 2.5 5.5 13H11l-1 8.5L18.5 10H13z", d: "M13 2.5 5.5 13H11l-1 8.5L18.5 10H13z" },
   shield: { fill: "M12 3 4.5 6v5.5c0 4.5 3.2 8 7.5 9.5 4.3-1.5 7.5-5 7.5-9.5V6z", d: "M12 3 4.5 6v5.5c0 4.5 3.2 8 7.5 9.5 4.3-1.5 7.5-5 7.5-9.5V6zM12 8v5M12 16v.01" },
   arrow: { d: "M7 17 17 7M9 7h8v8" },
+  design: { fill: "M3.5 15.5 15.5 3.5l5 5-12 12z", d: "M3.5 15.5 15.5 3.5l5 5-12 12zM7 12l2 2M10 9l3 3M13 6l2 2" },
   launch: { fill: "M12 3c3 2.5 4.5 5.8 4.5 9.5L12 17l-4.5-4.5C7.5 8.8 9 5.5 12 3z", d: "M12 3c3 2.5 4.5 5.8 4.5 9.5L12 17l-4.5-4.5C7.5 8.8 9 5.5 12 3zM7.5 12.5 5 15l2.5 1M16.5 12.5 19 15l-2.5 1M12 9.5v.01M10.5 19.5 12 21l1.5-1.5" },
 };
 
