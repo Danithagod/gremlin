@@ -1,86 +1,62 @@
-import { useEffect, useMemo, useState } from "react";
-import { Activity, ArrowLeft, BookOpen, CircleStop, Globe, Layers, ListTree, Loader2, Square, XCircle } from "lucide-react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { ArrowLeft, Loader2, XCircle } from "lucide-react";
 import { toast } from "sonner";
 import { api } from "@/api";
-import { useRun } from "@/useRun";
+import { getRunState, shallow, useRunSelect, type RunState } from "@/useRun";
 import { Degradation } from "@/components/Degradation";
 import { RunMap } from "@/components/RunMap";
 import { FlightRecorder } from "@/components/FlightRecorder";
-import { FindingsRail } from "@/components/FindingsRail";
+import { FindingsPanel, tabOf, type PanelTab } from "@/components/FindingsPanel";
 import { Inspector } from "@/components/Inspector";
 import { Stage } from "@/components/Stage";
 import { GremlinMark } from "@/components/GremlinMark";
-import type { FindingView, ReviewDraft, RunSummary } from "@/types";
-import { Badge } from "@/components/ui/badge";
+import { Icon } from "@/components/icons";
+import type { FindingView, ReviewDraft, RunSummary, StepView } from "@/types";
 import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 
 interface Props {
   runId: string;
+  /** False while the ledger is open over this run: it stays mounted but hidden. */
+  active: boolean;
   summary: RunSummary | null;
   missing: boolean;
+  /** Top-bar slot for this run's navigation, status and actions */
+  headerSlot: HTMLElement | null;
   onBack: () => void;
   onOpenLedger: () => void;
 }
 
-function Stat({ icon, label, value }: { icon: React.ReactNode; label: string; value: React.ReactNode }) {
-  return (
-    <div className="flex items-center gap-1.5 px-2.5 py-1">
-      <span className="text-muted-foreground">{icon}</span>
-      <span className="font-display text-[19px] leading-none font-semibold tabular-nums">{value}</span>
-      <span className="annotation hidden text-[9.5px] sm:inline">{label}</span>
-    </div>
-  );
-}
+type Panel = "review" | "map" | "degradation";
 
-function StatusBadge({ finished, status, phase }: { finished: boolean; status: string | null; phase: string }) {
-  if (!finished) {
-    const label = phase === "launch" ? "starting" : phase;
-    return (
-      <Badge
-        aria-live="polite"
-        className="gap-1.5 rounded-full border-2 border-foreground bg-primer px-3 py-1 font-mono text-[10.5px] font-bold tracking-[0.12em] text-ink uppercase hover:bg-primer"
-      >
-        <span className="blink-dot size-1.5 rounded-full bg-ink" />
-        {label}
-      </Badge>
-    );
+const RECORDER_KEY = "gremlin-recorder";
+const NO_LINES: string[] = [];
+
+const SHORTCUTS: [string[], string][] = [
+  [["J", "K"], "next and previous finding"],
+  [["B"], "mark as a bug"],
+  [["C"], "clear: not a bug"],
+  [["D"], "duplicate"],
+  [["N"], "needs more info"],
+  [["1–4"], "severity"],
+  [["Space"], "flip before and after"],
+  [["←", "→"], "step back and forward"],
+  [["R"], "replay the finding"],
+  [["Esc"], "close the detail"],
+];
+
+const clock = (ms: number) => Math.floor(ms / 60000) + ":" + String(Math.floor(ms / 1000) % 60).padStart(2, "0");
+
+function hostPath(url: string): string {
+  try {
+    const u = new URL(url);
+    return u.host + (u.pathname === "/" ? "" : u.pathname);
+  } catch {
+    return url;
   }
-  if (status === "failed") {
-    return (
-      <Badge
-        variant="outline"
-        aria-live="polite"
-        className="gap-1.5 rounded-full border-destructive/40 bg-destructive/10 px-3 py-1 font-mono text-[10.5px] font-bold tracking-[0.12em] text-destructive uppercase"
-      >
-        <XCircle className="size-3" />
-        run failed
-      </Badge>
-    );
-  }
-  if (status === "stopped") {
-    return (
-      <Badge
-        variant="outline"
-        aria-live="polite"
-        className="gap-1.5 rounded-full border-foreground/25 bg-muted px-3 py-1 font-mono text-[10.5px] font-bold tracking-[0.12em] text-muted-foreground uppercase"
-      >
-        <CircleStop className="size-3" />
-        run stopped
-      </Badge>
-    );
-  }
-  return (
-    <Badge
-      variant="outline"
-      aria-live="polite"
-      className="gap-1.5 rounded-full border-success/40 bg-success/10 px-3 py-1 font-mono text-[10.5px] font-bold tracking-[0.12em] text-success uppercase"
-    >
-      <span className="size-1.5 rounded-full bg-success" />
-      run complete
-    </Badge>
-  );
 }
 
 function firstLine(text: string): string {
@@ -88,40 +64,348 @@ function firstLine(text: string): string {
   return line.length > 180 ? `${line.slice(0, 177)}…` : line;
 }
 
-export function Run({ runId, summary, missing, onBack, onOpenLedger }: Props) {
-  const state = useRun(runId);
+/** The step a view should show: a pinned step, or the newest one while following. */
+function pickStep(s: RunState, selected: number): StepView | null {
+  if (!s.steps.length) return null;
+  return s.steps[selected < 0 ? s.steps.length - 1 : Math.min(selected, s.steps.length - 1)] ?? null;
+}
+
+/*
+ * Each part of the run screen below subscribes only to the slice of run state it shows.
+ * A new step redraws the activity area, the recorder and the clock; the panel redraws when
+ * a finding changes; the shell that holds them redraws only on your own clicks.
+ */
+
+/** Top bar: views, status and clock, stop or export. Redraws on the clock tick only. */
+function RunHeader({
+  runId,
+  summary,
+  finished,
+  runStatus,
+  panel,
+  onPanel,
+  onOpenLedger,
+  stopping,
+  onStop,
+}: {
+  runId: string;
+  summary: RunSummary | null;
+  finished: boolean;
+  runStatus: string | null;
+  panel: Panel;
+  onPanel: (p: Panel) => void;
+  onOpenLedger: () => void;
+  stopping: boolean;
+  onStop: () => void;
+}) {
+  const { phase, elapsedMs, budgetMs } = useRunSelect(runId, (s) => ({ phase: s.phase, elapsedMs: s.elapsedMs, budgetMs: s.budgets?.timeMs }), shallow);
+  const target = summary?.url ?? "";
+  const elapsed = elapsedMs || (summary?.endedAt ? summary.endedAt - summary.startedAt : 0);
+  const failed = runStatus === "failed";
+  const tone = !finished ? "bg-primer/35 text-foreground dark:bg-primer/20" : failed ? "bg-destructive/15 text-destructive" : "bg-muted text-muted-foreground";
+  const label = !finished
+    ? phase === "launch"
+      ? "Starting"
+      : phase.charAt(0).toUpperCase() + phase.slice(1)
+    : failed
+      ? "Run failed"
+      : runStatus === "stopped"
+        ? "Run stopped"
+        : "Run complete";
+  const views = [
+    { id: "review" as const, icon: "live" as const, label: finished ? "Run" : "Live" },
+    { id: "map" as const, icon: "map" as const, label: "Map" },
+    { id: "degradation" as const, icon: "recorder" as const, label: "Loops" },
+  ];
+  const navButton = "flex h-8 items-center gap-1.5 rounded-[10px] px-2.5 text-[13.5px] outline-none focus-visible:ring-2 focus-visible:ring-ring";
+
+  return (
+    <>
+      <span className="hidden max-w-[260px] truncate text-[14px] text-muted-foreground lg:inline" title={target}>
+        {target ? hostPath(target) : "loading run…"}
+      </span>
+      <nav aria-label="Run views" className="segmented">
+        {views.map((v) => (
+          <button key={v.id} type="button" aria-current={panel === v.id ? "page" : undefined} onClick={() => onPanel(v.id)} className={navButton}>
+            <Icon name={v.icon} className="size-4" />
+            {v.label}
+          </button>
+        ))}
+        <button type="button" onClick={onOpenLedger} className={navButton}>
+          <Icon name="ledger" className="size-4" />
+          Ledger
+        </button>
+      </nav>
+      <span className="flex-1" />
+      <span className={cn("inline-flex h-8 items-center gap-2 rounded-[10px] px-3 text-[13px] font-semibold whitespace-nowrap", tone)}>
+        <span className={cn("size-[7px] rounded-full", !finished ? "blink-dot bg-success" : failed ? "bg-destructive" : "bg-stone")} />
+        <span aria-live="polite">{label}</span>
+        <span className="font-normal tabular-nums opacity-80">
+          · {clock(elapsed)}
+          {budgetMs ? ` of ${clock(budgetMs)}` : ""}
+        </span>
+      </span>
+      {!finished && (
+        <button
+          type="button"
+          disabled={stopping}
+          onClick={onStop}
+          className="flex h-9 items-center gap-1.5 rounded-[10px] border-[1.5px] border-ring px-3 text-[13.5px] text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60"
+        >
+          {stopping ? <Loader2 className="size-4 animate-spin" /> : <Icon name="stop" className="size-4" />}
+          {stopping ? "Stopping…" : "Stop run"}
+        </button>
+      )}
+      {finished && !failed && (
+        <a
+          href={`/api/report/${runId}`}
+          target="_blank"
+          rel="noreferrer"
+          className="flex h-9 items-center gap-1.5 rounded-[10px] bg-primary px-3.5 text-[13.5px] font-semibold text-primary-foreground outline-none hover:brightness-95 focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <Icon name="export" className="size-4" /> Export report
+        </a>
+      )}
+    </>
+  );
+}
+
+/** The activity area: the screen the gremlin is on and its commentary. Redraws per step. */
+function Activity({
+  runId,
+  selectedStep,
+  finding,
+  showBefore,
+  onToggle,
+  failed,
+  finished,
+  toolbar,
+}: {
+  runId: string;
+  selectedStep: number;
+  finding: FindingView | null;
+  showBefore: boolean;
+  onToggle: () => void;
+  failed: boolean;
+  finished: boolean;
+  toolbar: ReactNode;
+}) {
+  const step = useRunSelect(runId, (s) => (finding ? s.steps.find((x) => x.stepId === finding.stepIds[0]) ?? null : pickStep(s, selectedStep)));
+  const feed = useRunSelect(runId, (s) => (finding ? NO_LINES : s.logs));
+  const url = useRunSelect(runId, (s) => {
+    const at = (id?: string) => s.surfaces.find((x) => x.surfaceId === id)?.url ?? "";
+    return step ? at(showBefore ? step.surfaceId : step.afterSurfaceId) || at(step.surfaceId) : "";
+  });
+  return (
+    <Stage
+      runId={runId}
+      step={step}
+      finding={finding}
+      showBefore={showBefore}
+      onToggle={onToggle}
+      emptyHint={failed ? "The run failed before it could capture a screen." : undefined}
+      toolbar={toolbar}
+      url={url}
+      feed={feed}
+      live={!finished && selectedStep < 0 && !finding}
+    />
+  );
+}
+
+/** The flight recorder dock: the run on one tape. Redraws per step. */
+function RecorderDock({
+  runId,
+  findings,
+  selectedStep,
+  finished,
+  runStatus,
+  outboundCalls,
+  onSelect,
+  onFinding,
+  onClose,
+  onLoops,
+}: {
+  runId: string;
+  findings: FindingView[];
+  selectedStep: number;
+  finished: boolean;
+  runStatus: string | null;
+  outboundCalls?: number;
+  onSelect: (i: number) => void;
+  onFinding: (id: string) => void;
+  onClose: () => void;
+  onLoops: () => void;
+}) {
+  const s = useRunSelect(
+    runId,
+    (r) => ({ steps: r.steps, signals: r.signals, samples: r.samples, usedSteps: r.usedSteps, budgets: r.budgets, modelCalls: r.modelCalls, connected: r.connected }),
+    shallow,
+  );
+  const modelCalls = outboundCalls ?? s.modelCalls;
+  const latest = s.samples.at(-1);
+  return (
+    <section aria-label="Flight recorder" className="board flex shrink-0 flex-col gap-2 px-3 pt-2.5 pb-3">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+        <span className="pl-1 text-[14px] font-bold">Flight recorder</span>
+        <span className="hidden items-center gap-3 text-[12px] text-muted-foreground md:inline-flex">
+          <span className="inline-flex items-center gap-1.5"><span className="h-3 w-1.5 rounded-[2px] bg-stone/75" /> action</span>
+          <span className="inline-flex items-center gap-1.5"><span className="h-3 w-1.5 rounded-[2px] bg-stone/30" /> waiting</span>
+          <span className="inline-flex items-center gap-1.5"><span className="h-3 w-1.5 rounded-[2px] bg-destructive" /> signal</span>
+          <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-3.5 rounded-[3px] bg-oat" /> finding</span>
+        </span>
+        {latest && (
+          <button type="button" className="hidden gap-1.5 text-[12px] text-muted-foreground tabular-nums hover:text-foreground lg:inline-flex" onClick={onLoops} title="View loop details">
+            Heap {latest.metrics.heapMB} MB · DOM {latest.metrics.domNodes}
+          </button>
+        )}
+        <span className="flex-1" />
+        <span className="text-[12px] text-muted-foreground tabular-nums">
+          {s.usedSteps}
+          {s.budgets ? ` of ${s.budgets.steps}` : ""} steps · {s.signals.length} signals · {modelCalls}
+          {s.budgets ? ` of ${s.budgets.modelCalls}` : ""} calls
+        </span>
+        <span className={cn("flex items-center gap-1.5 text-[12px] font-semibold", !finished && s.connected ? "text-success" : "text-muted-foreground")}>
+          <span className={cn("size-1.5 rounded-full bg-stone/50", !finished && s.connected && "blink-dot bg-success")} />
+          {finished ? (runStatus === "failed" ? "failed" : runStatus === "stopped" ? "stopped" : "complete") : s.connected ? "live" : "connecting…"}
+        </span>
+        <button
+          type="button"
+          aria-label="Hide flight recorder"
+          onClick={onClose}
+          className="flex size-7 items-center justify-center rounded-[9px] border-[1.5px] border-input outline-none hover:border-ring focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <Icon name="close" className="size-3.5" />
+        </button>
+      </div>
+      <div className="tape h-[120px] w-full rounded-[14px] border-[1.5px] border-border">
+        <FlightRecorder
+          steps={s.steps}
+          signals={s.signals}
+          findings={findings}
+          selected={selectedStep}
+          emptyText={runStatus === "failed" ? "The run failed before any steps were recorded." : undefined}
+          onSelect={onSelect}
+          onFinding={onFinding}
+          samples={s.samples}
+        />
+      </div>
+    </section>
+  );
+}
+
+/** The map view: screens and the actions between them. Redraws when the map grows. */
+function MapView({ runId, finished, findings, onStep, onFinding }: { runId: string; finished: boolean; findings: FindingView[]; onStep: (i: number) => void; onFinding: (id: string) => void }) {
+  const s = useRunSelect(runId, (r) => ({ surfaces: r.surfaces, steps: r.steps }), shallow);
+  return <RunMap runId={runId} finished={finished} surfaces={s.surfaces} steps={s.steps} findings={findings} onStep={onStep} onFinding={onFinding} />;
+}
+
+function LoopsView({ runId, finished }: { runId: string; finished: boolean }) {
+  const samples = useRunSelect(runId, (r) => r.samples);
+  return <Degradation samples={samples} finished={finished} />;
+}
+
+/** The finding or step detail in the right panel. Reads signals and logs for its step. */
+function Detail(props: Omit<Parameters<typeof Inspector>[0], "signals" | "logs"> & { runId: string }) {
+  const s = useRunSelect(props.runId, (r) => ({ signals: r.signals, logs: r.logs }), shallow);
+  return <Inspector {...props} signals={s.signals} logs={s.logs} />;
+}
+
+/** The right panel. Its report tab subscribes to run totals only while it is open. */
+function RunPanel({
+  runId,
+  summary,
+  tab,
+  finished,
+  failed,
+  outboundCalls,
+  ...rest
+}: Omit<Parameters<typeof FindingsPanel>[0], "report"> & {
+  runId: string;
+  summary: RunSummary | null;
+  finished: boolean;
+  failed: boolean;
+  outboundCalls?: number;
+}) {
+  const totals = useRunSelect(
+    runId,
+    (s) =>
+      tab === "report"
+        ? { usedSteps: s.usedSteps, surfaces: s.surfaces, modelCalls: s.modelCalls, elapsedMs: s.elapsedMs, summaryText: s.summaryText, stopReason: s.stopReason }
+        : null,
+    shallow,
+  );
+  const report = useMemo(() => {
+    if (!totals) return emptyReport;
+    const reviewed = rest.findings.filter((f) => f.verdict?.decision === "bug" || f.verdict?.decision === "not-a-bug");
+    const byDetector = new Map<string, { reviewed: number; bugs: number }>();
+    for (const f of reviewed) {
+      for (const name of new Set(f.detectors ?? [])) {
+        const row = byDetector.get(name) ?? { reviewed: 0, bugs: 0 };
+        row.reviewed++;
+        if (f.verdict?.decision === "bug") row.bugs++;
+        byDetector.set(name, row);
+      }
+    }
+    const precision = reviewed.length ? reviewed.filter((f) => f.verdict?.decision === "bug").length / reviewed.length : undefined;
+    const stopReason = totals.stopReason ?? summary?.stopReason;
+    const elapsed = totals.elapsedMs || (summary?.endedAt ? summary.endedAt - summary.startedAt : 0);
+    return {
+      steps: String(totals.usedSteps),
+      screens: totals.surfaces.length,
+      modelCalls: String(outboundCalls ?? Math.max(totals.modelCalls, summary?.modelCalls ?? 0)),
+      elapsed: `in ${clock(elapsed)}`,
+      summaryText: [totals.summaryText ?? summary?.summaryText, stopReason && stopReason !== "completed" ? stopReason.replaceAll("-", " ") : ""].filter(Boolean).join(" · "),
+      precision: precision != null ? { share: precision, reviewed: reviewed.length, byDetector: [...byDetector.entries()] } : undefined,
+      surfaces: totals.surfaces,
+      exportHref: finished && !failed ? `/api/report/${runId}` : null,
+    };
+  }, [totals, rest.findings, summary, outboundCalls, finished, failed, runId]);
+  return <FindingsPanel {...rest} tab={tab} report={report} />;
+}
+
+const emptyReport = { steps: "0", screens: 0, modelCalls: "0", elapsed: "", summaryText: "", surfaces: [], exportHref: null };
+
+export function Run({ runId, active, summary, missing, headerSlot, onBack, onOpenLedger }: Props) {
+  const queryClient = useQueryClient();
+  // The shell's own slice: how the run ended and its findings. Never the steps or logs.
+  const core = useRunSelect(runId, (s) => ({ finished: s.finished, status: s.status, error: s.error, findings: s.findings }), shallow);
   const [selectedStep, setSelectedStep] = useState(-1);
   const [selectedFinding, setSelectedFinding] = useState<string | null>(null);
   const [showBefore, setShowBefore] = useState(false);
   const [replays, setReplays] = useState<Record<string, string>>({});
   const [visible, setVisible] = useState<FindingView[]>([]);
   const [drafts, setDrafts] = useState<Record<string, ReviewDraft>>({});
-  const [outboundCalls, setOutboundCalls] = useState<number>();
-  const [panel, setPanel] = useState<"review" | "map" | "degradation">("review");
+  const [panel, setPanel] = useState<Panel>("review");
   const [stopping, setStopping] = useState(false);
+  const [tab, setTab] = useState<PanelTab>("bugs");
+  // What the right panel shows in place of its list: the selected finding, or a step.
+  const [detail, setDetail] = useState<"finding" | "step" | null>(null);
+  const [recorderOn, setRecorderOn] = useState(() => {
+    try {
+      return localStorage.getItem(RECORDER_KEY) !== "off";
+    } catch {
+      return true;
+    }
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem(RECORDER_KEY, recorderOn ? "on" : "off");
+    } catch {
+      // private mode: ignore
+    }
+  }, [recorderOn]);
   // Verdicts on historical runs come back from the API only; keep them locally so the
   // stamp appears immediately without waiting for a reload.
   const [patches, setPatches] = useState<Record<string, FindingView>>({});
   // The SSE replay carries the events as they happened, before later verdicts. Load the
   // persisted findings too so stamps survive a reload.
-  const [persisted, setPersisted] = useState<FindingView[]>([]);
-  useEffect(() => {
-    let alive = true;
-    api
-      .findings(runId)
-      .then((list) => {
-        if (alive) setPersisted(list);
-      })
-      .catch(() => {});
-    return () => {
-      alive = false;
-    };
-  }, [runId]);
+  const persistedQuery = useQuery({ queryKey: ["findings", runId], queryFn: () => api.findings(runId) });
+  const persisted = persistedQuery.data;
 
   const findings = useMemo(() => {
     const byId = new Map<string, FindingView>();
-    for (const f of persisted) byId.set(f.id, f);
-    for (const f of state.findings) {
+    for (const f of persisted ?? []) byId.set(f.id, f);
+    for (const f of core.findings) {
       const prev = byId.get(f.id);
       byId.set(f.id, prev?.verdict && !f.verdict ? { ...f, verdict: prev.verdict } : f);
     }
@@ -130,26 +414,31 @@ export function Run({ runId, summary, missing, onBack, onOpenLedger }: Props) {
       const verdict = saved && (!f.verdict || saved.at >= f.verdict.at) ? saved : f.verdict;
       return { ...f, severity: verdict?.severityOverride ?? f.severity, verdict };
     });
-  }, [persisted, state.findings, patches]);
+  }, [persisted, core.findings, patches]);
 
   const finding = useMemo(() => findings.find((f) => f.id === selectedFinding) ?? null, [findings, selectedFinding]);
-  const step = state.steps.length ? state.steps[selectedStep < 0 ? state.steps.length - 1 : Math.min(selectedStep, state.steps.length - 1)] : null;
+  // Only a pinned step is read here; following the newest step is the activity area's job.
+  const pinnedStep = useRunSelect(runId, (s) => (detail === "step" ? pickStep(s, selectedStep) : null));
 
   // A historical run's summary knows whether it finished, stopped or failed even when the
   // event log has no run.finished event.
   const summaryFinished = summary != null && summary.status !== "running";
-  const finished = state.finished || summaryFinished;
-  const runStatus = state.status ?? (summaryFinished ? summary.status : null) ?? (finished ? "completed" : null);
-  const runError = state.error ?? summary?.error ?? null;
+  const finished = core.finished || summaryFinished;
+  const runStatus = core.status ?? (summaryFinished ? summary.status : null) ?? (finished ? "completed" : null);
+  const runError = core.error ?? summary?.error ?? null;
+  const failed = runStatus === "failed";
 
+  // Shared with the ledger screen, so opening it after the run shows the calls at once.
+  const ledger = useQuery({ queryKey: ["ledger", runId], queryFn: () => api.ledger(runId), enabled: finished });
+  const outboundCalls = ledger.data?.length ? ledger.data.filter((c) => !c.cached).length : undefined;
+
+  // When the run ends, refresh what other screens cached about it (status, run list).
   useEffect(() => {
-    if (!finished) return;
-    let active = true;
-    api.ledger(runId).then((calls) => {
-      if (active && calls.length) setOutboundCalls(calls.filter((c) => !c.cached).length);
-    }).catch(() => {});
-    return () => { active = false; };
-  }, [runId, finished]);
+    if (!core.finished) return;
+    void queryClient.invalidateQueries({ queryKey: ["run", runId] });
+    void queryClient.invalidateQueries({ queryKey: ["runs"] });
+    void queryClient.invalidateQueries({ queryKey: ["findings", runId] });
+  }, [core.finished, runId, queryClient]);
 
   const draft = (finding && drafts[finding.id]) ?? {
     note: finding?.verdict?.note ?? "",
@@ -165,10 +454,13 @@ export function Run({ runId, summary, missing, onBack, onOpenLedger }: Props) {
   const selectFinding = (id: string) => {
     setPanel("review");
     setSelectedFinding(id);
+    setDetail("finding");
     setShowBefore(false);
     const f = findings.find((x) => x.id === id);
+    if (f) setTab(tabOf(f));
     if (f?.stepIds[0]) {
-      const idx = f.stepIds.map((id) => state.steps.findIndex((s) => s.stepId === id)).find((i) => i >= 0);
+      const steps = getRunState(runId).steps;
+      const idx = f.stepIds.map((sid) => steps.findIndex((s) => s.stepId === sid)).find((i) => i >= 0);
       if (idx != null) setSelectedStep(idx);
     }
   };
@@ -176,15 +468,30 @@ export function Run({ runId, summary, missing, onBack, onOpenLedger }: Props) {
   const inspectStep = (index: number) => {
     setSelectedStep(index);
     setSelectedFinding(null);
+    setDetail("step");
     setShowBefore(false);
     setPanel("review");
   };
 
+  const closeDetail = () => {
+    setDetail(null);
+    setSelectedFinding(null);
+  };
+
+  /** Back to the newest step as the run goes on. */
+  const follow = () => {
+    setSelectedStep(-1);
+    setSelectedFinding(null);
+    setShowBefore(false);
+    if (detail === "finding") setDetail(null);
+  };
+
   const stepBy = (delta: number) => {
-    if (!state.steps.length) return;
+    const count = getRunState(runId).steps.length;
+    if (!count) return;
     setSelectedStep((cur) => {
-      const base = cur < 0 ? state.steps.length - 1 : cur;
-      return Math.max(0, Math.min(state.steps.length - 1, base + delta));
+      const base = cur < 0 ? count - 1 : cur;
+      return Math.max(0, Math.min(count - 1, base + delta));
     });
     setSelectedFinding(null);
     setShowBefore(false);
@@ -212,6 +519,7 @@ export function Run({ runId, summary, missing, onBack, onOpenLedger }: Props) {
         return next;
       });
       setPatches((p) => ({ ...p, [finding.id]: updated }));
+      queryClient.setQueryData<FindingView[]>(["findings", runId], (list) => list?.map((f) => (f.id === updated.id ? updated : f)));
       const descriptions: Record<string, string> = {
         bug: "Confirmed as a real bug",
         "not-a-bug": "Cleared",
@@ -252,12 +560,17 @@ export function Run({ runId, summary, missing, onBack, onOpenLedger }: Props) {
 
   // Keyboard shortcuts. Ignore keys while typing in a field.
   useEffect(() => {
+    if (!active) return;
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement;
       if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || el?.closest("input, textarea, select, [contenteditable], [role=combobox], [role=listbox]")) return;
       if (e.key === " " && el?.closest("button,a") && el.matches(":focus-visible")) return;
       if (panel !== "review") {
         if (e.key === "Escape") setPanel("review");
+        return;
+      }
+      if (e.key === "Escape" && detail) {
+        closeDetail();
         return;
       }
       if (finding && /^[1-4]$/.test(e.key)) {
@@ -316,107 +629,102 @@ export function Run({ runId, summary, missing, onBack, onOpenLedger }: Props) {
     return () => window.removeEventListener("keydown", onKey);
   });
 
+  const onToggleBefore = useCallback(() => setShowBefore((v) => !v), []);
+
   if (missing) {
     return (
-      <main className="mx-auto flex w-full max-w-[1600px] flex-1 flex-col px-4 py-6 sm:px-6">
-        <div className="flex flex-1 items-center justify-center">
-          <Card className="max-w-md items-center gap-4 rounded-2xl border-2 border-foreground bg-card px-6 py-8 text-center shadow-[5px_5px_0_0_var(--hard-shadow)]">
-            <GremlinMark mood="sleep" className="mark-shadow-lg size-16 -rotate-3" />
-            <div>
-              <h1 className="font-display text-3xl leading-none font-semibold">This run isn't here.</h1>
-              <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
-                It may have been deleted, or the link is wrong. Runs live in <span className="font-mono text-[12px]">.gremlin/runs/</span> on this machine.
-              </p>
-            </div>
-            <Button onClick={onBack} className="rounded-lg">
-              <ArrowLeft /> Back to runs
-            </Button>
-          </Card>
+      <main className={cn("flex flex-1 items-center justify-center", !active && "hidden")}>
+        <div className="board flex max-w-md flex-col items-center gap-4 px-6 py-8 text-center">
+          <GremlinMark mood="sleep" className="size-14" />
+          <div>
+            <h1 className="text-[26px] leading-tight font-semibold">This run isn't here.</h1>
+            <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
+              It may have been deleted, or the link is wrong. Runs live in <span className="font-mono text-[12px]">.gremlin/runs/</span> on this machine.
+            </p>
+          </div>
+          <Button onClick={onBack} className="rounded-[10px]">
+            <ArrowLeft /> Back to runs
+          </Button>
         </div>
       </main>
     );
   }
 
-  const target = summary?.url ?? "";
-  const confirmed = findings.filter((f) => f.status === "confirmed").length;
-  const failed = runStatus === "failed";
-  const reviewed = findings.filter((f) => f.verdict?.decision === "bug" || f.verdict?.decision === "not-a-bug");
-  const precision = reviewed.length ? reviewed.filter((f) => f.verdict?.decision === "bug").length / reviewed.length : undefined;
-  const byDetector = new Map<string, { reviewed: number; bugs: number }>();
-  for (const f of reviewed) {
-    for (const name of new Set(f.detectors ?? [])) {
-      const row = byDetector.get(name) ?? { reviewed: 0, bugs: 0 };
-      row.reviewed++;
-      if (f.verdict?.decision === "bug") row.bugs++;
-      byDetector.set(name, row);
-    }
-  }
-  const modelCalls = outboundCalls ?? Math.max(state.modelCalls, summary?.modelCalls ?? 0);
-  const stopReason = state.stopReason ?? summary?.stopReason;
-  const summaryText = [state.summaryText ?? summary?.summaryText, stopReason && stopReason !== "completed" ? stopReason.replaceAll("-", " ") : ""].filter(Boolean).join(" · ");
-  const budgets = state.budgets;
-  const clock = (ms: number) => Math.floor(ms / 60000) + ":" + String(Math.floor(ms / 1000) % 60).padStart(2, "0");
-  const elapsed = state.elapsedMs || (summary?.endedAt ? summary.endedAt - summary.startedAt : 0);
+  const toolButton = "flex h-8 items-center gap-1.5 rounded-[10px] border-[1.5px] border-input bg-card px-2.5 text-[13px] outline-none hover:border-ring focus-visible:ring-2 focus-visible:ring-ring aria-pressed:bg-muted";
+  const toolbar = (
+    <>
+      <button type="button" aria-pressed={selectedStep < 0 && !finding} onClick={follow} className={toolButton}>
+        <Icon name="eye" className="size-4" /> {finished ? "Latest step" : "Follow agent"}
+      </button>
+      <button type="button" aria-pressed={recorderOn} onClick={() => setRecorderOn((v) => !v)} className={toolButton}>
+        <Icon name="recorder" className="size-4" /> Recorder {recorderOn ? "on" : "off"}
+      </button>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <button type="button" aria-label="Keyboard shortcuts" className={toolButton}>
+            Shortcuts
+          </button>
+        </TooltipTrigger>
+        <TooltipContent side="bottom" align="end" className="max-w-none p-3">
+          <dl className="grid grid-cols-[auto_1fr] items-center gap-x-3 gap-y-1.5 text-[12px]">
+            {SHORTCUTS.map(([keys, what]) => (
+              <div key={what} className="contents">
+                <dt className="flex gap-1">
+                  {keys.map((k) => (
+                    <kbd key={k} className="keycap">
+                      {k}
+                    </kbd>
+                  ))}
+                </dt>
+                <dd>{what}</dd>
+              </div>
+            ))}
+          </dl>
+        </TooltipContent>
+      </Tooltip>
+    </>
+  );
+
+  const showDetail = Boolean(finding || (detail === "step" && pinnedStep));
+  const inspector = showDetail ? (
+    <Detail
+      key={finding?.id ?? pinnedStep?.stepId ?? "step"}
+      runId={runId}
+      draft={draft}
+      onEdit={editDraft}
+      step={pinnedStep}
+      finding={finding}
+      onVerdict={verdict}
+      onReplay={replay}
+      replayState={finding ? replays[finding.id] ?? null : null}
+    />
+  ) : null;
 
   return (
-    <main className="mx-auto flex w-full max-w-[1600px] flex-1 flex-col gap-3 px-4 py-3 sm:px-6">
-      {/* run header */}
-      <div className="flex flex-wrap items-center gap-2.5">
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={onBack}
-          className="h-8 rounded-full border-foreground/15 bg-card px-3 text-muted-foreground shadow-none transition-all duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] hover:-translate-x-px hover:border-foreground/35 hover:text-foreground active:translate-x-0"
-        >
-          <ArrowLeft /> Runs
-        </Button>
-
-        <div className="flex min-w-0 items-center overflow-hidden rounded-lg border border-foreground/15 bg-card">
-          <span aria-hidden className="flex items-center border-r border-foreground/15 bg-muted/50 px-2.5 text-muted-foreground">
-            <Globe className="size-3.5" />
-          </span>
-          <span className="max-w-[300px] truncate px-3 py-1.5 font-mono text-[12.5px] sm:max-w-[420px]">{target || "loading run…"}</span>
-        </div>
-
-        <StatusBadge finished={finished} status={runStatus} phase={state.phase} />
-
-        <div className="flex w-full flex-wrap items-center gap-2 sm:ml-auto sm:w-auto">
-          <div className="flex items-center divide-x divide-dashed divide-foreground/15 rounded-xl border border-foreground/15 bg-card py-0.5">
-            <Stat icon={<ListTree className="size-3.5" />} label="steps" value={budgets ? `${state.usedSteps}/${budgets.steps}` : state.usedSteps} />
-            <Stat icon={<Layers className="size-3.5" />} label="screens" value={state.surfaces.length} />
-            <Stat icon={<Activity className="size-3.5" />} label="confirmed" value={confirmed} />
-            <div className="hidden sm:block">
-              <Stat icon={<Square className="size-3.5 fill-current" />} label="calls" value={budgets ? `${modelCalls}/${budgets.modelCalls}` : modelCalls} />
-            </div>
-          </div>
-          <Button
-            variant="outline"
-            size="sm"
-            className="h-8 rounded-full border-foreground/20 bg-card px-3.5 shadow-none transition-all duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] hover:border-foreground/40 active:translate-y-px"
-            onClick={onOpenLedger}
-          >
-            <BookOpen /> Ledger
-          </Button>
-          {!finished && (
-            <Button
-              variant="destructive"
-              size="sm"
-              disabled={stopping}
-              className="h-8 rounded-lg shadow-[2px_2px_0_0_var(--hard-shadow)] transition-all duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] hover:-translate-x-px hover:-translate-y-px hover:shadow-[3px_3px_0_0_var(--hard-shadow)] active:translate-x-0.5 active:translate-y-0.5 active:shadow-none"
-              onClick={() => void stopRun()}
-            >
-              {stopping ? <Loader2 className="animate-spin" /> : <CircleStop />} {stopping ? "Stopping…" : "Stop run"}
-            </Button>
-          )}
-        </div>
-      </div>
+    <main className={cn("flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto lg:overflow-hidden", !active && "hidden")}>
+      {active &&
+        headerSlot &&
+        createPortal(
+          <RunHeader
+            runId={runId}
+            summary={summary}
+            finished={finished}
+            runStatus={runStatus}
+            panel={panel}
+            onPanel={setPanel}
+            onOpenLedger={onOpenLedger}
+            stopping={stopping}
+            onStop={() => void stopRun()}
+          />,
+          headerSlot,
+        )}
 
       {failed && (
-        <div role="alert" className="flex items-start gap-2.5 rounded-xl border border-destructive/30 bg-destructive/[0.06] px-3.5 py-2.5 text-sm">
+        <div role="alert" className="board flex shrink-0 items-start gap-2.5 px-4 py-3 text-sm">
           <XCircle className="mt-0.5 size-4 shrink-0 text-destructive" />
           <div className="min-w-0">
             <div className="font-semibold text-destructive">The run failed before it finished.</div>
-            <p className="mt-0.5 text-[13px] leading-relaxed break-words text-foreground">
+            <p className="mt-0.5 text-[13px] leading-relaxed break-words">
               {firstLine(runError ?? "No error message was recorded.")}{" "}
               <span className="text-muted-foreground">Check that the app is running at that address, then release the gremlin again.</span>
             </p>
@@ -424,164 +732,66 @@ export function Run({ runId, summary, missing, onBack, onOpenLedger }: Props) {
         </div>
       )}
 
-      <div className="flex flex-wrap items-center gap-2">
-        <nav aria-label="Run views" className="flex items-center gap-0.5 rounded-full border bg-card p-0.5">
-          {(["review", "map", "degradation"] as const).map((view) => (
-            <button
-              type="button"
-              key={view}
-              aria-pressed={panel === view}
-              onClick={() => setPanel(view)}
-              className="rounded-full px-3 py-1 text-xs font-medium capitalize hover:bg-muted aria-pressed:bg-foreground aria-pressed:text-background"
-            >
-              {view === "review" && !finished ? "Live run" : view}
-            </button>
-          ))}
-        </nav>
-        <span className="ml-1 font-mono text-xs tabular-nums" aria-label="Elapsed time and time budget">
-          {clock(elapsed)}{budgets && " / " + clock(budgets.timeMs)}
-        </span>
-        {!finished && budgets && (
-          <progress className="h-1.5 w-20 accent-blueprint" aria-label="Run time" max={budgets.timeMs} value={elapsed} />
-        )}
-        <div className="min-w-0 flex-1 truncate text-xs text-muted-foreground" title={finished ? summaryText : state.logs.at(-1)}>
-          {finished ? summaryText : state.logs.at(-1)}
+      <div className="flex min-h-0 flex-1 flex-col gap-3 lg:flex-row">
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3">
+          <section aria-label="Activity" className={cn("board flex min-h-[440px] flex-1 flex-col p-2 lg:min-h-0", panel !== "review" && "hidden")}>
+            <Activity
+              runId={runId}
+              selectedStep={selectedStep}
+              finding={finding}
+              showBefore={showBefore}
+              onToggle={onToggleBefore}
+              failed={failed}
+              finished={finished}
+              toolbar={toolbar}
+            />
+          </section>
+          {panel === "map" && (
+            <section aria-label="Map" className="board min-h-[440px] flex-1 overflow-hidden lg:min-h-0">
+              <MapView runId={runId} finished={finished} findings={findings} onStep={inspectStep} onFinding={selectFinding} />
+            </section>
+          )}
+          {panel === "degradation" && (
+            <section aria-label="Loops" className="board min-h-[440px] flex-1 overflow-hidden lg:min-h-0">
+              <LoopsView runId={runId} finished={finished} />
+            </section>
+          )}
+
+          {recorderOn && (
+            <RecorderDock
+              runId={runId}
+              findings={findings}
+              selectedStep={selectedStep}
+              finished={finished}
+              runStatus={runStatus}
+              outboundCalls={outboundCalls}
+              onSelect={inspectStep}
+              onFinding={selectFinding}
+              onClose={() => setRecorderOn(false)}
+              onLoops={() => setPanel("degradation")}
+            />
+          )}
         </div>
-        {precision != null && (
-          <details className="relative text-xs tabular-nums">
-            <summary className="cursor-pointer rounded-full border bg-card px-3 py-1.5">
-              Precision {Math.round(precision * 100)}% · {reviewed.length} reviewed
-            </summary>
-            <div className="absolute right-0 z-20 mt-1 max-h-72 w-72 space-y-2 overflow-y-auto rounded-xl border-2 bg-card p-3 shadow-sm">
-              <p className="text-muted-foreground">Bugs as a share of bug and clear verdicts. Each finding counts once per detector.</p>
-              {[...byDetector.entries()].map(([name, counts]) => (
-                <div key={name} className="flex justify-between gap-2 border-t pt-2 font-mono text-[11px]">
-                  <span>{name}</span>
-                  <span>{counts.bugs}/{counts.reviewed} · {Math.round(counts.bugs * 100 / counts.reviewed)}%</span>
-                </div>
-              ))}
-            </div>
-          </details>
-        )}
-        {finished && !failed && (
-          <Button variant="outline" size="sm" className="rounded-full bg-card" asChild>
-            <a href={`/api/report/${runId}`} target="_blank" rel="noreferrer">Export report</a>
-          </Button>
-        )}
-      </div>
-      {panel === "map" && (
-        <Card className="overflow-hidden rounded-2xl border-2 border-foreground/15 py-0">
-          <RunMap runId={runId} finished={finished} surfaces={state.surfaces} steps={state.steps} findings={findings}
-            onStep={inspectStep} onFinding={selectFinding} />
-        </Card>
-      )}
-      {panel === "degradation" && (
-        <Card className="overflow-hidden rounded-2xl border-2 border-foreground/15 py-0">
-          <Degradation samples={state.samples} finished={finished} />
-        </Card>
-      )}
-      {/* Keep the inspector and filters mounted when switching views. */}
-      <div
-        className={cn(
-          panel === "review" ? "grid" : "hidden",
-          "grid-cols-1 gap-3 lg:min-h-[340px] lg:flex-none lg:grid-cols-[300px_minmax(0,1fr)_360px] xl:grid-cols-[320px_minmax(0,1fr)_400px]",
-          failed ? "lg:h-[calc(100svh_-_504px)] xl:h-[calc(100svh_-_468px)]" : "lg:h-[calc(100svh_-_454px)] xl:h-[calc(100svh_-_416px)]",
-        )}
-      >
-        <Card className="h-[320px] gap-0 overflow-hidden rounded-2xl border-2 border-foreground/12 bg-card py-0 shadow-none lg:h-auto">
-          <FindingsRail onVisible={setVisible} findings={findings} selectedId={selectedFinding} onSelect={selectFinding} />
-        </Card>
 
-        <Card className="h-[360px] gap-0 overflow-hidden rounded-2xl border-2 border-foreground/15 bg-card py-0 shadow-none lg:h-auto">
-          <Stage
+        <aside aria-label="Findings and report" className="board flex min-h-[520px] w-full flex-col p-2 lg:min-h-0 lg:w-[380px] lg:shrink-0 xl:w-[420px]">
+          <RunPanel
             runId={runId}
-            step={step}
-            finding={finding}
-            showBefore={showBefore}
-            onToggle={() => setShowBefore((v) => !v)}
-            emptyHint={failed ? "The run failed before it could capture a screen." : undefined}
-          />
-        </Card>
-
-        <Card className="flex h-[420px] gap-0 overflow-hidden rounded-2xl border-2 border-foreground/12 bg-card py-0 shadow-none lg:h-auto">
-          <Inspector
-            key={finding?.id ?? "step"}
-            runId={runId}
-            draft={draft}
-            onEdit={editDraft}
-            step={step}
-            finding={finding}
-            signals={state.signals}
-            logs={state.logs}
-            onVerdict={verdict}
-            onReplay={replay}
-            replayState={finding ? replays[finding.id] ?? null : null}
-          />
-        </Card>
-      </div>
-
-      {/* flight recorder */}
-      <Card className="gap-0 overflow-hidden rounded-2xl border-2 border-foreground/15 bg-card py-0 shadow-[3px_3px_0_0_var(--hard-shadow)]">
-        <div className="flex items-center justify-between gap-3 border-b border-dashed border-foreground/15 px-4 py-2">
-          <div className="flex items-center gap-2.5">
-            <span className="panel-tab">04</span>
-            <span className="font-display text-lg leading-none font-semibold">Flight recorder</span>
-            {state.samples.length ? (
-              <button type="button" className="hidden gap-1.5 font-mono text-[11px] text-muted-foreground md:inline-flex"
-                onClick={() => setPanel("degradation")} title="View loop details">
-                <span className="text-blueprint">Heap {state.samples.at(-1)?.metrics.heapMB} MB</span>
-                <span>· DOM {state.samples.at(-1)?.metrics.domNodes}</span>
-              </button>
-            ) : <span className="annotation hidden md:inline">the whole run on one tape</span>}
-          </div>
-          <div className="flex items-center gap-3 text-[11px] text-muted-foreground">
-            <span className="hidden items-center gap-1.5 font-mono lg:inline-flex">
-              <span className="h-0.5 w-3 rounded bg-[#8fae2f]" /> latency
-              <span className="ml-2 inline-block h-2.5 w-0.5 rounded bg-destructive" /> signal
-              <span className="ml-2 inline-block size-2 rounded-[2px] bg-warning" /> finding
-            </span>
-            <span className="hidden font-mono tabular-nums sm:inline">
-              {state.usedSteps} step{state.usedSteps === 1 ? "" : "s"} · {state.signals.length} signals
-            </span>
-            <span className={cn("flex items-center gap-1.5 font-mono", !finished && state.connected && "text-success")}>
-              <span className={cn("size-1.5 rounded-full bg-muted-foreground/40", !finished && state.connected && "blink-dot bg-success")} />
-              {finished ? (runStatus === "failed" ? "failed" : runStatus === "stopped" ? "stopped" : "complete") : state.connected ? "live" : "connecting…"}
-            </span>
-          </div>
-        </div>
-        <div className="tape h-36 w-full">
-          <FlightRecorder
-            steps={state.steps}
-            signals={state.signals}
+            summary={summary}
+            finished={finished}
+            failed={failed}
+            outboundCalls={outboundCalls}
             findings={findings}
-            selected={selectedStep}
-            emptyText={failed ? "The run failed before any steps were recorded." : undefined}
-            onSelect={inspectStep}
-            onFinding={selectFinding}
-            samples={state.samples}
+            selectedId={selectedFinding}
+            tab={tab}
+            onTab={setTab}
+            onVisible={setVisible}
+            onSelect={selectFinding}
+            detail={inspector}
+            detailTitle={finding ? `${finding.id} · ${finding.category}` : pinnedStep ? `Step ${selectedStep + 1}` : ""}
+            onCloseDetail={closeDetail}
           />
-        </div>
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 border-t border-dashed bg-muted/30 px-4 py-2 text-[11px] text-muted-foreground">
-          <span className="inline-flex items-center gap-1">
-            <kbd className="keycap">J</kbd>
-            <kbd className="keycap">K</kbd>
-            <span className="ml-1">findings</span>
-          </span>
-          <span className="inline-flex items-center gap-1">
-            <kbd className="keycap">B</kbd> bug
-            <kbd className="keycap ml-1">C</kbd> clear
-            <kbd className="keycap ml-1">D</kbd> duplicate
-            <kbd className="keycap ml-1">N</kbd> needs info
-            <kbd className="keycap ml-1">1–4</kbd> severity
-          </span>
-          <span className="inline-flex items-center gap-1">
-            <kbd className="keycap">Space</kbd> before/after
-            <kbd className="keycap ml-1">←</kbd>
-            <kbd className="keycap">→</kbd> step
-            <kbd className="keycap ml-1">R</kbd> replay
-          </span>
-        </div>
-      </Card>
+        </aside>
+      </div>
     </main>
   );
 }

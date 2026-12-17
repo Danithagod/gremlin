@@ -1,110 +1,127 @@
 @import "tailwindcss";
 @import "tw-animate-css";
+@import "@fontsource-variable/mulish";
+@import "@fontsource-variable/jetbrains-mono";
 
 @custom-variant dark (&:is(.dark *));
 
 /*
- * Gremlin brand theme — "hangar log, after hours".
- * Warm paper, deep ink, and a loud primer-lime gremlin that lives in the margins.
- * Red / amber / green stay reserved for finding state (PRD 16.3).
+ * Gremlin brand theme — natural neutral, concentric (taste/natural-neutral).
+ * Warm greys and one sage accent; a muted clay is the only colour that means "bug".
+ * Radii nest: board 20 → card 18 → inner 14 → control 10. Hairlines 1.5px, soft shadows.
+ * Dark mode takes the graphite-violet tile with a mint headline from the dark reference.
  */
 :root {
-  --radius: 0.75rem;
+  --radius: 14px;
   --ease-pop: cubic-bezier(0.16, 1, 0.3, 1);
+  --elev-1: 0 4px 14px rgba(60, 55, 45, 0.08);
+  --elev-2: 0 10px 30px rgba(60, 55, 45, 0.14);
 
-  --paper: #f6f3e9;
-  --ink: #141b2e;
-  --primer: #c7ec4a;
+  --paper: #f8f8f6;
+  --ink: #2a2826;
+  --primer: #9ea691;
+  --oat: #e2d9ca;
+  --linen: #e8e1d7;
+  --stone: #78716d;
 
-  --background: oklch(0.957 0.013 94);
-  --foreground: oklch(0.222 0.036 264);
-  --card: oklch(0.993 0.005 96);
-  --card-foreground: oklch(0.222 0.036 264);
-  --popover: oklch(0.993 0.005 96);
-  --popover-foreground: oklch(0.222 0.036 264);
-  --primary: oklch(0.222 0.036 264);
-  --primary-foreground: oklch(0.965 0.012 94);
-  --secondary: oklch(0.928 0.017 94);
-  --secondary-foreground: oklch(0.222 0.036 264);
-  --muted: oklch(0.932 0.015 94);
-  --muted-foreground: oklch(0.49 0.024 262);
-  --accent: oklch(0.93 0.048 116);
-  --accent-foreground: oklch(0.222 0.036 264);
-  --destructive: oklch(0.53 0.195 28);
-  --destructive-foreground: oklch(0.985 0.008 90);
-  --border: oklch(0.222 0.036 264 / 14%);
-  --input: oklch(0.222 0.036 264 / 20%);
-  --ring: oklch(0.46 0.17 265);
+  --background: #e9e8e4;
+  --foreground: #2a2826;
+  --card: #ffffff;
+  --card-foreground: #2a2826;
+  --popover: #ffffff;
+  --popover-foreground: #2a2826;
+  --primary: #9ea691;
+  --primary-foreground: #2a2826;
+  --secondary: #f1efeb;
+  --secondary-foreground: #2a2826;
+  --muted: #f1efeb;
+  --muted-foreground: #67635f;
+  --accent: #e8e1d7;
+  --accent-foreground: #2a2826;
+  --destructive: #a85a3f;
+  --destructive-foreground: #ffffff;
+  --border: #dedcd7;
+  --input: #d9d7d2;
+  --ring: #8b8784;
 
-  --success: oklch(0.47 0.105 155);
-  --warning: oklch(0.76 0.15 82);
-  --blueprint: oklch(0.45 0.17 265);
-  --hard-shadow: #141b2e;
-  --tape: #101625;
+  --success: #55654c;
+  --warning: #a07a2e;
+  --blueprint: #5f6f86;
+  --hard-shadow: rgba(60, 55, 45, 0.12);
+  --tape: #f8f8f6;
 
-  --chart-1: oklch(0.45 0.17 265);
-  --chart-2: oklch(0.53 0.195 28);
-  --chart-3: oklch(0.76 0.15 82);
-  --chart-4: oklch(0.51 0.105 155);
-  --chart-5: oklch(0.55 0.19 300);
+  --chart-1: #9ea691;
+  --chart-2: #a85a3f;
+  --chart-3: #c9bfae;
+  --chart-4: #78716d;
+  --chart-5: #5f6f86;
 
-  --sidebar: oklch(0.993 0.005 96);
-  --sidebar-foreground: oklch(0.222 0.036 264);
-  --sidebar-primary: oklch(0.222 0.036 264);
-  --sidebar-primary-foreground: oklch(0.965 0.012 94);
-  --sidebar-accent: oklch(0.93 0.048 116);
-  --sidebar-accent-foreground: oklch(0.222 0.036 264);
-  --sidebar-border: oklch(0.222 0.036 264 / 14%);
-  --sidebar-ring: oklch(0.46 0.17 265);
+  --sidebar: #ffffff;
+  --sidebar-foreground: #2a2826;
+  --sidebar-primary: #2a2826;
+  --sidebar-primary-foreground: #f8f8f6;
+  --sidebar-accent: #e8e1d7;
+  --sidebar-accent-foreground: #2a2826;
+  --sidebar-border: #dedcd7;
+  --sidebar-ring: #8b8784;
 }
 
 .dark {
-  --background: oklch(0.165 0.022 264);
-  --foreground: oklch(0.955 0.012 94);
-  --card: oklch(0.215 0.027 264);
-  --card-foreground: oklch(0.955 0.012 94);
-  --popover: oklch(0.23 0.028 264);
-  --popover-foreground: oklch(0.955 0.012 94);
-  --primary: oklch(0.885 0.19 121);
-  --primary-foreground: oklch(0.2 0.03 264);
-  --secondary: oklch(0.268 0.028 264);
-  --secondary-foreground: oklch(0.955 0.012 94);
-  --muted: oklch(0.245 0.026 264);
-  --muted-foreground: oklch(0.72 0.025 262);
-  --accent: oklch(0.29 0.045 122);
-  --accent-foreground: oklch(0.955 0.012 94);
-  --destructive: oklch(0.72 0.19 27);
-  --destructive-foreground: oklch(0.985 0.008 90);
-  --border: oklch(0.955 0.012 94 / 13%);
-  --input: oklch(0.955 0.012 94 / 20%);
-  --ring: oklch(0.885 0.19 121);
+  --elev-1: 0 4px 14px rgba(8, 8, 14, 0.35);
+  --elev-2: 0 10px 30px rgba(8, 8, 14, 0.45);
+  --paper: #2e2d3a;
+  --ink: #f1f0f7;
+  --primer: #c8f5d8;
+  --oat: #4d4a62;
+  --linen: #45435a;
+  --stone: #c3c0d2;
 
-  --success: oklch(0.72 0.13 155);
-  --warning: oklch(0.8 0.15 82);
-  --blueprint: oklch(0.74 0.13 265);
-  --hard-shadow: #05070d;
-  --tape: #0b101b;
+  --background: #26252f;
+  --foreground: #f1f0f7;
+  --card: #363545;
+  --card-foreground: #f1f0f7;
+  --popover: #45435a;
+  --popover-foreground: #f1f0f7;
+  --primary: #c8f5d8;
+  --primary-foreground: #26252f;
+  --secondary: #403e52;
+  --secondary-foreground: #f1f0f7;
+  --muted: #3e3d4f;
+  --muted-foreground: #c3c0d2;
+  --accent: #45435a;
+  --accent-foreground: #f1f0f7;
+  --destructive: #e2805e;
+  --destructive-foreground: #26252f;
+  --border: rgba(241, 240, 247, 0.11);
+  --input: rgba(241, 240, 247, 0.18);
+  --ring: #c8f5d8;
 
-  --chart-1: oklch(0.74 0.13 265);
-  --chart-2: oklch(0.67 0.19 27);
-  --chart-3: oklch(0.8 0.15 82);
-  --chart-4: oklch(0.72 0.13 155);
-  --chart-5: oklch(0.72 0.16 300);
+  --success: #a8e2bd;
+  --warning: #e5c07b;
+  --blueprint: #a9b6e8;
+  --hard-shadow: rgba(8, 8, 14, 0.35);
+  --tape: #2e2d3a;
 
-  --sidebar: oklch(0.215 0.027 264);
-  --sidebar-foreground: oklch(0.955 0.012 94);
-  --sidebar-primary: oklch(0.885 0.19 121);
-  --sidebar-primary-foreground: oklch(0.2 0.03 264);
-  --sidebar-accent: oklch(0.29 0.045 122);
-  --sidebar-accent-foreground: oklch(0.955 0.012 94);
-  --sidebar-border: oklch(0.955 0.012 94 / 13%);
-  --sidebar-ring: oklch(0.885 0.19 121);
+  --chart-1: #c8f5d8;
+  --chart-2: #e2805e;
+  --chart-3: #e5c07b;
+  --chart-4: #c3c0d2;
+  --chart-5: #a9b6e8;
+
+  --sidebar: #363545;
+  --sidebar-foreground: #f1f0f7;
+  --sidebar-primary: #c8f5d8;
+  --sidebar-primary-foreground: #26252f;
+  --sidebar-accent: #45435a;
+  --sidebar-accent-foreground: #f1f0f7;
+  --sidebar-border: rgba(241, 240, 247, 0.11);
+  --sidebar-ring: #c8f5d8;
 }
 
 @theme inline {
-  --font-sans: "B612", ui-sans-serif, system-ui, sans-serif;
-  --font-mono: "B612 Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
-  --font-display: "Barlow Condensed", "B612", system-ui, sans-serif;
+  --font-sans: "Mulish Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono Variable", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --font-display: "Mulish Variable", ui-sans-serif, system-ui, sans-serif;
 
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
@@ -156,6 +173,11 @@
   --color-blueprint: var(--blueprint);
   --color-hard-shadow: var(--hard-shadow);
   --color-tape: var(--tape);
+  --color-oat: var(--oat);
+  --color-linen: var(--linen);
+  --color-stone: var(--stone);
+  --shadow-soft: var(--elev-1);
+  --shadow-lift: var(--elev-2);
 }
 
 @layer base {
@@ -170,13 +192,11 @@
   }
   body {
     @apply bg-background text-foreground antialiased;
-    background-image: radial-gradient(color-mix(in oklab, var(--foreground) 10%, transparent) 1px, transparent 1px);
-    background-size: 22px 22px;
-    background-attachment: fixed;
+    font-feature-settings: "tnum" 0;
   }
   ::selection {
-    background: var(--primer);
-    color: var(--ink);
+    background: color-mix(in oklab, var(--primer) 55%, transparent);
+    color: var(--foreground);
   }
   kbd {
     font-family: var(--font-mono);
@@ -184,55 +204,41 @@
 }
 
 @layer components {
-  /* The flight recorder tape: dark strip with faint scan lines. */
+  /* The flight recorder strip: the board colour, nothing louder. */
   .tape {
     background-color: var(--tape);
-    background-image: repeating-linear-gradient(
-      0deg,
-      rgba(255, 255, 255, 0) 0px,
-      rgba(255, 255, 255, 0) 23px,
-      rgba(255, 255, 255, 0.045) 23px,
-      rgba(255, 255, 255, 0.045) 24px
-    );
   }
 
-  /* Small mono annotation used above panels and in the header. */
+  /* Small label above panels and in the header: Mulish 700, uppercase. */
   .annotation {
-    font-family: var(--font-mono);
-    font-size: 10.5px;
+    font-family: var(--font-sans);
+    font-size: 11px;
+    font-weight: 700;
     line-height: 1.2;
-    letter-spacing: 0.14em;
+    letter-spacing: 0.04em;
     text-transform: uppercase;
     color: var(--muted-foreground);
   }
 
-  /* Hard offset shadow that survives both themes. */
+  /* Soft depth: the only shadows in the system. */
   .sticker-shadow {
-    box-shadow: 4px 4px 0 0 var(--hard-shadow);
+    box-shadow: var(--elev-2);
   }
   .sticker-shadow-sm {
-    box-shadow: 2px 2px 0 0 var(--hard-shadow);
+    box-shadow: var(--elev-1);
   }
 
-  /* Gremlin mark hover wiggle. */
   .gremlin-hover:hover .gremlin-mark {
     animation: gremlin-wiggle 620ms ease-in-out;
   }
 
-  /* Faint blueprint grid behind the inspection stage. */
   .stage-bg {
-    background-image:
-      linear-gradient(to right, color-mix(in oklab, var(--foreground) 6%, transparent) 1px, transparent 1px),
-      linear-gradient(to bottom, color-mix(in oklab, var(--foreground) 6%, transparent) 1px, transparent 1px);
-    background-size: 24px 24px;
+    background-color: var(--paper);
   }
 
-  /* Sticker shadow that follows the shape of the gremlin tile. */
-  .mark-shadow {
-    filter: drop-shadow(2px 2px 0 var(--hard-shadow));
-  }
+  .mark-shadow,
   .mark-shadow-lg {
-    filter: drop-shadow(4px 4px 0 var(--hard-shadow));
+    filter: none;
   }
 
   .recorder-svg:focus-visible {
@@ -240,109 +246,96 @@
     outline-offset: -2px;
   }
 
-  /* Mono pill label: "logbook", "fig. 01", counts. */
+  /* Pill label: counts, states. */
   .chip {
     display: inline-flex;
     align-items: center;
     gap: 0.375rem;
-    border: 1px solid var(--border);
     border-radius: 999px;
-    background: color-mix(in oklab, var(--card) 82%, var(--background));
+    background: var(--muted);
     padding: 0.25rem 0.625rem;
-    font-family: var(--font-mono);
-    font-size: 10.5px;
+    font-family: var(--font-sans);
+    font-size: 12px;
+    font-weight: 600;
     line-height: 1.2;
-    letter-spacing: 0.14em;
-    text-transform: uppercase;
     color: var(--muted-foreground);
     white-space: nowrap;
   }
 
-  /* Stamped index tab at the left of every workspace panel header. */
+  /* Section label at the left of a panel header. */
   .panel-tab {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    border-radius: 0.375rem;
-    background: var(--foreground);
-    color: var(--background);
+    border-radius: 8px;
+    background: var(--oat);
+    color: var(--foreground);
     padding: 0.2rem 0.5rem;
-    font-family: var(--font-mono);
-    font-size: 10px;
+    font-family: var(--font-sans);
+    font-size: 11px;
     font-weight: 700;
     line-height: 1.3;
-    letter-spacing: 0.16em;
+    letter-spacing: 0.04em;
     text-transform: uppercase;
     white-space: nowrap;
   }
 
-  /* Punch-hole notch on ticket-stub cards (punches through to the panel surface). */
   .stub-notch {
-    background: var(--card);
-    border: 1px solid var(--border);
+    display: none;
   }
 
-  /* Keycap chip for keyboard hints. */
   .keycap {
     display: inline-flex;
     align-items: center;
     justify-content: center;
     min-width: 1.25rem;
-    border: 1px solid color-mix(in oklab, var(--foreground) 22%, transparent);
-    border-radius: 0.3rem;
-    background: var(--background);
+    border: 1.5px solid var(--input);
+    border-radius: 6px;
+    background: var(--card);
     padding: 0 0.3rem;
     font-family: var(--font-mono);
-    font-size: 10px;
+    font-size: 10.5px;
     line-height: 1.5;
     color: var(--foreground);
   }
 
-  /* Staggered entrance reveal. Set --i on each child to cascade it. */
+  /* A board: the concentric outer surface (radius 20). */
+  .board {
+    border-radius: 20px;
+    background: var(--card);
+    box-shadow: var(--elev-1);
+  }
+
+  /* Segmented control well (tabs, nav): subtle ground, white raised selection. */
+  .segmented {
+    display: flex;
+    gap: 3px;
+    padding: 3px;
+    border-radius: 13px;
+    background: var(--muted);
+  }
+  .segmented > [aria-selected="true"],
+  .segmented > [aria-pressed="true"],
+  .segmented > [aria-current="page"] {
+    background: var(--card);
+    box-shadow: 0 1px 3px rgba(60, 55, 45, 0.12);
+    font-weight: 700;
+  }
+  .dark .segmented > [aria-selected="true"],
+  .dark .segmented > [aria-pressed="true"],
+  .dark .segmented > [aria-current="page"] {
+    background: var(--accent);
+  }
+
   .rise-in {
     opacity: 0;
     animation: rise-in 650ms var(--ease-pop) both;
     animation-delay: calc(var(--i, 0) * 80ms);
   }
-}
-
-/* Short desktop viewports (1366x768, 1152x720): tighten the launch screen so it still fits above the fold. */
-@media (min-width: 1024px) and (max-height: 820px) {
-  .launch-main {
-    padding-top: 0.75rem;
-    padding-bottom: 0.75rem;
-  }
-  .launch-badge-row {
-    margin-bottom: 0.4rem;
-  }
-  .launch-hero h1 {
-    font-size: 2.75rem;
-  }
-  .launch-lede {
-    margin-top: 0.45rem;
-    line-height: 1.5;
-  }
-  .launch-ticks {
-    margin-top: 0.4rem;
-  }
-  .launch-card {
-    margin-top: 0.65rem;
-  }
-  .launch-card-head {
-    padding-top: 0.65rem;
-    padding-bottom: 0.4rem;
-  }
-  .launch-card-body {
-    padding-top: 0.6rem;
-    padding-bottom: 0.65rem;
-    gap: 0.55rem;
-  }
-  .launch-card-foot {
-    padding-top: 0.55rem;
-    padding-bottom: 0.55rem;
-  }
-  .launch-footer {
-    margin-top: 0.4rem;
+  /* Only on first load: screens opened later appear at once instead of fading in from blank. */
+  html[data-settled] .rise-in {
+    opacity: 1;
+    animation: none;
   }
 }
 
@@ -401,36 +394,12 @@
     opacity: 1;
   }
   50% {
-    opacity: 0.35;
+    opacity: 0.55;
   }
 }
 
 .blink-dot {
-  animation: blink-dot 1.4s ease-in-out infinite;
-}
-
-@font-face {
-  font-family: "B612";
-  src: url("/fonts/b612-regular.woff2") format("woff2");
-  font-weight: 400;
-  font-display: swap;
-}
-@font-face {
-  font-family: "B612";
-  src: url("/fonts/b612-bold.woff2") format("woff2");
-  font-weight: 700;
-  font-display: swap;
-}
-@font-face {
-  font-family: "B612 Mono";
-  src: url("/fonts/b612-mono.woff2") format("woff2");
-  font-display: swap;
-}
-@font-face {
-  font-family: "Barlow Condensed";
-  src: url("/fonts/barlow-condensed-600.woff2") format("woff2");
-  font-weight: 600;
-  font-display: swap;
+  animation: blink-dot 2.4s ease-in-out infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -442,4 +411,79 @@
     transition-duration: 0.001ms !important;
     scroll-behavior: auto !important;
   }
+}
+
+/*
+ * Scrollbars: one design for every scrolling area, native or not. A slim pill inset from
+ * the edge, quiet at rest and darker on hover; no arrows, no track. Scrolling inside a
+ * panel never drags the panel behind it along (overscroll stays contained).
+ */
+* {
+  overscroll-behavior: contain;
+}
+::-webkit-scrollbar {
+  width: 12px;
+  height: 12px;
+  background: transparent;
+}
+::-webkit-scrollbar-track,
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  border: 4px solid transparent;
+  border-radius: 999px;
+  background: color-mix(in oklab, var(--stone) 38%, transparent) padding-box;
+  min-height: 40px;
+}
+::-webkit-scrollbar-thumb:hover {
+  border-width: 3px;
+  background-color: color-mix(in oklab, var(--stone) 70%, transparent);
+}
+::-webkit-scrollbar-button {
+  display: none;
+}
+/* Browsers without ::-webkit-scrollbar (Firefox) get the closest standard version. */
+@supports not selector(::-webkit-scrollbar) {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(in oklab, var(--stone) 45%, transparent) transparent;
+  }
+}
+
+/* The gremlin's cursor over the live view (LiveScreen). */
+.agent-cursor {
+  transition:
+    left 420ms cubic-bezier(0.22, 1, 0.36, 1),
+    top 420ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 200ms ease-out;
+}
+.agent-ring {
+  box-shadow:
+    0 0 0 2px var(--primer),
+    0 0 0 6px color-mix(in oklab, var(--primer) 30%, transparent);
+  animation: agent-ring 1.4s ease-out forwards;
+}
+@keyframes agent-ring {
+  0% { opacity: 0; transform: scale(1.06); }
+  15% { opacity: 1; transform: scale(1); }
+  70% { opacity: 1; }
+  100% { opacity: 0; }
+}
+.agent-ripple {
+  background: color-mix(in oklab, var(--primer) 55%, transparent);
+  animation: agent-ripple 700ms 380ms ease-out both;
+}
+@keyframes agent-ripple {
+  0% { opacity: 0.9; transform: scale(0.3); }
+  100% { opacity: 0; transform: scale(1.8); }
+}
+/* While the gremlin looks at a page: a soft band of light passes down it. */
+.agent-scan {
+  background: linear-gradient(to bottom, transparent, color-mix(in oklab, var(--primer) 22%, transparent) 70%, color-mix(in oklab, var(--primer) 45%, transparent) 98%, transparent);
+  animation: agent-scan 2.2s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+}
+@keyframes agent-scan {
+  0% { transform: translateY(-100%); }
+  100% { transform: translateY(400%); }
 }

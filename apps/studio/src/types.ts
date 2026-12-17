@@ -65,6 +65,8 @@ export interface ModelCallView {
   completionTokens: number | null;
   latencyMs: number;
   tokensPerSec: number | null;
+  cachedPromptTokens?: number | null;
+  vision?: boolean;
   cached: boolean;
   ok: boolean;
   error?: string;

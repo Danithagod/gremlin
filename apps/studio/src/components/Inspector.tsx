@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Activity, CheckCircle2, CircleSlash, FileCode2, HelpCircle, Image as ImageIcon, ListChecks, RotateCw, SquareStack, TriangleAlert } from "lucide-react";
+import { Accessibility, Activity, CheckCircle2, CircleSlash, FileCode2, FileWarning, Gauge, HelpCircle, Image as ImageIcon, ImageOff, LayoutGrid, ListChecks, Repeat, RotateCw, ScrollText, SquareStack, TriangleAlert, Unplug, Waypoints, type LucideIcon } from "lucide-react";
 import { artifactUrl } from "@/api";
 import type { ReviewDraft, FindingView, SignalView, StepView } from "@/types";
 import { Badge } from "@/components/ui/badge";
@@ -8,8 +8,54 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { Separator } from "@/components/ui/separator";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { GremlinMark } from "@/components/GremlinMark";
-import { severityClass, statusLabel } from "./FindingsRail";
+import { severityClass, signalFamily, signalName, statusLabel } from "@/lib/findings";
 import { cn } from "@/lib/utils";
+
+/** One icon per kind of signal, so a list of them reads at a glance. */
+const FAMILY_ICON: Record<string, LucideIcon> = {
+  a11y: Accessibility,
+  console: ScrollText,
+  js: FileWarning,
+  layout: LayoutGrid,
+  nav: Waypoints,
+  net: Unplug,
+  perf: Gauge,
+  soak: Repeat,
+  spec: ListChecks,
+};
+
+function signalIcon(detector: string): LucideIcon {
+  if (detector === "layout.broken-image") return ImageOff;
+  return FAMILY_ICON[signalFamily(detector)] ?? Activity;
+}
+
+/** The step's signals as one quiet list: icon, plain name, message, and how serious. */
+function SignalList({ signals }: { signals: SignalView[] }) {
+  return (
+    <ul className="overflow-hidden rounded-[14px] bg-paper">
+      {signals.map((s, i) => {
+        const Glyph = signalIcon(s.detector);
+        const severe = s.category === "error" || s.category === "crash";
+        return (
+          <li key={s.id} title={s.detector} className={cn("grid grid-cols-[32px_minmax(0,1fr)] gap-3 px-3 py-3", i > 0 && "border-t-[1.5px] border-card")}>
+            <span className={cn("flex size-8 items-center justify-center rounded-[10px]", severe ? "bg-destructive/12 text-destructive" : "bg-card text-foreground shadow-soft")}>
+              <Glyph className="size-4" strokeWidth={2} />
+            </span>
+            <span className="min-w-0">
+              <span className="flex items-baseline justify-between gap-2">
+                <span className="truncate text-[13.5px] font-semibold">{signalName(s.detector)}</span>
+                <span className={cn("shrink-0 text-[11.5px] font-semibold", severe ? "text-destructive" : "text-muted-foreground")}>
+                  {(s.category || "signal").replace("-", " ")}
+                </span>
+              </span>
+              <span className="mt-0.5 block text-[12.5px] leading-snug text-muted-foreground [overflow-wrap:anywhere]">{s.message}</span>
+            </span>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
 
 interface Props {
   runId: string;
@@ -30,7 +76,7 @@ export function statusBadgeClass(f: FindingView): string {
   if (f.verdict) return "border-foreground/20 bg-muted text-muted-foreground";
   if (f.status === "confirmed") return "border-destructive/35 bg-destructive/10 text-destructive";
   if (f.status === "flaky" || f.status === "candidate") return "border-warning/50 bg-warning/15 text-foreground";
-  return "border-foreground/15 text-muted-foreground";
+  return "border-input text-muted-foreground";
 }
 
 const VERDICT_STAMP: Record<string, { label: string; tone: string }> = {
@@ -52,10 +98,9 @@ export function Inspector({ runId, draft, onEdit, step, finding, signals, logs, 
     const stampedAt = finding.verdict ? new Date(finding.verdict.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : null;
     return (
       <div className="flex h-full min-h-0 flex-col">
-        <div className="flex items-center justify-between gap-2 border-b border-dashed border-foreground/15 px-4 py-2.5">
+        <div className="flex items-center justify-between gap-2 border-b-[1.5px] border-border px-4 py-2.5">
           <div className="flex min-w-0 items-center gap-2.5">
-            <span className="panel-tab shrink-0">03</span>
-            <span className="truncate rounded-md border border-foreground/15 bg-background/60 px-2 py-1 font-mono text-[11px] font-medium text-foreground">
+                        <span className="truncate rounded-[8px] bg-muted px-2 py-1 font-mono text-[11px] font-medium text-foreground">
               {finding.id}
             </span>
           </div>
@@ -77,8 +122,8 @@ export function Inspector({ runId, draft, onEdit, step, finding, signals, logs, 
                 confidence {Math.round(finding.confidence * 100)}% · {finding.category}
               </p>
               {finding.repro && (
-                <div className="mt-2.5 flex items-center gap-2.5 rounded-xl border-2 border-foreground/12 bg-background/60 px-3 py-2 text-xs">
-                  <span className="flex size-6 shrink-0 items-center justify-center rounded-full border border-ink/40 bg-primer text-ink">
+                <div className="mt-2.5 flex items-center gap-2.5 rounded-[12px] border-[1.5px] border-border bg-paper px-3 py-2 text-xs">
+                  <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-oat text-foreground">
                     <RotateCw className="size-3" />
                   </span>
                   <span className="tabular-nums">
@@ -94,11 +139,11 @@ export function Inspector({ runId, draft, onEdit, step, finding, signals, logs, 
                 <div
                   key={`${finding.verdict.decision}-${finding.verdict.at}`}
                   className={cn(
-                    "stamp-in mt-3 flex w-fit -rotate-2 items-center gap-3 rounded-lg border-[2.5px] bg-background/70 px-3 py-1.5",
+                    "stamp-in mt-3 flex w-fit items-center gap-3 rounded-[10px] border-[1.5px] bg-paper px-3 py-1.5",
                     stamp.tone,
                   )}
                 >
-                  <span className="font-display text-[21px] leading-none font-semibold tracking-[0.12em] uppercase">{stamp.label}</span>
+                  <span className="text-[15px] leading-none font-bold tracking-[0.04em] uppercase">{stamp.label}</span>
                   <span className="text-right font-mono text-[9.5px] leading-tight opacity-80">
                     stamped
                     <br />
@@ -108,22 +153,27 @@ export function Inspector({ runId, draft, onEdit, step, finding, signals, logs, 
               )}
             </div>
 
-            <div className="grid gap-2.5">
-              <div className="relative rounded-xl border-2 border-success/30 bg-success/[0.05] py-2.5 pr-3 pl-4">
-                <span aria-hidden className="absolute inset-y-2 left-0 w-1.5 rounded-r-full bg-success" />
-                <div className="annotation mb-1 flex items-center gap-1.5 text-success!">
-                  <CheckCircle2 className="size-3.5" /> expected
-                </div>
-                <p className="text-[13px] leading-relaxed [overflow-wrap:anywhere]">{finding.expected}</p>
+            {/* Expected against actual: one block, two labelled rows. */}
+            <dl className="overflow-hidden rounded-[14px] bg-paper">
+              <div className="grid grid-cols-[32px_minmax(0,1fr)] gap-3 px-3 py-3">
+                <dt className="flex size-8 items-center justify-center rounded-[10px] bg-card text-success shadow-soft" title="Expected">
+                  <CheckCircle2 className="size-4" strokeWidth={2} />
+                </dt>
+                <dd className="min-w-0">
+                  <span className="text-[12px] font-semibold text-muted-foreground">Expected</span>
+                  <p className="mt-0.5 text-[13px] leading-relaxed [overflow-wrap:anywhere]">{finding.expected}</p>
+                </dd>
               </div>
-              <div className="relative rounded-xl border-2 border-destructive/30 bg-destructive/[0.05] py-2.5 pr-3 pl-4">
-                <span aria-hidden className="absolute inset-y-2 left-0 w-1.5 rounded-r-full bg-destructive" />
-                <div className="annotation mb-1 flex items-center gap-1.5 text-destructive!">
-                  <TriangleAlert className="size-3.5" /> what happened
-                </div>
-                <p className="text-[13px] leading-relaxed [overflow-wrap:anywhere]">{finding.actual}</p>
+              <div className="grid grid-cols-[32px_minmax(0,1fr)] gap-3 border-t-[1.5px] border-card px-3 py-3">
+                <dt className="flex size-8 items-center justify-center rounded-[10px] bg-destructive/12 text-destructive" title="What happened">
+                  <TriangleAlert className="size-4" strokeWidth={2} />
+                </dt>
+                <dd className="min-w-0">
+                  <span className="text-[12px] font-semibold text-muted-foreground">What happened</span>
+                  <p className="mt-0.5 text-[13px] leading-relaxed [overflow-wrap:anywhere]">{finding.actual}</p>
+                </dd>
               </div>
-            </div>
+            </dl>
 
             <div>
               <div className="annotation mb-2 flex items-center gap-1.5">
@@ -132,7 +182,7 @@ export function Inspector({ runId, draft, onEdit, step, finding, signals, logs, 
               <ol className="space-y-1.5 text-[13px]">
                 {finding.steps.map((s, i) => (
                   <li key={i} className="flex gap-2.5">
-                    <span className="mt-px flex size-5 shrink-0 items-center justify-center rounded-full border border-ink/50 bg-primer font-mono text-[10.5px] font-bold text-ink">
+                    <span className="mt-px flex size-5 shrink-0 items-center justify-center rounded-full bg-oat font-mono text-[10.5px] font-bold text-foreground">
                       {i + 1}
                     </span>
                     <span className="min-w-0 leading-snug [overflow-wrap:anywhere]">{s}</span>
@@ -149,7 +199,7 @@ export function Inspector({ runId, draft, onEdit, step, finding, signals, logs, 
                 <label className="flex items-center justify-between gap-2">
                   Severity
                   <select
-                    className="rounded-lg border bg-background px-2 py-1.5"
+                    className="rounded-[10px] border-[1.5px] border-input bg-card px-2 py-1.5"
                     value={draft.severityOverride ?? ""}
                     onChange={(e) => onEdit({ severityOverride: (e.target.value || undefined) as ReviewDraft["severityOverride"] })}
                   >
@@ -163,7 +213,7 @@ export function Inspector({ runId, draft, onEdit, step, finding, signals, logs, 
                 <label className="block">
                   Review note
                   <textarea
-                    className="mt-1 block w-full resize-y rounded-lg border bg-background p-2 text-sm"
+                    className="mt-1 block w-full resize-y rounded-[10px] border-[1.5px] border-input bg-card p-2 text-sm"
                     rows={2}
                     placeholder="Optional · saved with your verdict"
                     value={draft.note}
@@ -171,7 +221,7 @@ export function Inspector({ runId, draft, onEdit, step, finding, signals, logs, 
                   />
                 </label>
                 <label className="flex items-center gap-2">
-                  <input type="checkbox" checked={draft.ignoreSimilar} onChange={(e) => onEdit({ ignoreSimilar: e.target.checked })} />
+                  <input type="checkbox" className="size-4 accent-[var(--primer)]" checked={draft.ignoreSimilar} onChange={(e) => onEdit({ ignoreSimilar: e.target.checked })} />
                   Ignore similar findings when I clear this
                 </label>
               </div>
@@ -180,10 +230,10 @@ export function Inspector({ runId, draft, onEdit, step, finding, signals, logs, 
                   size="sm"
                   variant="outline"
                   className={cn(
-                    "h-10 justify-start gap-1.5 rounded-xl border-2 px-3 text-[13px] font-medium shadow-none transition-all duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] active:translate-y-px",
+                    "h-10 justify-start gap-1.5 rounded-[12px] border-[1.5px] px-3 text-[13px] font-medium shadow-none transition-all duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] active:translate-y-px",
                     decided === "bug"
-                      ? "border-destructive bg-destructive text-destructive-foreground hover:bg-destructive/90 hover:text-destructive-foreground dark:border-destructive dark:bg-destructive/60 dark:text-destructive-foreground dark:hover:bg-destructive/50 dark:hover:text-destructive-foreground"
-                      : "border-foreground/15 bg-background/60 hover:border-foreground/40 hover:bg-card",
+                      ? "border-destructive bg-destructive text-destructive-foreground hover:bg-destructive/90 hover:text-destructive-foreground"
+                      : "border-input bg-paper hover:border-ring hover:bg-card",
                   )}
                   onClick={() => onVerdict("bug")}
                 >
@@ -193,10 +243,10 @@ export function Inspector({ runId, draft, onEdit, step, finding, signals, logs, 
                   size="sm"
                   variant="outline"
                   className={cn(
-                    "h-10 justify-start gap-1.5 rounded-xl border-2 px-3 text-[13px] font-medium shadow-none transition-all duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] active:translate-y-px",
+                    "h-10 justify-start gap-1.5 rounded-[12px] border-[1.5px] px-3 text-[13px] font-medium shadow-none transition-all duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] active:translate-y-px",
                     decided === "not-a-bug"
-                      ? "border-success bg-success text-white hover:bg-success/90 hover:text-white dark:border-success dark:bg-success dark:text-ink dark:hover:bg-success/90 dark:hover:text-ink"
-                      : "border-foreground/15 bg-background/60 hover:border-foreground/40 hover:bg-card",
+                      ? "border-primary bg-primary text-primary-foreground hover:bg-primary/90 hover:text-primary-foreground"
+                      : "border-input bg-paper hover:border-ring hover:bg-card",
                   )}
                   onClick={() => onVerdict("not-a-bug")}
                 >
@@ -206,10 +256,10 @@ export function Inspector({ runId, draft, onEdit, step, finding, signals, logs, 
                   size="sm"
                   variant="outline"
                   className={cn(
-                    "h-10 justify-start gap-1.5 rounded-xl border-2 px-3 text-[13px] font-medium shadow-none transition-all duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] active:translate-y-px",
+                    "h-10 justify-start gap-1.5 rounded-[12px] border-[1.5px] px-3 text-[13px] font-medium shadow-none transition-all duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] active:translate-y-px",
                     decided === "duplicate"
                       ? "border-foreground bg-foreground text-background hover:bg-foreground/90 hover:text-background dark:border-foreground dark:bg-foreground dark:text-background dark:hover:bg-foreground/90 dark:hover:text-background"
-                      : "border-foreground/15 bg-background/60 hover:border-foreground/40 hover:bg-card",
+                      : "border-input bg-paper hover:border-ring hover:bg-card",
                   )}
                   onClick={() => onVerdict("duplicate")}
                 >
@@ -219,10 +269,10 @@ export function Inspector({ runId, draft, onEdit, step, finding, signals, logs, 
                   size="sm"
                   variant="outline"
                   className={cn(
-                    "h-10 justify-start gap-1.5 rounded-xl border-2 px-3 text-[13px] font-medium shadow-none transition-all duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] active:translate-y-px",
+                    "h-10 justify-start gap-1.5 rounded-[12px] border-[1.5px] px-3 text-[13px] font-medium shadow-none transition-all duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] active:translate-y-px",
                     decided === "needs-info"
                       ? "border-foreground bg-foreground text-background hover:bg-foreground/90 hover:text-background dark:border-foreground dark:bg-foreground dark:text-background dark:hover:bg-foreground/90 dark:hover:text-background"
-                      : "border-foreground/15 bg-background/60 hover:border-foreground/40 hover:bg-card",
+                      : "border-input bg-paper hover:border-ring hover:bg-card",
                   )}
                   onClick={() => onVerdict("needs-info")}
                 >
@@ -234,7 +284,7 @@ export function Inspector({ runId, draft, onEdit, step, finding, signals, logs, 
                 <Button
                   size="sm"
                   variant="secondary"
-                  className="h-10 rounded-full px-4 transition-all duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] active:translate-y-px"
+                  className="h-10 rounded-[10px] px-4 transition-all duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] active:translate-y-px"
                   disabled={!finding.repro || replayState === "Replaying three times…"}
                   onClick={onReplay}
                 >
@@ -265,7 +315,7 @@ export function Inspector({ runId, draft, onEdit, step, finding, signals, logs, 
                       {evidence.map((e, i) => (
                         <li
                           key={i}
-                          className="flex items-center gap-2 rounded-lg border border-foreground/12 bg-background/60 px-2.5 py-1.5 font-mono text-[10.5px]"
+                          className="flex items-center gap-2 rounded-[10px] border-[1.5px] border-border bg-paper px-2.5 py-1.5 font-mono text-[10.5px]"
                         >
                           {e.kind === "screenshot" ? (
                             <ImageIcon className="size-3.5 shrink-0 text-muted-foreground" />
@@ -293,44 +343,29 @@ export function Inspector({ runId, draft, onEdit, step, finding, signals, logs, 
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="flex items-center justify-between gap-2 border-b border-dashed border-foreground/15 px-4 py-2.5">
-        <div className="flex items-center gap-2.5">
-          <span className="panel-tab">03</span>
-          <span className="flex items-center gap-1.5 font-display text-xl leading-none font-semibold">
-            <Activity className="size-4 text-muted-foreground" />
-            Inspector
-          </span>
-        </div>
-        {step && (
-          <span className="truncate rounded-md border border-foreground/15 bg-background/60 px-2 py-1 font-mono text-[11px] text-muted-foreground">
-            {step.stepId}
-          </span>
-        )}
-      </div>
-
       {!step ? (
         <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center">
-          <GremlinMark mood="sleep" className="size-12 -rotate-3 opacity-90" />
-          <p className="max-w-[26ch] text-[13px] leading-relaxed text-muted-foreground">Pick a step on the recorder, or a finding on the left, to inspect it.</p>
+          <GremlinMark mood="sleep" className="size-11" />
+          <p className="max-w-[26ch] text-[13px] leading-relaxed text-muted-foreground">Pick a step on the recorder, or a finding in the list, to inspect it.</p>
         </div>
       ) : (
         <>
-          <div className="max-h-[45%] overflow-y-auto border-b border-dashed p-3">
-            <div className="annotation mb-1.5">action</div>
-            <h3 className="text-sm leading-snug font-semibold [overflow-wrap:anywhere]">{step.actionLabel}</h3>
-            <dl className="mt-3 grid grid-cols-[64px_1fr] gap-x-3 gap-y-1.5 text-sm">
-              <dt className="annotation self-center">from</dt>
-              <dd className="truncate font-mono text-[11px]">{step.surfaceId}</dd>
-              <dt className="annotation self-center">to</dt>
-              <dd className="truncate font-mono text-[11px]">{step.afterSurfaceId}</dd>
-              <dt className="annotation self-center">took</dt>
-              <dd className="font-mono text-[12px] tabular-nums">{step.durationMs} ms</dd>
-              <dt className="annotation self-center">settle</dt>
-              <dd className="font-mono text-[12px] tabular-nums">{step.settleMs} ms</dd>
-            </dl>
+          {/* The action once, then its facts on one line. */}
+          <div className="px-4 pt-4 pb-3">
+            <h3 className="text-[15px] leading-snug font-semibold [overflow-wrap:anywhere]">{step.actionLabel}</h3>
+            <p className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[12.5px] text-muted-foreground tabular-nums">
+              <span title="Screen before and after">
+                {step.surfaceId} → {step.afterSurfaceId}
+              </span>
+              <span aria-hidden>·</span>
+              <span>took {step.durationMs} ms</span>
+              <span aria-hidden>·</span>
+              <span>settled in {step.settleMs} ms</span>
+              <span className="ml-auto font-mono text-[11px] opacity-70">{step.stepId}</span>
+            </p>
           </div>
           <Tabs value={tab} onValueChange={setTab} className="flex min-h-0 flex-1 flex-col gap-0">
-            <TabsList className="mx-2 mt-2 h-auto! w-auto flex-wrap rounded-lg bg-muted">
+            <TabsList className="mx-2 mt-2 h-auto! w-auto flex-wrap rounded-[12px] bg-muted">
               <TabsTrigger value="signals" className="px-1.5 text-xs">Signals ({stepSignals.length})</TabsTrigger>
               <TabsTrigger value="console" className="px-1.5 text-xs">Console</TabsTrigger>
               <TabsTrigger value="network" className="px-1.5 text-xs">Network</TabsTrigger>
@@ -339,28 +374,16 @@ export function Inspector({ runId, draft, onEdit, step, finding, signals, logs, 
             </TabsList>
             <ScrollArea className="min-h-0 flex-1">
               <div className="p-4">
-                <TabsContent value="signals" className="mt-0 space-y-2">
+                <TabsContent value="signals" className="mt-0">
                   {stepSignals.length === 0 ? (
                     <p className="text-[13px] text-muted-foreground">No signals on this step. A quiet step is a good step.</p>
                   ) : (
-                    stepSignals.map((s) => (
-                      <div key={s.id} className="relative rounded-lg border-2 border-foreground/10 bg-background/60 py-2.5 pr-3 pl-4">
-                        <span
-                          aria-hidden
-                          className={cn(
-                            "absolute inset-y-2 left-0 w-1.5 rounded-r-full",
-                            s.category === "error" || s.category === "crash" ? "bg-destructive" : "bg-warning",
-                          )}
-                        />
-                        <div className="font-mono text-[10.5px] font-bold tracking-wide uppercase">{s.detector}</div>
-                        <div className="mt-1 text-[13px] [overflow-wrap:anywhere]">{s.message}</div>
-                      </div>
-                    ))
+                    <SignalList signals={stepSignals} />
                   )}
                 </TabsContent>
                 <EvidenceTabs runId={runId} stepId={step.stepId} />
                 <TabsContent value="log" className="mt-0">
-                  <pre className="tape max-h-[320px] overflow-auto rounded-xl border border-foreground/20 p-3 font-mono text-[11px] leading-relaxed whitespace-pre-wrap text-[#e4ecd4]">
+                  <pre className="tape max-h-[320px] overflow-auto rounded-[12px] p-3 font-mono text-[11px] leading-relaxed whitespace-pre-wrap text-foreground border-[1.5px] border-border">
                     {logs.slice(-60).join("\n") || "No log lines yet."}
                   </pre>
                 </TabsContent>
@@ -371,9 +394,9 @@ export function Inspector({ runId, draft, onEdit, step, finding, signals, logs, 
                       { label: "step total", value: `${step.durationMs} ms`, hint: "wall clock" },
                       { label: "settle wait", value: `${step.settleMs} ms`, hint: "quiet network" },
                     ].map((s) => (
-                      <div key={s.label} className="rounded-xl border-2 border-foreground/12 bg-background/60 p-3">
+                      <div key={s.label} className="rounded-[12px] border-[1.5px] border-border bg-paper p-3">
                         <dt className="annotation">{s.label}</dt>
-                        <dd className="mt-1.5 font-display text-2xl leading-none font-semibold tabular-nums">{s.value}</dd>
+                        <dd className="mt-1.5 text-[22px] leading-none font-semibold tabular-nums">{s.value}</dd>
                         <dd className="mt-1 font-mono text-[10px] text-muted-foreground">{s.hint}</dd>
                       </div>
                     ))}
@@ -421,7 +444,7 @@ function StepFile({ url, kind }: { url: string; kind: "console" | "network" }) {
     return () => controller.abort();
   }, [url, kind]);
   return (
-    <pre className="tape max-h-[320px] overflow-auto rounded-xl p-3 font-mono text-[11px] leading-relaxed whitespace-pre-wrap text-[#e4ecd4] [overflow-wrap:anywhere]">
+    <pre className="tape max-h-[320px] overflow-auto rounded-xl p-3 font-mono text-[11px] leading-relaxed whitespace-pre-wrap text-foreground border-[1.5px] border-border [overflow-wrap:anywhere]">
       {body}
     </pre>
   );

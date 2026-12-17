@@ -38,7 +38,7 @@ function Series({ samples, metric }: { samples: MetricSample[]; metric: typeof m
     <figure className={cn("rounded-xl border bg-background/60 p-3", drift && "border-warning")}>
       <figcaption className="flex items-center justify-between gap-2 text-sm font-medium">
         {description}
-        {drift && <Badge className="bg-warning text-ink">Drift</Badge>}
+        {drift && <Badge className="bg-destructive/15 text-destructive">Drift</Badge>}
       </figcaption>
       <svg role="img" aria-label={description} viewBox="0 0 360 96" className="my-1 h-24 w-full" preserveAspectRatio="none">
         {[12, 48, 84].map((pos) => <line key={pos} x1="0" x2="360" y1={pos} y2={pos} stroke="var(--border)" strokeDasharray="3 4" />)}
@@ -68,10 +68,10 @@ export function Degradation({ samples, finished }: { samples: MetricSample[]; fi
   return (
     <section className="space-y-3 p-4">
       <div className="flex flex-wrap items-center gap-2">
-        <h2 className="mr-1 font-display text-xl font-semibold">Degradation</h2>
+        <h2 className="mr-1 text-[17px] font-bold">Loops</h2>
         {loops.map((id) => (
           <button type="button" key={id} aria-pressed={loop === id} onClick={() => setSelected(id)}
-            className="rounded-full border bg-background px-3 py-1 font-mono text-xs aria-pressed:border-ink aria-pressed:bg-primer aria-pressed:text-ink">
+            className="rounded-[10px] border-[1.5px] border-input bg-card px-3 py-1 font-mono text-xs aria-pressed:border-ring aria-pressed:bg-oat">
             {id}
           </button>
         ))}

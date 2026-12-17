@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useRef, useSyncExternalStore } from "react";
 import type { BudgetView, MetricSample, FindingView, SignalView, StepView, SurfaceView } from "./types";
 
 export interface RunState {
@@ -21,6 +21,22 @@ export interface RunState {
   status: "completed" | "stopped" | "failed" | null;
   error: string | null;
   stopReason: string | null;
+  /** Where the gremlin is about to act, in page pixels (live view cursor) */
+  pointer: AgentPointer | null;
+  /** True between a step starting and finishing; false while it looks and decides */
+  acting: boolean;
+}
+
+export interface AgentPointer {
+  kind: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  vw: number;
+  vh: number;
+  /** Increments per pointer event, so the same spot twice still animates a click */
+  seq: number;
 }
 
 export const EMPTY: RunState = {
@@ -40,40 +56,151 @@ export const EMPTY: RunState = {
   status: null,
   error: null,
   stopReason: null,
+  pointer: null,
+  acting: false,
 };
 
-/** Subscribe to a run's event stream and fold events into view state. */
-export function useRun(runId: string | null): RunState {
-  const [state, setState] = useState<RunState>(EMPTY);
-  const sourceRef = useRef<EventSource | null>(null);
+/**
+ * Run state lives in a store outside React, one entry per run, so leaving a run's screen
+ * and coming back shows what is already loaded instead of replaying the event log.
+ *
+ * Events are queued and applied in one batch per animation frame: a finished run's log
+ * (often 1,000+ events) lands in a single update, and a live run redraws at most once
+ * per frame however fast events arrive.
+ */
+interface Entry {
+  state: RunState;
+  source: EventSource | null;
+  queue: Record<string, unknown>[];
+  scheduled: boolean;
+  listeners: Set<() => void>;
+}
 
-  useEffect(() => {
-    setState(EMPTY);
-    if (!runId) return;
-    const source = new EventSource(`/api/runs/${runId}/events`);
-    sourceRef.current = source;
+const entries = new Map<string, Entry>();
+/** Finished runs kept in memory once nobody is looking at them. */
+const KEEP = 8;
 
-    source.onopen = () => setState((s) => ({ ...s, connected: true }));
+function notify(entry: Entry) {
+  for (const l of entry.listeners) l();
+}
 
-    const handler = (event: MessageEvent) => {
-      let evt: Record<string, unknown>;
-      try {
-        evt = JSON.parse(event.data) as Record<string, unknown>;
-      } catch {
-        return;
+function flush(entry: Entry) {
+  entry.scheduled = false;
+  if (!entry.queue.length) return;
+  const batch = entry.queue;
+  entry.queue = [];
+  entry.state = batch.reduce(reduce, entry.state);
+  notify(entry);
+}
+
+function schedule(entry: Entry) {
+  if (entry.scheduled) return;
+  entry.scheduled = true;
+  // Animation frames pause in a background tab; a timer keeps the state current there.
+  if (typeof document !== "undefined" && document.hidden) setTimeout(() => flush(entry), 250);
+  else requestAnimationFrame(() => flush(entry));
+}
+
+function connect(runId: string, entry: Entry) {
+  const source = new EventSource(`/api/runs/${runId}/events`);
+  entry.source = source;
+  source.onopen = () => {
+    entry.state = { ...entry.state, connected: true };
+    notify(entry);
+  };
+  source.addEventListener("run", ((event: MessageEvent) => {
+    try {
+      entry.queue.push(JSON.parse(event.data) as Record<string, unknown>);
+      schedule(entry);
+    } catch {
+      // A malformed event is skipped; the next one still applies.
+    }
+  }) as EventListener);
+  source.onerror = () => {
+    entry.state = { ...entry.state, connected: false };
+    notify(entry);
+  };
+}
+
+function release(runId: string) {
+  // Close finished runs nobody is watching, and forget the oldest beyond KEEP.
+  for (const [id, e] of entries) {
+    if (e.listeners.size || id === runId) continue;
+    if (e.state.finished && e.source) {
+      e.source.close();
+      e.source = null;
+    }
+  }
+  const idle = [...entries.entries()].filter(([, e]) => !e.listeners.size && e.state.finished);
+  for (const [id, e] of idle.slice(0, Math.max(0, idle.length - KEEP))) {
+    e.source?.close();
+    entries.delete(id);
+  }
+}
+
+function subscribe(runId: string, listener: () => void): () => void {
+  let entry = entries.get(runId);
+  if (!entry) {
+    entry = { state: EMPTY, source: null, queue: [], scheduled: false, listeners: new Set() };
+    entries.set(runId, entry);
+    connect(runId, entry);
+  }
+  const e = entry;
+  e.listeners.add(listener);
+  return () => {
+    e.listeners.delete(listener);
+    if (!e.listeners.size) {
+      // A finished run's stream has nothing more to say once it is replayed.
+      if (e.state.finished && e.source) {
+        e.source.close();
+        e.source = null;
       }
-      setState((s) => reduce(s, evt));
-    };
-    source.addEventListener("run", handler as EventListener);
-    source.onerror = () => setState((s) => ({ ...s, connected: false }));
+      release("");
+    }
+  };
+}
 
-    return () => {
-      source.removeEventListener("run", handler as EventListener);
-      source.close();
-    };
-  }, [runId]);
+/** The run's state right now, without subscribing: for event handlers. */
+export function getRunState(runId: string | null): RunState {
+  return runId ? entries.get(runId)?.state ?? EMPTY : EMPTY;
+}
 
-  return state;
+/** Shallow equality for small selected objects and arrays. */
+export function shallow<T>(a: T, b: T): boolean {
+  if (Object.is(a, b)) return true;
+  if (typeof a !== "object" || typeof b !== "object" || !a || !b) return false;
+  const ka = Object.keys(a) as (keyof T)[];
+  if (ka.length !== Object.keys(b).length) return false;
+  return ka.every((k) => Object.is(a[k], b[k]));
+}
+
+/**
+ * Subscribe to one slice of a run's state. The component re-renders only when that slice
+ * changes, so a new step redraws the activity area and the recorder, not the whole screen.
+ * The reducer keeps untouched slices identical between events, which makes this cheap.
+ */
+export function useRunSelect<T>(runId: string | null, select: (s: RunState) => T, isEqual: (a: T, b: T) => boolean = Object.is): T {
+  const sub = useCallback((l: () => void) => (runId ? subscribe(runId, l) : () => {}), [runId]);
+  const last = useRef<{ state: RunState; select: (s: RunState) => T; value: T } | null>(null);
+  const get = () => {
+    const state = getRunState(runId);
+    const prev = last.current;
+    // Recompute when the state or the selector changed (a selector may close over props).
+    if (prev && prev.state === state && prev.select === select) return prev.value;
+    const value = select(state);
+    if (prev && isEqual(prev.value, value)) {
+      last.current = { state, select, value: prev.value };
+      return prev.value;
+    }
+    last.current = { state, select, value };
+    return value;
+  };
+  return useSyncExternalStore(sub, get, get);
+}
+
+/** Subscribe to a run's whole state. Prefer useRunSelect: this re-renders on every event. */
+export function useRun(runId: string | null): RunState {
+  return useRunSelect(runId, (s) => s);
 }
 
 export function reduce(s: RunState, evt: Record<string, unknown>): RunState {
@@ -126,6 +253,22 @@ export function reduce(s: RunState, evt: Record<string, unknown>): RunState {
         phase: s.phase === "verify" || s.phase === "triage" ? "report" : s.phase,
       };
     }
+    case "agent.pointer":
+      return {
+        ...s,
+        pointer: {
+          kind: String(evt.kind),
+          x: Number(evt.x),
+          y: Number(evt.y),
+          w: Number(evt.w),
+          h: Number(evt.h),
+          vw: Number(evt.vw),
+          vh: Number(evt.vh),
+          seq: (s.pointer?.seq ?? 0) + 1,
+        },
+      };
+    case "step.started":
+      return s.acting ? s : { ...s, acting: true };
     case "phase.changed":
       return { ...s, phase: String(evt.phase) };
     case "surface.discovered":
@@ -146,6 +289,7 @@ export function reduce(s: RunState, evt: Record<string, unknown>): RunState {
     case "step.completed":
       return {
         ...s,
+        acting: false,
         usedSteps: Math.max(s.usedSteps, s.steps.length + 1),
         steps: [
           ...s.steps,

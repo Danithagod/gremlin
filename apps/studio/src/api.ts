@@ -8,23 +8,30 @@ async function json<T>(res: Response): Promise<T> {
   return res.json() as Promise<T>;
 }
 
+/** The server's write token, given to this page in a meta tag (PRD §15.4). */
+const TOKEN = typeof document !== "undefined" ? (document.querySelector('meta[name="gremlin-token"]')?.getAttribute("content") ?? "") : "";
+
+function post(url: string, body?: unknown): Promise<Response> {
+  const headers: Record<string, string> = { "x-gremlin-token": TOKEN };
+  if (body !== undefined) headers["content-type"] = "application/json";
+  return fetch(url, { method: "POST", headers, body: body === undefined ? undefined : JSON.stringify(body) });
+}
+
 export const api = {
+  status: () => fetch("/api/status").then((r) => json<{ brain: "direct" | "opencode" | "off"; keySet: boolean }>(r)),
+  check: (url: string) => fetch(`/api/check?url=${encodeURIComponent(url)}`).then((r) => json<{ ok: boolean; status?: number; error?: string }>(r)),
   runs: () => fetch("/api/runs").then((r) => json<{ runs: RunSummary[] }>(r)).then((d) => d.runs),
   run: (id: string) => fetch(`/api/runs/${id}`).then((r) => json<RunSummary>(r)),
   findings: (id: string) => fetch(`/api/runs/${id}/findings`).then((r) => json<{ findings: FindingView[] }>(r)).then((d) => d.findings),
   graph: (id: string) => fetch(`/api/runs/${id}/graph`).then((r) => json<GraphView>(r)),
   ledger: (id: string) => fetch(`/api/runs/${id}/ledger`).then((r) => json<{ calls: ModelCallView[] }>(r)).then((d) => d.calls),
   startRun: (body: Record<string, unknown>) =>
-    fetch("/api/runs", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }).then((r) => json<RunSummary>(r)),
-  stopRun: (id: string) => fetch(`/api/runs/${id}/stop`, { method: "POST" }).then((r) => json<{ ok: boolean }>(r)),
+    post("/api/runs", body).then((r) => json<RunSummary>(r)),
+  stopRun: (id: string) => post(`/api/runs/${id}/stop`).then((r) => json<{ ok: boolean }>(r)),
   verdict: (runId: string, findingId: string, body: { decision: string; note?: string; severityOverride?: string; ignoreSimilar?: boolean }) =>
-    fetch(`/api/findings/${findingId}/verdict?runId=${encodeURIComponent(runId)}`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(body),
-    }).then((r) => json<FindingView>(r)),
+    post(`/api/findings/${findingId}/verdict?runId=${encodeURIComponent(runId)}`, body).then((r) => json<FindingView>(r)),
   replay: (runId: string, findingId: string) =>
-    fetch(`/api/findings/${findingId}/replay?runId=${encodeURIComponent(runId)}`, { method: "POST" }).then((r) =>
+    post(`/api/findings/${findingId}/replay?runId=${encodeURIComponent(runId)}`).then((r) =>
       json<{ attempts: number; reproduced: number }>(r),
     ),
 };

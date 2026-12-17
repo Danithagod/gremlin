@@ -1,14 +1,13 @@
 import { useEffect, useState } from "react";
-import { Moon, Sun } from "lucide-react";
+import { useQuery } from "@tanstack/react-query";
 import { Toaster } from "@/components/ui/sonner";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { GremlinMark } from "@/components/GremlinMark";
-import { cn } from "@/lib/utils";
+import { Icon } from "@/components/icons";
 import { api } from "./api";
 import { Launch } from "./screens/Launch";
 import { Run } from "./screens/Run";
 import { Ledger } from "./screens/Ledger";
-import type { RunSummary } from "./types";
 
 type View = { kind: "launch" } | { kind: "run"; runId: string } | { kind: "ledger"; runId: string };
 
@@ -30,8 +29,8 @@ function searchForView(view: View): string {
 
 export default function App() {
   const [view, setView] = useState<View>(() => viewFromLocation());
-  const [summary, setSummary] = useState<RunSummary | null>(null);
-  const [summaryMissing, setSummaryMissing] = useState(false);
+  // The run and ledger screens render their navigation and actions into the top bar.
+  const [headerSlot, setHeaderSlot] = useState<HTMLDivElement | null>(null);
   const [dark, setDark] = useState(() => {
     try {
       return localStorage.getItem(THEME_KEY) === "dark";
@@ -42,7 +41,7 @@ export default function App() {
 
   useEffect(() => {
     document.documentElement.classList.toggle("dark", dark);
-    document.querySelector('meta[name="theme-color"]')?.setAttribute("content", dark ? "#0f1420" : "#f6f3e9");
+    document.querySelector('meta[name="theme-color"]')?.setAttribute("content", dark ? "#26252f" : "#e9e8e4");
     try {
       localStorage.setItem(THEME_KEY, dark ? "dark" : "light");
     } catch {
@@ -62,101 +61,76 @@ export default function App() {
     document.title = view.kind === "launch" ? "Gremlin — exploratory tester" : view.kind === "run" ? "Run · Gremlin" : "Model ledger · Gremlin";
     const target = searchForView(view);
     if (location.search !== target) history.pushState({}, "", location.pathname + target);
-    if (view.kind === "launch") {
-      setSummary(null);
-      setSummaryMissing(false);
-      return;
-    }
-    setSummaryMissing(false);
-    let active = true;
-    api
-      .run(view.runId)
-      .then((s) => {
-        if (!active) return;
-        setSummary(s);
-        setSummaryMissing(false);
-      })
-      .catch(() => {
-        if (!active) return;
-        setSummary(null);
-        setSummaryMissing(true);
-      });
-    return () => { active = false; };
   }, [view]);
 
+  // The run summary is cached per run: moving between a run and its ledger never refetches
+  // it from blank, and the status pill does not blink.
+  const runId = view.kind === "launch" ? null : view.runId;
+  const summaryQuery = useQuery({
+    queryKey: ["run", runId],
+    queryFn: () => api.run(runId!),
+    enabled: runId != null,
+    // While a run is live, check its status now and then so the ledger knows when it ends.
+    refetchInterval: (q) => (q.state.data?.status === "running" ? 3000 : false),
+  });
+  const summary = summaryQuery.data ?? null;
+  const summaryMissing = summaryQuery.isError;
+
+  // One locked screen: the window never scrolls. Long content scrolls inside its own panel.
   return (
-    <div className="flex min-h-svh flex-col">
-      <header className="sticky top-0 z-30 border-b bg-background/85 backdrop-blur-md">
-        <div aria-hidden className="h-1 w-full bg-primer" />
-        <div className="mx-auto flex h-14 w-full max-w-[1600px] items-center gap-3 px-4 sm:px-6">
-          <button
-            onClick={() => setView({ kind: "launch" })}
-            className="gremlin-hover group -ml-1 flex items-center gap-2.5 rounded-xl px-1 py-1 outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
-            aria-label="Gremlin — back to launch"
-          >
-            <GremlinMark className="mark-shadow size-8 -rotate-3 transition-transform duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:rotate-3 group-hover:scale-105" />
-            <span className="flex flex-col items-start leading-none">
-              <span className="font-display text-[25px] leading-[0.9] font-semibold tracking-tight">Gremlin</span>
-              <span className="annotation mt-0.5 text-[9px] tracking-[0.24em]">studio</span>
-            </span>
-          </button>
+    <div className="flex h-svh flex-col gap-3 overflow-hidden p-3">
+      <header className="board z-30 flex min-h-[52px] shrink-0 flex-wrap items-center gap-x-3 gap-y-2 py-1.5 pr-2 pl-3">
+        <button
+          onClick={() => setView({ kind: "launch" })}
+          className="gremlin-hover flex items-center gap-2.5 rounded-[10px] px-1 py-1 outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          aria-label="Gremlin — back to launch"
+        >
+          <GremlinMark className="size-[30px]" />
+          <span className="text-[18px] leading-none font-bold tracking-[-0.01em]">gremlin</span>
+        </button>
 
-          <span aria-hidden className="mx-1 hidden h-6 w-px bg-border sm:block" />
-          <span className="hidden items-center text-[13px] text-muted-foreground md:flex">exploratory tester for web apps</span>
-
-          <div className="ml-auto flex items-center gap-2.5">
-            <span className="chip hidden lg:inline-flex">
-              <span aria-hidden className="size-1.5 rounded-full bg-primer ring-1 ring-ink" />
-              mischief, verified
-            </span>
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <div
-                  role="group"
-                  aria-label="Shift"
-                  className="flex items-center gap-0.5 rounded-full border border-foreground/15 bg-card p-0.5"
-                >
-                  <button
-                    type="button"
-                    aria-label="Day shift"
-                    aria-pressed={!dark}
-                    onClick={() => setDark(false)}
-                    className={cn(
-                      "flex h-7 items-center gap-1.5 rounded-full px-2.5 font-mono text-[10px] tracking-[0.12em] uppercase transition-all duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] outline-none focus-visible:ring-2 focus-visible:ring-ring active:scale-95",
-                      !dark ? "bg-foreground text-background" : "text-muted-foreground hover:text-foreground",
-                    )}
-                  >
-                    <Sun className="size-3.5" />
-                    <span className="hidden sm:inline">day</span>
-                  </button>
-                  <button
-                    type="button"
-                    aria-label="Night shift"
-                    aria-pressed={dark}
-                    onClick={() => setDark(true)}
-                    className={cn(
-                      "flex h-7 items-center gap-1.5 rounded-full px-2.5 font-mono text-[10px] tracking-[0.12em] uppercase transition-all duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] outline-none focus-visible:ring-2 focus-visible:ring-ring active:scale-95",
-                      dark ? "bg-foreground text-background" : "text-muted-foreground hover:text-foreground",
-                    )}
-                  >
-                    <Moon className="size-3.5" />
-                    <span className="hidden sm:inline">night</span>
-                  </button>
-                </div>
-              </TooltipTrigger>
-              <TooltipContent side="bottom">{dark ? "Switch to day shift" : "Switch to night shift"}</TooltipContent>
-            </Tooltip>
-          </div>
+        <div ref={setHeaderSlot} className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-2">
+          {view.kind === "launch" && <span className="hidden text-[14px] text-muted-foreground md:inline">exploratory tester for web apps</span>}
         </div>
+
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <div role="group" aria-label="Theme" className="segmented">
+              <button
+                type="button"
+                aria-label="Light"
+                aria-pressed={!dark}
+                onClick={() => setDark(false)}
+                className="flex size-8 items-center justify-center rounded-[10px] text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring aria-pressed:text-foreground"
+              >
+                <Icon name="sun" className="size-4" />
+              </button>
+              <button
+                type="button"
+                aria-label="Dark"
+                aria-pressed={dark}
+                onClick={() => setDark(true)}
+                className="flex size-8 items-center justify-center rounded-[10px] text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring aria-pressed:text-foreground"
+              >
+                <Icon name="moon" className="size-4" />
+              </button>
+            </div>
+          </TooltipTrigger>
+          <TooltipContent side="bottom">{dark ? "Switch to light" : "Switch to dark"}</TooltipContent>
+        </Tooltip>
       </header>
 
       {view.kind === "launch" && <Launch onStarted={(run) => setView({ kind: "run", runId: run.runId })} onOpenRun={(runId) => setView({ kind: "run", runId })} />}
-      {view.kind === "run" && (
+      {view.kind !== "launch" && (
+        // The run stays mounted under its ledger, so its selection, tab and scroll position
+        // are still there on the way back.
         <Run
           key={view.runId}
           runId={view.runId}
+          active={view.kind === "run"}
           summary={summary}
           missing={summaryMissing}
+          headerSlot={headerSlot}
           onBack={() => setView({ kind: "launch" })}
           onOpenLedger={() => setView({ kind: "ledger", runId: view.runId })}
         />
@@ -166,6 +140,7 @@ export default function App() {
           runId={view.runId}
           running={summary?.status === "running"}
           missing={summaryMissing}
+          headerSlot={headerSlot}
           onBack={() => setView({ kind: "run", runId: view.runId })}
           onHome={() => setView({ kind: "launch" })}
         />

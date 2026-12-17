@@ -92,12 +92,12 @@ export function RunMap({ runId, finished, surfaces, steps, findings, onStep, onF
 
   return (
     <div className="grid min-h-[360px] gap-0 lg:h-[max(390px,calc(100svh_-_420px))] lg:grid-cols-[minmax(0,1fr)_340px]">
-      <div className="min-w-0 overflow-auto bg-blueprint/5" style={{
-        backgroundImage: "radial-gradient(color-mix(in oklch,var(--blueprint) 20%, transparent) 1px, transparent 1px)",
+      <div className="min-w-0 overflow-auto bg-paper" style={{
+        backgroundImage: "radial-gradient(color-mix(in oklch,var(--stone) 22%, transparent) 1px, transparent 1px)",
         backgroundSize: "16px 16px",
       }}>
         <div className="relative" style={{ width: graph.width, height: graph.height }}>
-          <svg aria-hidden="true" width={graph.width} height={graph.height} className="absolute inset-0 text-blueprint">
+          <svg aria-hidden="true" width={graph.width} height={graph.height} className="absolute inset-0 text-stone/70">
             <defs>
               <marker id="map-arrow" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="5" markerHeight="5" orient="auto">
                 <path d="M0 0 L10 5 L0 10 Z" fill="currentColor" />
@@ -113,11 +113,11 @@ export function RunMap({ runId, finished, surfaces, steps, findings, onStep, onF
           {graph.points.map((node) => (
             <button key={node.id} type="button" title={screenName(node)} aria-pressed={node.id === active.id}
               onClick={() => setSelected(node.id)} style={{ left: node.x, top: node.y, width, height }}
-              className={cn("absolute rounded-xl border-2 border-blueprint/40 bg-card px-3 text-left focus-visible:ring-2 focus-visible:ring-ring",
-                node.id === active.id ? "border-blueprint bg-primer text-ink shadow-[3px_3px_0_0_var(--hard-shadow)]" : "hover:border-blueprint")}>
+              className={cn("absolute rounded-[12px] border-[1.5px] border-input bg-card px-3 text-left focus-visible:ring-2 focus-visible:ring-ring",
+                node.id === active.id ? "border-ring bg-oat text-foreground shadow-soft" : "hover:border-ring")}>
               <span className="flex justify-between font-mono text-[11px]">
                 {node.id}
-                {node.hits.length > 0 && <span className="rounded bg-warning px-1 text-ink">{node.hits.length} flagged</span>}
+                {node.hits.length > 0 && <span className="rounded-[6px] bg-destructive/15 px-1 text-destructive">{node.hits.length} flagged</span>}
               </span>
               <span className="block truncate text-sm font-semibold">{screenName(node)}</span>
             </button>
@@ -126,7 +126,7 @@ export function RunMap({ runId, finished, surfaces, steps, findings, onStep, onF
       </div>
       <aside className="space-y-3 overflow-y-auto border-l p-4">
         <div>
-          <h3 className="font-display text-2xl font-semibold [overflow-wrap:anywhere]">{active.id} · {screenName(active)}</h3>
+          <h3 className="text-[20px] font-semibold [overflow-wrap:anywhere]">{active.id} · {screenName(active)}</h3>
           <p className="font-mono text-[11px] text-muted-foreground [overflow-wrap:anywhere]">{active.url}</p>
         </div>
         {shot ? <img alt={screenName(active)} src={artifactUrl(runId, shot)} className="w-full rounded-lg border" /> : <p className="text-sm">No screenshot available.</p>}

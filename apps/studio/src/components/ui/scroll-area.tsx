@@ -35,18 +35,17 @@ function ScrollBar({
       data-slot="scroll-area-scrollbar"
       orientation={orientation}
       className={cn(
-        "flex touch-none p-px transition-colors select-none",
-        orientation === "vertical" &&
-          "h-full w-2.5 border-l border-l-transparent",
-        orientation === "horizontal" &&
-          "h-2.5 flex-col border-t border-t-transparent",
+        // Same design as the native scrollbars (index.css): a slim pill inset from the edge.
+        "group/bar flex touch-none p-1 select-none",
+        orientation === "vertical" && "h-full w-3",
+        orientation === "horizontal" && "h-3 flex-col",
         className
       )}
       {...props}
     >
       <ScrollAreaPrimitive.ScrollAreaThumb
         data-slot="scroll-area-thumb"
-        className="relative flex-1 rounded-full bg-border"
+        className="relative flex-1 rounded-full bg-stone/40 transition-colors duration-150 group-hover/bar:bg-stone/70"
       />
     </ScrollAreaPrimitive.ScrollAreaScrollbar>
   )

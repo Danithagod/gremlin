@@ -1,25 +1,40 @@
-import { useEffect, useState, type CSSProperties } from "react";
-import { ArrowUpRight, Clock, Compass, Globe, Loader2, Route, ScrollText, ShieldAlert, TimerReset, XCircle, Zap } from "lucide-react";
+import { useMemo, useState, type CSSProperties } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Loader2, XCircle } from "lucide-react";
 import { toast } from "sonner";
 import { api } from "@/api";
 import type { RunSummary } from "@/types";
-import { Button } from "@/components/ui/button";
-import { Card, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { ScrollArea } from "@/components/ui/scroll-area";
 import { GremlinMark } from "@/components/GremlinMark";
+import { Icon } from "@/components/icons";
 import { cn } from "@/lib/utils";
 
 /** Stagger index for the rise-in entrance cascade. */
 const stagger = (i: number) => ({ "--i": i }) as CSSProperties;
 
-const MODES = [
-  { id: "explore", label: "Explore", hint: "map & act", Icon: Compass },
-  { id: "mission", label: "Mission", hint: "real journeys", Icon: Route },
-  { id: "chaos", label: "Chaos", hint: "hostile input", Icon: Zap },
-  { id: "soak", label: "Soak", hint: "repeat & drift", Icon: TimerReset },
-] as const;
+type ModeId = "explore" | "mission" | "chaos" | "soak";
+
+const MODES: { id: ModeId; label: string; what: string; icon: "map" | "flag" | "chaos" | "replay" }[] = [
+  { id: "explore", label: "Explore", what: "Maps every screen and presses each control.", icon: "map" },
+  { id: "mission", label: "Mission", what: "The model plans real journeys, like a checkout, and walks them.", icon: "flag" },
+  { id: "chaos", label: "Chaos", what: "Double clicks, hostile input and odd window sizes.", icon: "chaos" },
+  { id: "soak", label: "Soak", what: "Repeats loops to catch leaks and slowdowns.", icon: "replay" },
+];
+
+const ALL_MODES: ModeId[] = ["explore", "mission", "chaos", "soak"];
+
+const PRESETS: { id: string; label: string; minutes: number; steps: number; calls: number; modes: ModeId[]; what: string }[] = [
+  { id: "quick", label: "Quick", minutes: 2, steps: 80, calls: 120, modes: ["explore"], what: "Maps the screens and presses every control." },
+  { id: "full", label: "Full", minutes: 5, steps: 250, calls: 400, modes: ALL_MODES, what: "Explores, walks real journeys, tries hostile input and repeats loops." },
+  { id: "deep", label: "Deep", minutes: 15, steps: 700, calls: 1000, modes: ALL_MODES, what: "The full pass for three times as long, to reach deeper screens." },
+];
+
+const GUIDE: { icon: "map" | "review" | "cleared" | "bug"; title: string; text: string }[] = [
+  { icon: "map", title: "Explore", text: "Opens your app, maps every screen, presses controls and fills forms with good and terrible input." },
+  { icon: "review", title: "Check", text: "The model looks at each screen and writes rules that must hold. Code checks them on every step." },
+  { icon: "cleared", title: "Verify", text: "Anything that breaks is replayed three times in fresh browsers. Only what reproduces counts." },
+  { icon: "bug", title: "Review", text: "Watch it live, then mark each finding a bug or not. Cleared ones teach it what to ignore." },
+];
 
 function timeAgo(ms: number): string {
   const s = Math.max(0, Math.round((Date.now() - ms) / 1000));
@@ -29,42 +44,34 @@ function timeAgo(ms: number): string {
   return `${Math.round(s / 86400)}d ago`;
 }
 
-function StatusIcon({ status }: { status: RunSummary["status"] }) {
-  if (status === "running") return <Loader2 className="size-4 animate-spin text-blueprint" />;
-  if (status === "completed") return <span aria-hidden className="size-2 rounded-full bg-success" />;
-  if (status === "failed") return <XCircle className="size-4 text-destructive" />;
-  return <Clock className="size-4 text-muted-foreground" />;
+/** The app a run belongs to: host plus path, so runs of one app group together. */
+function appKey(url: string): string {
+  try {
+    const u = new URL(url);
+    return u.host + (u.pathname === "/" ? "" : u.pathname);
+  } catch {
+    return url || "(no address)";
+  }
 }
 
-function statusTileClass(status: RunSummary["status"]): string {
-  if (status === "running") return "border-blueprint/40 bg-blueprint/10";
-  if (status === "completed") return "border-success/40 bg-success/10";
-  if (status === "failed") return "border-destructive/40 bg-destructive/10";
-  return "border-foreground/15 bg-background/70";
+function listWords(words: string[]): string {
+  return words.length < 2 ? words.join("") : `${words.slice(0, -1).join(", ")} and ${words[words.length - 1]}`;
 }
 
-/** A budget readout: annotation label above a bare mono number inside a bordered tile. */
-function Gauge({
-  id,
-  label,
-  min,
-  max,
-  value,
-  onChange,
-}: {
-  id: string;
-  label: string;
-  min: number;
-  max: number;
-  value: number;
-  onChange: (n: number) => void;
-}) {
+const Check = ({ className }: { className?: string }) => (
+  <svg viewBox="0 0 12 12" className={className} fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M2.5 6.2 5 8.5 9.5 3.5" />
+  </svg>
+);
+
+/** A budget field: label above a bare number, inside a 1.5px control (radius 10). */
+function Gauge({ id, label, min, max, value, onChange }: { id: string; label: string; min: number; max: number; value: number; onChange: (n: number) => void }) {
   return (
     <label
       htmlFor={id}
-      className="flex cursor-text flex-col gap-0.5 rounded-xl border-2 border-foreground/15 bg-background/60 px-3 py-2 transition-colors duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] focus-within:border-foreground/60 hover:border-foreground/30"
+      className="flex cursor-text flex-col gap-0.5 rounded-[10px] border-[1.5px] border-input bg-card px-3 py-2 transition-colors duration-150 focus-within:border-ring hover:border-ring"
     >
-      <span className="annotation text-[10px] tracking-[0.12em]">{label}</span>
+      <span className="annotation">{label}</span>
       <Input
         id={id}
         type="number"
@@ -72,40 +79,90 @@ function Gauge({
         max={max}
         value={value}
         onChange={(e) => onChange(Number(e.target.value))}
-        className="h-7 rounded-none border-0 bg-transparent p-0 font-mono text-[17px] font-bold tabular-nums shadow-none focus-visible:ring-0 dark:bg-transparent"
+        className="h-7 rounded-none border-0 bg-transparent p-0 text-[16px] font-semibold tabular-nums shadow-none focus-visible:ring-0 dark:bg-transparent"
       />
     </label>
   );
 }
 
+const quiet =
+  "rounded-[8px] px-2 py-1 text-[12.5px] font-semibold text-muted-foreground outline-none transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring";
+
+function HowItWorks() {
+  return (
+    <ol className="flex flex-col gap-3.5">
+      {GUIDE.map((s, i) => (
+        <li key={s.title} className="grid grid-cols-[32px_minmax(0,1fr)] gap-3">
+          <span className="flex size-8 items-center justify-center rounded-[10px] bg-muted text-[12px] font-bold tabular-nums">{i + 1}</span>
+          <span>
+            <span className="flex items-center gap-1.5 text-[14px] font-bold">
+              <Icon name={s.icon} className="size-4" /> {s.title}
+            </span>
+            <span className="block text-[13px] leading-relaxed text-muted-foreground">{s.text}</span>
+          </span>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
 export function Launch({ onStarted, onOpenRun }: { onStarted: (run: RunSummary) => void; onOpenRun: (runId: string) => void }) {
   const [url, setUrl] = useState("http://127.0.0.1:4319/");
-  const [modes, setModes] = useState<string[]>(["explore", "chaos", "soak"]);
+  const [preset, setPreset] = useState("full");
+  const [modes, setModes] = useState<ModeId[]>(ALL_MODES);
   const [steps, setSteps] = useState(250);
   const [minutes, setMinutes] = useState(5);
   const [modelCalls, setModelCalls] = useState(400);
   const [auth, setAuth] = useState("");
-  const [runs, setRuns] = useState<RunSummary[]>([]);
+  const [custom, setCustom] = useState(false);
+  const [showGuide, setShowGuide] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [check, setCheck] = useState<{ state: "idle" | "checking" | "ok" | "bad"; text?: string }>({ state: "idle" });
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
 
-  useEffect(() => {
-    api.runs().then(setRuns).catch(() => {});
-  }, []);
+  const queryClient = useQueryClient();
+  const runsQuery = useQuery({ queryKey: ["runs"], queryFn: api.runs });
+  const runs = runsQuery.data ?? [];
+  const model = useQuery({ queryKey: ["status"], queryFn: api.status, staleTime: Infinity }).data ?? null;
+  const modelOn = model != null && model.brain !== "off";
+  const firstTime = runsQuery.isSuccess && runs.length === 0;
 
-  const toggleMode = (m: string) =>
-    setModes((cur) => {
-      if (!cur.includes(m)) return [...cur, m];
-      // At least one mode stays on: an empty mode list would explore nothing.
-      return cur.length === 1 ? cur : cur.filter((x) => x !== m);
-    });
+  const choosePreset = (id: string) => {
+    const p = PRESETS.find((x) => x.id === id);
+    if (!p) return;
+    setPreset(id);
+    setMinutes(p.minutes);
+    setSteps(p.steps);
+    setModelCalls(p.calls);
+    setModes([...p.modes]);
+  };
+
+  const edited = () => setPreset("custom");
+
+  const toggleMode = (m: ModeId) => {
+    edited();
+    // At least one mode stays on: an empty mode list would explore nothing.
+    setModes((cur) => (!cur.includes(m) ? [...cur, m] : cur.length === 1 ? cur : cur.filter((x) => x !== m)));
+  };
+
+  const checkApp = async () => {
+    setCheck({ state: "checking" });
+    try {
+      const r = await api.check(url);
+      setCheck(r.ok ? { state: "ok", text: "Your app answers. Ready." } : { state: "bad", text: r.error ?? "Nothing answered." });
+    } catch (err) {
+      setCheck({ state: "bad", text: err instanceof Error ? err.message : String(err) });
+    }
+  };
 
   const release = async () => {
     setBusy(true);
     setError(null);
     try {
       const run = await api.startRun({ url, modes, steps, time: minutes, modelCalls, auth });
-      toast.success("Gremlin released", { description: `Run ${run.runId.slice(0, 16)}… is exploring ${url}` });
+      toast.success("Gremlin released", { description: `Exploring ${appKey(url)}` });
+      void queryClient.invalidateQueries({ queryKey: ["runs"] });
       onStarted(run);
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
@@ -116,84 +173,121 @@ export function Launch({ onStarted, onOpenRun }: { onStarted: (run: RunSummary) 
     }
   };
 
+  // Run history, one group per app; the app tested most recently comes first.
+  const groups = useMemo(() => {
+    const byApp = new Map<string, RunSummary[]>();
+    for (const r of [...runs].sort((a, b) => b.startedAt - a.startedAt)) {
+      const key = appKey(r.url);
+      byApp.set(key, [...(byApp.get(key) ?? []), r]);
+    }
+    return [...byApp.entries()];
+  }, [runs]);
+
+  const chosen = MODES.filter((m) => modes.includes(m.id)).map((m) => m.label.toLowerCase());
+  const presetInfo = PRESETS.find((p) => p.id === preset);
+
   return (
-    <main className="launch-main mx-auto flex w-full max-w-[1400px] flex-1 flex-col px-4 py-4 sm:px-6 xl:py-5">
-      <div className="grid flex-1 items-start gap-6 lg:grid-cols-[minmax(0,1.06fr)_minmax(0,0.94fr)] xl:gap-9">
-        {/* Hero + launch form */}
-        <section className="launch-hero min-w-0">
-          <div className="launch-badge-row rise-in mb-2.5 flex flex-wrap items-center gap-2" style={stagger(0)}>
-            <span className="chip border-foreground/20 text-foreground">
-              <span aria-hidden className="size-1.5 rounded-full bg-primer ring-1 ring-ink" />
-              exploratory testing, verified
-            </span>
-            <span className="annotation hidden sm:inline">fig. 01 — release</span>
-          </div>
+    <main className="flex min-h-0 flex-1 flex-col overflow-y-auto lg:overflow-hidden">
+      <div className="grid gap-3 lg:h-full lg:grid-cols-[minmax(0,1fr)_380px]">
+        {/* The one thing to do here: point it at an app and release it. */}
+        <section className="board rise-in flex min-w-0 flex-col overflow-y-auto p-2" style={stagger(0)}>
+          <div className="m-auto flex w-full max-w-[620px] flex-col gap-7 px-4 py-10 sm:px-6">
+            <div className="flex flex-col gap-2.5">
+              <h1 className="text-[30px] leading-[1.08] font-medium text-balance uppercase sm:text-[36px]">Release a gremlin into your app</h1>
+              <p className="text-[15px] leading-relaxed text-muted-foreground">
+                It clicks through your app like a curious, slightly malicious user and brings back what broke, each problem replayed before you see
+                it.{" "}
+                {!firstTime && (
+                  <button
+                    type="button"
+                    onClick={() => setShowGuide((v) => !v)}
+                    className="font-semibold text-foreground underline decoration-border underline-offset-4 hover:decoration-foreground"
+                  >
+                    {showGuide ? "Hide how it works" : "How it works"}
+                  </button>
+                )}
+              </p>
+              {showGuide && !firstTime && (
+                <div className="mt-2 rounded-[14px] bg-paper p-4">
+                  <HowItWorks />
+                </div>
+              )}
+            </div>
 
-          <h1 className="rise-in font-display text-[42px] leading-[0.95] font-semibold tracking-tight text-balance sm:text-[48px] xl:text-[54px]" style={stagger(1)}>
-            Release a{" "}
-            <span className="relative isolate inline-block">
-              <span aria-hidden className="absolute inset-x-[-0.06em] bottom-[0.08em] -z-10 h-[0.32em] -rotate-1 rounded-sm bg-primer" />
-              <span className="text-ink">gremlin</span>
-            </span>{" "}
-            into your app.
-            <span className="block text-muted-foreground">Come back to a verified list of what it broke.</span>
-          </h1>
-
-          <p className="launch-lede rise-in mt-2.5 max-w-[64ch] text-[14px] leading-relaxed text-muted-foreground" style={stagger(2)}>
-            Gremlin explores screens, presses controls, fills forms with good and terrible input, and re-checks every finding before you see it.
-          </p>
-
-          <div className="launch-ticks rise-in mt-2.5 flex flex-wrap items-center gap-x-4 gap-y-1 font-mono text-[10.5px] tracking-[0.12em] text-muted-foreground uppercase" style={stagger(3)}>
-            {["maps screens", "presses controls", "verifies repros"].map((t) => (
-              <span key={t} className="inline-flex items-center gap-1.5">
-                <span aria-hidden className="size-1.5 rounded-[2px] bg-primer ring-1 ring-ink/70" />
-                {t}
-              </span>
-            ))}
-          </div>
-
-          <Card className="launch-card rise-in mt-4 gap-0 overflow-hidden rounded-2xl border-2 border-foreground bg-card py-0 shadow-[6px_6px_0_0_var(--hard-shadow)]" style={stagger(4)}>
             <form
+              className="flex flex-col gap-5"
               onSubmit={(e) => {
                 e.preventDefault();
                 void release();
               }}
             >
-              <div className="launch-card-head flex items-center justify-between gap-3 border-b border-dashed border-foreground/15 px-5 pt-3.5 pb-2.5">
-                <div>
-                  <CardTitle className="font-display text-2xl leading-none font-semibold">New run</CardTitle>
-                  <p className="mt-1 text-xs text-muted-foreground">Enter the URL of an app you own.</p>
+              <div className="flex flex-col gap-2">
+                <label htmlFor="url" className="annotation">
+                  App address
+                </label>
+                <div className="relative">
+                  <span aria-hidden className="pointer-events-none absolute inset-y-0 left-0 flex w-11 items-center justify-center text-stone">
+                    {check.state === "ok" ? <Check className="size-4 text-success" /> : <Icon name="live" className="size-[18px]" />}
+                  </span>
+                  <Input
+                    id="url"
+                    type="url"
+                    value={url}
+                    onChange={(e) => {
+                      setUrl(e.target.value);
+                      setCheck({ state: "idle" });
+                    }}
+                    required
+                    placeholder="http://localhost:3000"
+                    className="h-12 rounded-[12px] border-[1.5px] border-input bg-card pr-24 pl-11 font-mono text-[13.5px] shadow-none focus-visible:border-ring focus-visible:ring-0"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => void checkApp()}
+                    disabled={check.state === "checking" || !url}
+                    className="absolute inset-y-1.5 right-1.5 flex items-center gap-1.5 rounded-[9px] bg-muted px-3 text-[12.5px] font-semibold outline-none transition-colors hover:bg-oat focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60"
+                  >
+                    {check.state === "checking" && <Loader2 className="size-3.5 animate-spin" />}
+                    Check
+                  </button>
                 </div>
-                <span className="panel-tab hidden sm:inline-flex">release order</span>
+                <p
+                  aria-live="polite"
+                  className={cn("text-[12.5px]", check.state === "ok" ? "text-success" : check.state === "bad" ? "text-destructive" : "text-muted-foreground")}
+                >
+                  {check.text ?? "Start your app first, then paste its address. Only test apps you own."}
+                </p>
               </div>
 
-              <div className="launch-card-body grid gap-3.5 px-5 py-4">
-                <div className="grid gap-1.5">
-                  <Label htmlFor="url" className="annotation">
-                    app url
-                  </Label>
-                  <div className="relative">
-                    <span
-                      aria-hidden
-                      className="pointer-events-none absolute inset-y-0 left-0 flex w-10 items-center justify-center rounded-l-[10px] border-r-2 border-foreground/15 text-muted-foreground"
+              <div className="flex flex-col gap-2">
+                <span className="annotation">Run size</span>
+                <div role="radiogroup" aria-label="Run size" className="segmented grid grid-cols-3">
+                  {PRESETS.map((p) => (
+                    <button
+                      key={p.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={preset === p.id}
+                      aria-pressed={preset === p.id}
+                      onClick={() => choosePreset(p.id)}
+                      className="flex h-10 items-center justify-center gap-1.5 rounded-[10px] text-[13.5px] outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     >
-                      <Globe className="size-4" />
-                    </span>
-                    <Input
-                      id="url"
-                      type="url"
-                      value={url}
-                      onChange={(e) => setUrl(e.target.value)}
-                      required
-                      placeholder="http://localhost:3000"
-                      className="h-11 rounded-xl border-2 border-foreground/20 bg-background/70 pr-3 pl-12 font-mono text-[13px] shadow-none transition-colors duration-300 focus-visible:border-foreground/60 dark:bg-background/70"
-                    />
-                  </div>
+                      {p.label}
+                      <span className="font-normal text-muted-foreground tabular-nums">{p.minutes} min</span>
+                    </button>
+                  ))}
                 </div>
+                <p className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 text-[12.5px] text-muted-foreground">
+                  <span>{presetInfo ? presetInfo.what : `Your own settings: ${minutes} min, up to ${steps} steps.`}</span>
+                  <button type="button" aria-expanded={custom} onClick={() => setCustom((v) => !v)} className={quiet}>
+                    {custom ? "Hide settings" : "Customise"}
+                  </button>
+                </p>
+              </div>
 
-                <div className="grid gap-1.5">
-                  <Label className="annotation">modes</Label>
-                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+              {custom && (
+                <div className="flex flex-col gap-3 rounded-[14px] bg-paper p-3">
+                  <div className="grid gap-2 sm:grid-cols-2">
                     {MODES.map((m) => {
                       const active = modes.includes(m.id);
                       return (
@@ -201,186 +295,186 @@ export function Launch({ onStarted, onOpenRun }: { onStarted: (run: RunSummary) 
                           key={m.id}
                           type="button"
                           aria-pressed={active}
-                          title={active && modes.length === 1 ? "At least one mode stays on" : m.hint}
+                          title={active && modes.length === 1 ? "At least one mode stays on" : undefined}
                           onClick={() => toggleMode(m.id)}
                           className={cn(
-                            "group relative flex min-w-0 translate-y-0 flex-col gap-1.5 rounded-xl border-2 px-3 py-2.5 text-left transition-all duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 active:translate-y-px",
-                            active
-                              ? "translate-y-px border-foreground bg-primer text-ink shadow-none"
-                              : "border-foreground/15 bg-background/50 text-muted-foreground shadow-[2px_2px_0_0_color-mix(in_oklab,var(--hard-shadow)_16%,transparent)] hover:-translate-y-px hover:border-foreground/40 hover:bg-card hover:text-foreground hover:shadow-[3px_3px_0_0_color-mix(in_oklab,var(--hard-shadow)_16%,transparent)]",
+                            "flex items-start gap-2.5 rounded-[12px] border-[1.5px] bg-card p-3 text-left outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring",
+                            active ? "border-ring" : "border-transparent hover:border-input",
                           )}
                         >
-                          <span className="flex w-full items-center gap-2">
-                            <m.Icon className={cn("size-4 shrink-0", active ? "text-ink" : "text-muted-foreground group-hover:text-foreground")} />
-                            <span className="truncate text-[13px] leading-none font-bold">{m.label}</span>
-                            <span
-                              aria-hidden
-                              className={cn(
-                                "ml-auto size-2 shrink-0 rounded-full border-2 transition-colors duration-300",
-                                active ? "border-ink bg-ink" : "border-foreground/30 bg-transparent",
-                              )}
-                            />
+                          <Icon name={m.icon} className="mt-0.5 size-[18px]" />
+                          <span className="min-w-0 flex-1">
+                            <span className="block text-[13.5px] font-bold">{m.label}</span>
+                            <span className="block text-[12px] leading-snug text-muted-foreground">{m.what}</span>
                           </span>
-                          <span className={cn("truncate font-mono text-[10px] leading-tight", active ? "text-ink/70" : "text-muted-foreground")}>
-                            {m.hint}
+                          <span
+                            aria-hidden
+                            className={cn(
+                              "mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-[4px] border-[1.5px]",
+                              active ? "border-transparent bg-primer text-[#2a2826]" : "border-input",
+                            )}
+                          >
+                            {active && <Check className="size-2.5" />}
                           </span>
                         </button>
                       );
                     })}
                   </div>
-                </div>
-
-                <div className="grid grid-cols-2 gap-2 sm:grid-cols-[1fr_1fr_1fr_1.5fr]">
-                  <Gauge id="steps" label="steps" min={1} max={2000} value={steps} onChange={setSteps} />
-                  <Gauge id="minutes" label="minutes" min={1} max={60} value={minutes} onChange={setMinutes} />
-                  <Gauge id="calls" label="model calls" min={0} max={1000} value={modelCalls} onChange={setModelCalls} />
+                  <div className="grid grid-cols-3 gap-2">
+                    <Gauge id="minutes" label="Minutes" min={1} max={60} value={minutes} onChange={(n) => { edited(); setMinutes(n); }} />
+                    <Gauge id="steps" label="Steps" min={1} max={2000} value={steps} onChange={(n) => { edited(); setSteps(n); }} />
+                    <Gauge id="calls" label="Model calls" min={0} max={1000} value={modelCalls} onChange={(n) => { edited(); setModelCalls(n); }} />
+                  </div>
                   <label
                     htmlFor="auth"
-                    className="col-span-2 flex cursor-text flex-col gap-0.5 rounded-xl border-2 border-foreground/15 bg-background/60 px-3 py-2 transition-colors duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] focus-within:border-foreground/60 hover:border-foreground/30 sm:col-span-1"
+                    className="flex cursor-text flex-col gap-0.5 rounded-[10px] border-[1.5px] border-input bg-card px-3 py-2 transition-colors duration-150 focus-within:border-ring hover:border-ring"
                   >
-                    <span className="annotation text-[10px] tracking-[0.12em] whitespace-nowrap">
-                      session <span className="normal-case tracking-normal opacity-70">(optional)</span>
+                    <span className="annotation">
+                      Signed-in session <span className="font-normal normal-case tracking-normal">(optional, for apps behind a login)</span>
                     </span>
                     <Input
                       id="auth"
                       value={auth}
                       onChange={(e) => setAuth(e.target.value)}
-                      placeholder="storage-state.json"
-                      className="h-7 rounded-none border-0 bg-transparent p-0 font-mono text-[11px] shadow-none focus-visible:ring-0 dark:bg-transparent"
+                      placeholder="path/to/storage-state.json"
+                      className="h-7 rounded-none border-0 bg-transparent p-0 font-mono text-[12px] shadow-none focus-visible:ring-0 dark:bg-transparent"
                     />
                   </label>
                 </div>
+              )}
 
-                {error && (
-                  <div role="alert" className="flex items-start gap-2 rounded-xl border-2 border-destructive/40 bg-destructive/[0.06] px-3 py-2 text-sm text-destructive">
-                    <XCircle className="mt-0.5 size-4 shrink-0" />
-                    {error}
-                  </div>
+              {error && (
+                <div role="alert" className="flex items-start gap-2 rounded-[12px] border-[1.5px] border-destructive/40 bg-destructive/[0.06] px-3 py-2 text-sm text-destructive">
+                  <XCircle className="mt-0.5 size-4 shrink-0" />
+                  {error}
+                </div>
+              )}
+
+              <div className="flex flex-col gap-3">
+                <button
+                  type="submit"
+                  disabled={busy}
+                  className="group flex h-12 w-full items-center justify-center gap-2.5 rounded-[12px] bg-primary px-4 text-primary-foreground outline-none transition-[filter] duration-150 hover:brightness-95 focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-70"
+                >
+                  {busy ? <Loader2 className="size-4 animate-spin" /> : <GremlinMark variant="tile" className="size-6" />}
+                  <span className="text-[16px] font-bold">{busy ? "Releasing…" : "Release gremlin"}</span>
+                  <Icon name="arrow" className="size-4 transition-transform duration-150 group-hover:translate-x-0.5" />
+                </button>
+                <p className="flex flex-wrap items-center justify-center gap-x-2 gap-y-1 text-center text-[12px] text-muted-foreground">
+                  <span>
+                    Up to {minutes} min: {listWords(chosen)}
+                  </span>
+                  <span aria-hidden>·</span>
+                  <span
+                    className="inline-flex items-center gap-1.5"
+                    title={modelOn ? "The model looks at screens, writes rules and plans journeys." : "Set GREMLIN_LLM_API_KEY and restart the Studio to add the model."}
+                  >
+                    <span className={cn("size-1.5 rounded-full", model == null ? "bg-stone/50" : modelOn ? "bg-success" : "bg-warning")} />
+                    {model == null ? "checking model" : modelOn ? "model connected" : "no model, code checks only"}
+                  </span>
+                  <span aria-hidden>·</span>
+                  <span title="Delete, pay and place-order controls are left alone.">destructive controls off</span>
+                </p>
+                {modes.includes("mission") && model != null && !modelOn && (
+                  <p className="text-center text-[12px] text-warning">Mission needs the model and will not run.</p>
                 )}
               </div>
-
-              <div className="launch-card-foot flex flex-col items-stretch gap-2.5 border-t-2 border-dashed border-foreground/15 bg-muted/50 px-5 py-3.5 sm:flex-row sm:items-center sm:gap-3">
-                <Button
-                  type="submit"
-                  size="lg"
-                  disabled={busy}
-                  className="group h-12 w-full rounded-full border-2 border-foreground bg-primer pr-1.5 pl-4 text-ink shadow-[4px_4px_0_0_var(--hard-shadow)] transition-all duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] hover:-translate-x-px hover:-translate-y-px hover:bg-primer hover:shadow-[5px_5px_0_0_var(--hard-shadow)] active:translate-x-0.5 active:translate-y-0.5 active:shadow-none disabled:opacity-70 sm:w-auto"
-                >
-                  {busy ? (
-                    <Loader2 className="size-4 animate-spin" />
-                  ) : (
-                    <GremlinMarkInline />
-                  )}
-                  <span className="font-display text-[19px] leading-none font-semibold tracking-wide">{busy ? "Releasing…" : "Release gremlin"}</span>
-                  <span
-                    aria-hidden
-                    className="ml-1 flex size-8 shrink-0 items-center justify-center rounded-full bg-ink text-primer transition-transform duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:scale-105"
-                  >
-                    <ArrowUpRight className="size-4" />
-                  </span>
-                </Button>
-                <div className="flex min-w-0 flex-1 items-start gap-1.5 text-[11.5px] leading-snug text-muted-foreground">
-                  <ShieldAlert className="mt-0.5 size-3.5 shrink-0" />
-                  <span>
-                    Destructive controls (delete, pay, place order) stay off unless <code className="font-mono text-[10.5px] whitespace-nowrap">--allow-destructive</code>{" "}
-                    is passed.
-                  </span>
-                </div>
-              </div>
             </form>
-          </Card>
+          </div>
         </section>
 
-        {/* Recent runs */}
-        <aside className="rise-in min-w-0 lg:sticky lg:top-[76px]" style={stagger(2)}>
-          <Card className="max-h-[460px] gap-0 overflow-hidden rounded-2xl border-2 border-foreground/15 bg-card py-0 shadow-none lg:max-h-[calc(100svh_-_121px)] xl:max-h-[calc(100svh_-_133px)]">
-            <div className="flex items-center justify-between gap-3 border-b border-dashed border-foreground/15 px-5 py-4">
-              <div className="flex items-center gap-2.5">
-                <span
-                  aria-hidden
-                  className="flex size-8 shrink-0 -rotate-2 items-center justify-center rounded-lg border-2 border-foreground bg-primer text-ink shadow-[2px_2px_0_0_var(--hard-shadow)]"
-                >
-                  <ScrollText className="size-4" />
-                </span>
-                <div>
-                  <CardTitle className="font-display text-2xl leading-none font-semibold">Recent runs</CardTitle>
-                  <p className="mt-1 text-xs text-muted-foreground">
-                    {runs.length ? `${runs.length} run${runs.length === 1 ? "" : "s"} on this machine` : "Nothing yet"}
-                  </p>
-                </div>
+        {/* Side column: run history, or on first use, how it works. */}
+        <section aria-label={firstTime ? "How it works" : "Run history"} className="board rise-in flex min-h-0 flex-col p-2 lg:h-full" style={stagger(1)}>
+          {firstTime ? (
+            <div className="flex flex-col gap-5 p-4">
+              <div>
+                <h2 className="text-[17px] leading-none font-bold">How it works</h2>
+                <p className="mt-2 text-[13px] text-muted-foreground">
+                  No app to try? <code className="font-mono text-[12px]">bun run shop</code> starts a demo shop on port 4319.
+                </p>
               </div>
-              <span className="chip hidden sm:inline-flex">logbook</span>
+              <HowItWorks />
             </div>
-
-            {runs.length === 0 ? (
-              <div className="px-5 py-6">
-                <div className="flex flex-col items-center gap-3 rounded-xl border-2 border-dashed border-foreground/15 px-6 py-8 text-center">
-                  <GremlinMark mood="sleep" className="mark-shadow size-14 -rotate-3" />
-                  <p className="max-w-[34ch] text-sm text-muted-foreground">Enter the URL of an app you own to wake the gremlin and start a run.</p>
-                </div>
+          ) : (
+            <>
+              <div className="flex shrink-0 items-baseline justify-between gap-3 px-3 pt-3 pb-2.5">
+                <h2 className="text-[17px] leading-none font-bold">Run history</h2>
+                <span className="text-[12.5px] text-muted-foreground tabular-nums">
+                  {runs.length} run{runs.length === 1 ? "" : "s"}
+                </span>
               </div>
-            ) : (
-              <ScrollArea className="min-h-0 flex-1">
-                <ul className="divide-y divide-dashed divide-foreground/12">
-                  {runs.slice(0, 14).map((r) => (
-                    <li key={r.runId}>
-                      <button
-                        onClick={() => onOpenRun(r.runId)}
-                        className="group relative flex w-full items-center gap-3 px-5 py-2.5 text-left transition-colors duration-300 outline-none hover:bg-primer/15 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
-                      >
-                        <span
-                          aria-hidden
-                          className="absolute inset-y-0 left-0 w-1 bg-primer opacity-0 transition-opacity duration-300 group-hover:opacity-100"
-                        />
-                        <span
-                          className={cn(
-                            "flex size-9 shrink-0 items-center justify-center rounded-lg border transition-transform duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:-rotate-3 group-hover:scale-105",
-                            statusTileClass(r.status),
-                          )}
-                        >
-                          <StatusIcon status={r.status} />
-                        </span>
-                        <span className="min-w-0 flex-1">
-                          <span className="block truncate font-mono text-[12.5px] text-foreground">{r.url || "(no url recorded)"}</span>
-                          <span className="mt-1 flex flex-wrap items-center gap-x-1.5 text-[11.5px] text-muted-foreground">
-                            <span className="capitalize">{r.status}</span>
-                            <span aria-hidden>·</span>
-                            <span className="tabular-nums">{r.steps} steps</span>
-                            <span aria-hidden>·</span>
-                            {r.findings > 0 ? (
-                              <span className="inline-flex items-center gap-1 font-medium text-destructive">
-                                <span className="size-1.5 rounded-full bg-destructive" />
-                                <span className="tabular-nums">
+              <div className="min-h-0 flex-1 overflow-y-auto p-1">
+                <div className="flex flex-col gap-2">
+                  {groups.map(([app, list]) => {
+                    const open = expanded[app];
+                    const shown = open ? list : list.slice(0, 3);
+                    return (
+                      <div key={app} className="rounded-[14px] bg-paper p-1.5">
+                        <div className="flex items-center gap-2 px-2 pt-1 pb-1">
+                          <span className="min-w-0 flex-1 truncate font-mono text-[12.5px] font-medium" title={app}>
+                            {app}
+                          </span>
+                          <button
+                            type="button"
+                            className={quiet}
+                            onClick={() => {
+                              setUrl(list[0]!.url);
+                              setCheck({ state: "idle" });
+                              document.getElementById("url")?.focus();
+                            }}
+                          >
+                            Test again
+                          </button>
+                        </div>
+                        <ul className="flex flex-col">
+                          {shown.map((r) => (
+                            <li key={r.runId}>
+                              <button
+                                onClick={() => onOpenRun(r.runId)}
+                                className="group grid w-full grid-cols-[8px_minmax(0,1fr)_auto] items-center gap-x-2.5 rounded-[10px] px-2 py-1.5 text-left text-[12.5px] outline-none transition-colors hover:bg-card focus-visible:ring-2 focus-visible:ring-ring"
+                              >
+                                <span
+                                  aria-hidden
+                                  className={cn(
+                                    "size-2 rounded-full",
+                                    r.status === "running"
+                                      ? "blink-dot bg-success"
+                                      : r.status === "completed"
+                                        ? "bg-primer"
+                                        : r.status === "failed"
+                                          ? "bg-destructive"
+                                          : "bg-stone/50",
+                                  )}
+                                />
+                                <span className="truncate text-muted-foreground tabular-nums">
+                                  <span className="text-foreground capitalize">{r.status}</span> · {timeAgo(r.startedAt)}
+                                </span>
+                                <span className={cn("text-[12px] font-bold tabular-nums", r.findings ? "text-destructive" : "text-muted-foreground")}>
                                   {r.findings} finding{r.findings === 1 ? "" : "s"}
                                 </span>
-                              </span>
-                            ) : (
-                              <span className="tabular-nums">0 findings</span>
-                            )}
-                            <span aria-hidden>·</span>
-                            <span>{timeAgo(r.startedAt)}</span>
-                          </span>
-                        </span>
-                        <ArrowUpRight className="size-4 shrink-0 text-muted-foreground transition-all duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-foreground" />
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              </ScrollArea>
-            )}
-          </Card>
-        </aside>
+                              </button>
+                            </li>
+                          ))}
+                        </ul>
+                        {list.length > 3 && (
+                          <button
+                            type="button"
+                            aria-expanded={open}
+                            onClick={() => setExpanded((e) => ({ ...e, [app]: !open }))}
+                            className={cn(quiet, "w-full px-2 text-left")}
+                          >
+                            {open ? "Show fewer" : `Show all ${list.length}`}
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            </>
+          )}
+        </section>
       </div>
-
-      <footer className="launch-footer mt-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-1 font-mono text-[10.5px] tracking-[0.12em] text-muted-foreground uppercase xl:mt-4">
-        <span>runs stay on this machine · .gremlin/</span>
-        <span>gremlins: aviation folklore since the 1920s</span>
-      </footer>
     </main>
   );
-}
-
-/** Small inverse gremlin sticker for the submit button. */
-function GremlinMarkInline() {
-  return <GremlinMark variant="inverse" className="size-6 -rotate-3 transition-transform duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:rotate-6" />;
 }
