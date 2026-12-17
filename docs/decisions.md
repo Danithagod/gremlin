@@ -1348,6 +1348,15 @@ Verified: the three audit repro scripts are now vitest tests (`packages/server/s
 runs read as `running`/`failed` as above. Full suite, `bun run build`, and
 `node scripts/install-test.mjs` pass.
 
+Second review pass (same day): corrupt/partial JSON in a run folder (a crash mid-write) no
+longer throws from `readSummary` or the read routes — `run.json`, `running.json`,
+`findings.json`, `graph.json`, `ledger.json`, `design.json` are read through a tolerant helper;
+interrupted summaries count the steps and screens the run got through; a run folder whose
+start failed records `Run failed: <reason>` so it reads as failed, not interrupted; the events
+stream 404s for unknown runs instead of holding an SSE connection open; replay with a
+malformed `runId` is `not-found` (not `no-repro`); `gremlin_design` caps total attached images
+at ~3 MB (1 MB each) and lists what was omitted.
+
 Open: how the PRD's "recall with the model on minus recall with the model off" (§3.3) should be
 measured now that the CLI refuses to run with the model off and `--compare-brain` was never
 built — waiting on Danish's decision.

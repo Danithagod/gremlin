@@ -151,6 +151,16 @@ describe("run id validation (path traversal)", () => {
     expect(res.status).toBe(404);
     expect(((await res.json()) as { code: string }).code).toBe("not-found");
   });
+
+  it("404s the events stream for an unknown run and the replay route for a bad run id", async () => {
+    const { baseDir } = fixture();
+    const app = createApp(new RunManager(baseDir), { token: TOKEN });
+    const events = await app.request("http://127.0.0.1/api/runs/no-such-run/events");
+    expect(events.status).toBe(404);
+    const replay = await app.request(`http://127.0.0.1/api/findings/GR-001/replay?runId=${encodeURIComponent("../secret")}`, post(TOKEN));
+    expect(replay.status).toBe(404);
+    expect(((await replay.json()) as { code: string }).code).toBe("not-found");
+  });
 });
 
 describe("report export", () => {
@@ -261,6 +271,49 @@ describe("runs that never finished", () => {
     const start = Date.parse("2026-12-17T10:00:00.000Z");
     expect(summary.startedAt).toBe(start);
     expect(summary.endedAt).toBe(start + 1000);
+  });
+
+  it("counts the steps and screens an interrupted run got through", () => {
+    const { baseDir, runsDir } = fixture();
+    const id = "2026-12-17T10-20-00-000Z-mid001";
+    const folder = path.join(runsDir, id);
+    fs.mkdirSync(folder, { recursive: true });
+    fs.writeFileSync(path.join(folder, "events.jsonl"), [
+      JSON.stringify({ type: "run.started", config: { url: "http://127.0.0.1:3000/" } }),
+      JSON.stringify({ type: "surface.discovered", surfaceId: "s1" }),
+      JSON.stringify({ type: "surface.discovered", surfaceId: "s2" }),
+      JSON.stringify({ type: "step.completed", stepId: "st_001" }),
+      JSON.stringify({ type: "step.completed", stepId: "rp_002" }),
+      JSON.stringify({ type: "step.completed", stepId: "st_003" }),
+    ].join("\n") + "\n");
+    const summary = new RunManager(baseDir).readSummary(id)!;
+    expect(summary.state).toBe("failed");
+    expect(summary.steps).toBe(2);
+    expect(summary.surfaces).toBe(2);
+  });
+
+  it("does not throw on a run folder with a corrupt marker or run.json (crash mid-write)", () => {
+    const { baseDir, runsDir } = fixture();
+    const id = "2026-12-17T10-25-00-000Z-torn01";
+    const folder = path.join(runsDir, id);
+    fs.mkdirSync(folder, { recursive: true });
+    fs.writeFileSync(path.join(folder, "events.jsonl"), JSON.stringify({ type: "run.started", config: { url: "http://127.0.0.1:3000/" } }) + "\n");
+    fs.writeFileSync(path.join(folder, "running.json"), "{ \"pid\": 12"); // truncated write
+    const manager = new RunManager(baseDir);
+    const summary = manager.readSummary(id);
+    expect(summary).not.toBeNull();
+    expect(summary!.state).toBe("failed");
+    expect(summary!.error).toMatch(/interrupted/);
+    // And the list routes still answer instead of 500.
+    expect(manager.listRuns().some((r) => r.runId === id)).toBe(true);
+
+    const corrupt = "2026-12-17T10-26-00-000Z-torn02";
+    fs.mkdirSync(path.join(runsDir, corrupt), { recursive: true });
+    fs.writeFileSync(path.join(runsDir, corrupt, "run.json"), "{ \"runId\": ");
+    fs.writeFileSync(path.join(runsDir, corrupt, "events.jsonl"), "");
+    expect(manager.readSummary(corrupt)?.state).toBe("failed");
+    expect(manager.findings(corrupt)).toEqual([]);
+    expect(manager.graph(corrupt)).toEqual({ nodes: [], edges: [] });
   });
 
   it("reports a finalized stop-requested run as stopped, matching the live summary", () => {

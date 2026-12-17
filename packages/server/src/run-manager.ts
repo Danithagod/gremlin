@@ -59,6 +59,24 @@ function pidAlive(pid: number): boolean {
   }
 }
 
+interface RunTotals {
+  steps: number;
+  surfaces: number;
+  signals: number;
+  findings: number;
+  modelCalls: number;
+  durationMs: number;
+}
+
+/** Read a JSON file, or null when it is missing or unreadable: a crash mid-write can leave a partial file. */
+function readJson<T>(file: string): T | null {
+  try {
+    return JSON.parse(fs.readFileSync(file, "utf8")) as T;
+  } catch {
+    return null;
+  }
+}
+
 /** Thrown by startRun when a run is already going; the HTTP layer maps it to code "busy". */
 export class BusyError extends Error {
   constructor(readonly runId: string) {
@@ -120,39 +138,37 @@ export class RunManager {
     const findingsPath = path.join(folder, "findings.json");
     let config: RunConfig | null = null;
     let limits: RunSummary["limits"];
-    let totals: { steps: number; surfaces: number; signals: number; findings: number; modelCalls: number; durationMs: number } | null = null;
+    let totals: RunTotals | null = null;
     let stopReason: string | undefined;
-    if (fs.existsSync(runJsonPath)) {
-      const parsed = JSON.parse(fs.readFileSync(runJsonPath, "utf8"));
-      config = parsed.config;
-      totals = parsed.totals;
-      stopReason = parsed.stopReason;
-      const b = parsed.config?.budgets;
+    const parsedRun = readJson<{ config?: RunConfig; totals?: RunTotals; stopReason?: string }>(runJsonPath);
+    if (parsedRun) {
+      config = parsedRun.config ?? null;
+      totals = parsedRun.totals ?? null;
+      stopReason = parsedRun.stopReason;
+      const b = parsedRun.config?.budgets;
       if (b) limits = { steps: b.steps, timeMs: b.timeMs, modelCalls: b.modelCalls };
     }
-    let findings: Finding[] = [];
-    if (fs.existsSync(findingsPath)) {
-      findings = (JSON.parse(fs.readFileSync(findingsPath, "utf8")) as { findings: Finding[] }).findings;
-    }
+    const parsedFindings = readJson<{ findings: Finding[] }>(findingsPath);
+    const findings: Finding[] = parsedFindings?.findings ?? [];
     let status: RunSummary["status"];
     let error: string | undefined;
     let url = config?.url ?? "";
     let signals = totals?.signals ?? 0;
-    if (fs.existsSync(runJsonPath)) {
+    let steps = totals?.steps ?? 0;
+    let surfaces = totals?.surfaces ?? 0;
+    if (parsedRun) {
       // Finalized on disk. Mirror the rule the live summary uses.
       status = stopReason === "stop-requested" ? "stopped" : "completed";
     } else {
-      // A run folder without run.json either failed before finalising or was interrupted.
-      // Recover the target URL, the failure message and the signal count from the event log.
+      // A run folder without a readable run.json either failed before finalising or was
+      // interrupted. Recover the target URL, the failure message and the counts from the log.
       status = "failed";
       const evFile = path.join(folder, "events.jsonl");
-      let running: { pid?: number } | null = null;
-      const runningFile = path.join(folder, "running.json");
-      if (fs.existsSync(runningFile)) {
-        running = JSON.parse(fs.readFileSync(runningFile, "utf8")) as { pid?: number };
-      }
+      const running = readJson<{ pid?: number }>(path.join(folder, "running.json"));
       if (fs.existsSync(evFile)) {
         let signalCount = 0;
+        let stepCount = 0;
+        let surfaceCount = 0;
         for (const line of fs.readFileSync(evFile, "utf8").split("\n")) {
           if (!line.trim()) continue;
           try {
@@ -160,6 +176,8 @@ export class RunManager {
             const evtConfig = evt.config as { url?: string } | undefined;
             if (evt.type === "run.started" && evtConfig?.url) url = evtConfig.url;
             if (evt.type === "signal.raised") signalCount += 1;
+            if (evt.type === "surface.discovered") surfaceCount += 1;
+            if (evt.type === "step.completed" && !String(evt.stepId ?? "").startsWith("rp_")) stepCount += 1;
             if (evt.type === "log" && typeof evt.message === "string" && evt.message.startsWith("Run failed:")) {
               status = "failed";
               error = evt.message.replace(/^Run failed:\s*/, "");
@@ -169,6 +187,8 @@ export class RunManager {
           }
         }
         signals = signalCount;
+        steps = stepCount;
+        surfaces = surfaceCount;
       }
       if (!error) {
         if (running && typeof running.pid === "number" && pidAlive(running.pid)) {
@@ -192,8 +212,8 @@ export class RunManager {
       url,
       startedAt,
       ...(totals ? { endedAt: startedAt + (totals.durationMs ?? 0) } : {}),
-      steps: totals?.steps ?? 0,
-      surfaces: totals?.surfaces ?? 0,
+      steps,
+      surfaces,
       signals,
       findings: findings.length,
       modelCalls: totals?.modelCalls ?? 0,
@@ -299,7 +319,13 @@ export class RunManager {
         },
       });
     } catch (err) {
-      // Nothing will ever run this one: do not leave a busy live entry or a running marker.
+      // Nothing will ever run this one: do not leave a busy live entry or a running marker,
+      // and record why so the folder reads as failed with the real reason, not "interrupted".
+      try {
+        store.append({ type: "log", level: "error", message: `Run failed: ${err instanceof Error ? err.message : String(err)}` } as never);
+      } catch {
+        // the log is best effort here
+      }
       this.live.delete(store.runId);
       try {
         store.close();
@@ -413,24 +439,21 @@ export class RunManager {
 
   graph(runId: string): unknown {
     if (!isRunId(runId)) return { nodes: [], edges: [] };
-    const file = path.join(this.runsDir(), runId, "graph.json");
-    return fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : { nodes: [], edges: [] };
+    return readJson<unknown>(path.join(this.runsDir(), runId, "graph.json")) ?? { nodes: [], edges: [] };
   }
 
   findings(runId: string): Finding[] {
     if (!isRunId(runId)) return [];
     const live = this.live.get(runId);
     if (live && live.findingsById.size) return [...live.findingsById.values()];
-    const file = path.join(this.runsDir(), runId, "findings.json");
-    return fs.existsSync(file) ? (JSON.parse(fs.readFileSync(file, "utf8")) as { findings: Finding[] }).findings : [];
+    return readJson<{ findings: Finding[] }>(path.join(this.runsDir(), runId, "findings.json"))?.findings ?? [];
   }
 
   designIssues(runId: string): DesignIssue[] {
     if (!isRunId(runId)) return [];
     const live = this.live.get(runId);
     if (live) return live.engine.design.issues;
-    const file = path.join(this.runsDir(), runId, "design.json");
-    return fs.existsSync(file) ? (JSON.parse(fs.readFileSync(file, "utf8")) as { issues: DesignIssue[] }).issues : [];
+    return readJson<{ issues: DesignIssue[] }>(path.join(this.runsDir(), runId, "design.json"))?.issues ?? [];
   }
 
   /** The project folder: the one that holds .gremlin */
@@ -459,8 +482,7 @@ export class RunManager {
 
   ledger(runId: string): unknown[] {
     if (!isRunId(runId)) return [];
-    const file = path.join(this.runsDir(), runId, "ledger.json");
-    return fs.existsSync(file) ? (JSON.parse(fs.readFileSync(file, "utf8")) as { calls: unknown[] }).calls : [];
+    return readJson<{ calls: unknown[] }>(path.join(this.runsDir(), runId, "ledger.json"))?.calls ?? [];
   }
 
   /**
@@ -541,8 +563,8 @@ export class RunManager {
 
   private runOrigin(runId: string): string | undefined {
     try {
-      const file = path.join(this.runsDir(), runId, "run.json");
-      const url = (JSON.parse(fs.readFileSync(file, "utf8")) as { config?: { url?: string } }).config?.url;
+      const parsed = readJson<{ config?: { url?: string } }>(path.join(this.runsDir(), runId, "run.json"));
+      const url = parsed?.config?.url;
       return url ? new URL(url).origin : undefined;
     } catch {
       return undefined;
@@ -561,8 +583,10 @@ export class RunManager {
     if (!isRunId(runId)) return null;
     const folder = path.join(this.runsDir(), runId);
     if (!fs.existsSync(folder)) return null;
-    const runJson = path.join(folder, "run.json");
-    const parsed = fs.existsSync(runJson) ? JSON.parse(fs.readFileSync(runJson, "utf8")) : { config: {}, totals: {} };
+    const parsed: {
+      config?: RunConfig;
+      totals?: { steps?: number; surfaces?: number; signals?: number; modelCalls?: number; durationMs?: number };
+    } = readJson(path.join(folder, "run.json")) ?? {};
     const findings = this.findings(runId);
     const events = this.events(runId);
     const unexercised = (events.filter((e) => e.type === "action.skipped") as { label: string; reason: string }[]).map((e) => ({

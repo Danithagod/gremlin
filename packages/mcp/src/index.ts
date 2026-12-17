@@ -682,18 +682,26 @@ export function createMcpServer(opts: McpOptions): McpServer {
           (lines.length ? `\n${lines.join("\n")}` : "") +
           (data.modelReviewed ? "" : "\nThe model gave no usable answer, so each measured fact is listed as its own issue.");
         const images: { type: "image"; data: string; mimeType: string }[] = [];
+        const MAX_IMAGE = 1_000_000; // per file: the full screenshot can be 1280x2400
+        const MAX_TOTAL = 3_000_000; // across all attachments, so many issues cannot blow up the result
+        let attached = 0;
+        const omitted: string[] = [];
         const attach = (file: string | null) => {
           if (!file || !fs.existsSync(file)) return;
-          // Crops are small; the full screenshot can be 1280x2400. Attach it only when it
-          // is under about 1 MB; its path is in the structured result either way.
-          if (fs.statSync(file).size > 1_000_000) return;
+          const size = fs.statSync(file).size;
+          if (size > MAX_IMAGE || attached + size > MAX_TOTAL) {
+            omitted.push(file);
+            return;
+          }
+          attached += size;
           images.push({ type: "image", data: fs.readFileSync(file).toString("base64"), mimeType: "image/png" });
         };
         for (const issue of data.issues) attach(issue.crop);
         attach(shot);
-        const shotOmitted = Boolean(shot && fs.existsSync(shot) && fs.statSync(shot).size > 1_000_000);
-        const textWithNote = text + (shotOmitted ? `\nThe full screenshot is ${shot}; open it for the whole page.` : "");
-        return { content: [{ type: "text" as const, text: textWithNote }, ...images], structuredContent: data };
+        const notes = omitted.length
+          ? `\n${omitted.length} image(s) not attached (too large); their paths are in this result${shot && omitted.includes(shot) ? `, including the full screenshot ${shot}` : ""}.`
+          : "";
+        return { content: [{ type: "text" as const, text: text + notes }, ...images], structuredContent: data };
       } catch (err) {
         return fail(err);
       }

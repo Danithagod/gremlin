@@ -137,7 +137,8 @@ export function createApp(manager: RunManager, opts: { studioDir?: string; fontD
 
   app.get("/api/runs/:id/events", (c) => {
     const runId = runIdOf(c);
-    if (!runId) return noSuchRun(c);
+    // Unknown runs 404 rather than holding an SSE stream open with pings forever.
+    if (!runId || !manager.readSummary(runId)) return noSuchRun(c);
     const since = Number(c.req.query("since") ?? 0);
     return streamSSE(c, async (stream) => {
       let seq = since;
@@ -265,7 +266,9 @@ export function createApp(manager: RunManager, opts: { studioDir?: string; fontD
   });
 
   app.post("/api/findings/:findingId/replay", async (c) => {
-    const result = await manager.replayFinding(c.req.param("findingId"), c.req.query("runId") || undefined);
+    const runId = c.req.query("runId") || undefined;
+    if (runId !== undefined && !isRunId(runId)) return noSuchRun(c);
+    const result = await manager.replayFinding(c.req.param("findingId"), runId);
     return result ? c.json(result) : c.json({ error: "No reproduction script for that finding.", code: "no-repro" }, 404);
   });
 
