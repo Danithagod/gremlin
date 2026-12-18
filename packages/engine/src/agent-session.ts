@@ -126,7 +126,14 @@ export class AgentSession {
 
     const newSignals = () => {
       const all = ctx.signals();
-      const fresh = all.slice(heard).map((s) => ({ detector: s.detector, message: s.message, stepId: s.stepId }));
+      // The detail an agent needs to start diagnosing (PRD §12.1): the top of the stack, or the request.
+      const detail = (s: { data: unknown }) => {
+        const d = s.data as { stack?: string; method?: string; url?: string; status?: number } | null;
+        if (d?.stack) return d.stack.split("\n").slice(0, 4).join("\n");
+        if (d?.url) return `${d.method ?? ""} ${d.url}${d.status ? ` → ${d.status}` : ""}`.trim();
+        return undefined;
+      };
+      const fresh = all.slice(heard).map((s) => ({ detector: s.detector, message: s.message, stepId: s.stepId, ...(detail(s) ? { detail: detail(s) } : {}) }));
       heard = all.length;
       return fresh;
     };

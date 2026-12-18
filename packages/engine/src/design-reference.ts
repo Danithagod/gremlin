@@ -60,9 +60,27 @@ export function suggestTokenFiles(projectRoot: string): string[] {
 }
 
 export function loadDesignReference(projectRoot: string): DesignReference | null {
-  const design = readProjectConfig(projectRoot).design;
-  if (!design || (!design.tokens?.length && !design.references?.length && !design.notes)) return null;
+  const design = readProjectConfig(projectRoot).design ?? {};
+  // An accepted learned system (gremlin_design_system accept, PRD §15.6) is a reference too.
+  const accepted = path.join(projectRoot, "gremlin.design.json");
+  const hasAccepted = fs.existsSync(accepted);
+  if (!hasAccepted && !design.tokens?.length && !design.references?.length && !design.notes) return null;
   const ref: DesignReference = { sources: [], fonts: [], colors: [], spacing: [], radii: [], images: [], notes: design.notes ?? "" };
+  if (hasAccepted) {
+    try {
+      const sys = JSON.parse(fs.readFileSync(accepted, "utf8")) as { tokens?: Record<string, Record<string, { $value?: unknown }>> };
+      const values = (g: string) => Object.values(sys.tokens?.[g] ?? {}).map((t) => t.$value);
+      for (const v of values("color")) if (typeof v === "string") ref.colors.push(v.toLowerCase());
+      for (const v of values("fontFamily")) if (typeof v === "string") ref.fonts.push(v);
+      for (const v of values("radius")) {
+        const px = typeof v === "string" ? lengthPx(v) : null;
+        if (px) ref.radii.push(px);
+      }
+      ref.sources.push("gremlin.design.json");
+    } catch {
+      /* unreadable: the configured files still count */
+    }
+  }
   for (const rel of [...(design.tokens ?? []), ...(design.references ?? [])]) {
     const file = path.resolve(projectRoot, rel);
     if (!fs.existsSync(file) || !fs.statSync(file).isFile()) continue;

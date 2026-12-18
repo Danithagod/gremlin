@@ -15,8 +15,8 @@ describe("model call budget", () => {
   it("reserves attempts up front and never exceeds eight simultaneous requests", async () => {
     let active = 0;
     let maximum = 0;
-    // 100 calls give the explore share 10 (PRD v2 11.3).
-    const brain = new GremlinBrain({ totalCalls: 100, adapter: adapter(async () => {
+    // 150 calls give the explore share 10 (7%, PRD 11.3).
+    const brain = new GremlinBrain({ totalCalls: 150, adapter: adapter(async () => {
       maximum = Math.max(maximum, ++active);
       await new Promise((resolve) => setTimeout(resolve, 10));
       active--;
@@ -41,7 +41,7 @@ describe("model call budget", () => {
   });
 
   it("repairs a malformed answer only once, recording each attempt", async () => {
-    const brain = new GremlinBrain({ totalCalls: 20, adapter: adapter(async ({ user }) =>
+    const brain = new GremlinBrain({ totalCalls: 50, adapter: adapter(async ({ user }) =>
       user.includes("previous answer") ? response() : response("{}")) });
     expect((await brain.run(task)).ok).toBe(true);
     expect(brain.ledger().map((entry) => entry.ok)).toEqual([false, true]);
@@ -195,7 +195,7 @@ describe("answer cache across ports", () => {
 
   it("sends screenshots, and retries without them when the request is refused", async () => {
     const seen: number[] = [];
-    const brain = new GremlinBrain({ totalCalls: 20, adapter: adapter(async ({ images }) => {
+    const brain = new GremlinBrain({ totalCalls: 50, adapter: adapter(async ({ images }) => {
       seen.push(images?.length ?? 0);
       if (images?.length) throw new Error("HTTP 400");
       return response();
@@ -204,5 +204,50 @@ describe("answer cache across ports", () => {
     expect(seen).toEqual([1, 0]);
     expect(res.ok).toBe(true);
     expect(res.call.vision).toBe(false);
+  });
+
+  it("does not ask again without the screenshot when the task needs it, and says so", async () => {
+    const seen: number[] = [];
+    const warnings: string[] = [];
+    const brain = new GremlinBrain({ totalCalls: 20, log: (_l, m) => warnings.push(m), adapter: adapter(async ({ images }) => {
+      seen.push(images?.length ?? 0);
+      throw new Error("HTTP 400");
+    }) });
+    const res = await brain.run({ ...task, imagesRequired: true, images: [{ mime: "image/png", base64: "AAAA" }] });
+    expect(seen).toEqual([1]);
+    expect(res.ok).toBe(false);
+    expect(warnings.join(" ")).toMatch(/refused the screenshot/);
+  });
+
+  it("never claims a screenshot was sent through a connection that cannot send one", async () => {
+    const warnings: string[] = [];
+    let got: number | undefined;
+    const brain = new GremlinBrain({ totalCalls: 20, log: (_l, m) => warnings.push(m), adapter: { name: "opencode", vision: false, complete: async ({ images }) => {
+      got = images?.length;
+      return response();
+    } } });
+    const shot = [{ mime: "image/png" as const, base64: "AAAA" }];
+    const res = await brain.run({ ...task, images: shot });
+    expect(got).toBeUndefined();
+    expect(res.call.vision).toBe(false);
+    expect(warnings).toHaveLength(1);
+    expect((await brain.run({ ...task, imagesRequired: true, images: shot })).ok).toBe(false);
+  });
+
+  it("keys the cache on the pictures only for tasks whose answer depends on them", async () => {
+    const cacheDir = mkdtempSync(path.join(tmpdir(), "gremlin-brain-test-"));
+    try {
+      let calls = 0;
+      const brain = new GremlinBrain({ totalCalls: 100, cacheDir, adapter: adapter(async () => (calls++, response())) });
+      const shot = (b: string) => [{ mime: "image/png" as const, base64: b }];
+      await brain.run({ ...task, images: shot("AAAA") });
+      expect((await brain.run({ ...task, images: shot("BBBB") })).cached).toBe(true);
+      await brain.run({ ...task, imagesInKey: true, images: shot("AAAA") });
+      expect((await brain.run({ ...task, imagesInKey: true, images: shot("AAAA") })).cached).toBe(true);
+      expect((await brain.run({ ...task, imagesInKey: true, images: shot("BBBB") })).cached).toBe(false);
+      expect(calls).toBe(3);
+    } finally {
+      rmSync(cacheDir, { recursive: true, force: true });
+    }
   });
 });

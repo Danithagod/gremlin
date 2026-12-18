@@ -72,6 +72,7 @@ export function createApp(manager: RunManager, opts: { studioDir?: string; fontD
         allowDestructive: Boolean(body.allowDestructive),
         headed: Boolean(body.headed),
         authFile,
+        planOnly: Boolean(body.planOnly),
       });
       return c.json(summary, 201);
     } catch (err) {
@@ -223,6 +224,24 @@ export function createApp(manager: RunManager, opts: { studioDir?: string; fontD
     if (!runIdOf(c)) return noSuchRun(c);
     return c.json({ issues: manager.designIssues(c.req.param("id")) });
   });
+  // The learned design system (PRD §15.6): a run's, or the latest; accept it into the project.
+  app.get("/api/design-system", (c) => {
+    const runId = c.req.query("runId") || undefined;
+    if (runId && !isRunId(runId)) return c.json({ error: "No such run", code: "not-found" }, 404);
+    return c.json(manager.designSystem(runId));
+  });
+  app.post("/api/design-system/accept", async (c) => {
+    const body = (await c.req.json().catch(() => ({}))) as { runId?: unknown };
+    const done = manager.acceptDesignSystem(typeof body.runId === "string" ? body.runId : undefined);
+    return done ? c.json(done) : c.json({ error: "No learned design system yet. Run Gremlin first.", code: "not-found" }, 404);
+  });
+  app.post("/api/design-system/variant", async (c) => {
+    const body = (await c.req.json().catch(() => ({}))) as { runId?: unknown; issueId?: unknown };
+    if (typeof body.runId !== "string" || typeof body.issueId !== "string") return c.json({ error: "Send {runId, issueId}.", code: "invalid-input" }, 400);
+    return manager.acceptDesignVariant(body.runId, body.issueId)
+      ? c.json({ ok: true })
+      : c.json({ error: "No drift issue with that id in that run.", code: "not-found" }, 404);
+  });
   // The project's design reference (gremlin.config.json "design"), and files that look like tokens.
   app.get("/api/design-reference", (c) => c.json(manager.designReference()));
   app.put("/api/design-reference", async (c) => {
@@ -250,6 +269,26 @@ export function createApp(manager: RunManager, opts: { studioDir?: string; fontD
   app.delete("/api/properties/:claimId", (c) =>
     manager.removeDeclared(c.req.param("claimId")) ? c.json(manager.declared()) : c.json({ error: "No such claim", code: "not-found" }, 404),
   );
+  // The plan (gremlin.plan.json): features, scenarios, and questions for the team (PRD §9.11).
+  app.get("/api/plan", (c) => c.json(manager.plan()));
+  app.post("/api/plan/answers", async (c) => {
+    const body = (await c.req.json().catch(() => null)) as { answers?: unknown } | null;
+    const answers = Array.isArray(body?.answers)
+      ? body!.answers.flatMap((a) => (a && typeof a === "object" && typeof (a as { id?: unknown }).id === "string" && typeof (a as { answer?: unknown }).answer === "string" ? [a as { id: string; answer: string }] : []))
+      : [];
+    if (!answers.length) return c.json({ error: "Send {answers: [{id, answer}]}.", code: "invalid-input" }, 400);
+    try {
+      return c.json(manager.answerPlan(answers));
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : String(err), code: "not-found" }, 404);
+    }
+  });
+  app.post("/api/plan/replan", (c) => c.json({ plan: manager.replan() }));
+  app.get("/api/runs/:id/plan", (c) => {
+    if (!runIdOf(c)) return noSuchRun(c);
+    const result = manager.planResult(c.req.param("id"));
+    return result ? c.json(result) : c.json({ error: "This run did not plan.", code: "not-found" }, 404);
+  });
   app.get("/api/runs/:id/declared", (c) => {
     if (!runIdOf(c)) return noSuchRun(c);
     return c.json(manager.declaredOutcomes(c.req.param("id")) ?? { claims: [], errors: [] });

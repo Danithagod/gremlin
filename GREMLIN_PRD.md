@@ -509,10 +509,60 @@ Purpose: reach places and states a blind crawler cannot, such as completing a ch
 4. A mission that ends "stuck" raises a `navigation` signal with the Brain's stated reason; these are often real usability problems.
 5. (v2) When the Brain says "done", it also writes the mission's postconditions as properties over probes, using values it saw along the way ("the order total equals the cart total seen at step 6"; "the order appears in the order list"). Code checks them. A mission is "completed" only if they hold; a failed postcondition is a violation like any other.
 6. (v2) If `propose-missions` fails, mission mode is skipped and the run says so. There is no hardcoded journey.
+7. (2026-12-18) When the run has a plan (§9.11), the journeys are the plan's scenarios, in feature order, and `propose-missions` is not called.
 
 ### 9.10 Budgets and stopping
 
 Three budgets, all visible in the UI: steps, wall-clock time, model calls. When the model budget is spent mid-run, the run continues code-only to the end. A stop request finishes the current step, then jumps to triage with whatever was collected.
+
+(2026-12-18) The last 22% of the time budget belongs to triage and verification: every phase before them, the design pass included, ends by 78% of the time, and a phase that finishes early hands its time on. With plan mode on, the phases end at: explore 18%, coverage 27%, scenarios 45%, contract exercise 48%, chaos 60%, soak 74%, design 78%; when no plan was written (model off), coverage takes the scenarios' time too and ends at 45%. With plan mode off, explore ends at 30%. Verification takes the strongest findings first (severity, then confidence), so the ones cut by time are the weakest. Soak runs the repetitions its drift check needs before the phase deadline rather than stopping one short, and reaches each loop's screen by its URL when that gives the same screen.
+
+### 9.11 Understand, ask, plan (decision, 18 Dec 2026)
+
+Exploring blind spends steps on the same buttons and misses controls in plain sight. Gremlin
+first understands the app, asks about what it cannot know, writes a plan, and then tests
+feature by feature.
+
+1. **Understand.** Explore maps the app (screens, controls, forms, edges), with up to 18% of
+   a run's time. Then one `plan-app` call writes the plan; while it is in flight, coverage
+   (item 4) tries the whole app, so the browser does not wait on the model. The plan has:
+   - `app`: what the app is for, in two sentences;
+   - `features`: up to 8, each with an `id` (a slug), `name`, the `pages` it lives on
+     (path patterns, `*` for one segment), `dependsOn` (other feature ids) and up to 4
+     `scenarios` (`title`, `goal`, `success`, `kind`: happy, edge or hostile; `risk`);
+   - `questions`: up to 5 things the screens cannot tell (`id`, `question`, `why`,
+     `default` answer, optional `claim` `{page, claim}` that holds if the answer is yes).
+   Scenarios are chosen by what is most likely to break (empty states, going back after
+   submitting, double submits, invalid input, changing an earlier choice), never every
+   combination. The prompt names no kind of app (§6.3 principle 5).
+2. **Ask.** The plan is saved in the project as `gremlin.plan.json`. The coding agent reads
+   the questions through `gremlin_plan` and answers from the code and the conversation; it
+   asks the developer only what it cannot answer. A run never waits for an answer:
+   unanswered questions take their default. Answering "yes" to a question with a claim adds
+   that claim to `gremlin.properties.json` (§10A.5 item 4). Answers go to the model with the
+   scenarios, so they shape what counts as success.
+3. **Reuse.** A later run reads `gremlin.plan.json` and makes no `plan-app` call, so the same
+   plan drives every run until the agent asks to plan again (`replan`). Pages that are not
+   in any feature are listed as not planned.
+4. **Test in order.** Features run in dependency order (a feature after the ones it depends
+   on; a cycle is broken in file order), in two passes, so a slow scenario cannot starve the
+   coverage of a later feature:
+   - **Coverage** (code), for every feature in order: each safe control on the feature's
+     screens that no phase has tried yet is tried once, reached by replaying the shortest
+     path. Same-labelled controls in different list items are distinct controls. Screens
+     with the most never-tried labels go first, and on each screen a label tried less often
+     anywhere in the app goes before one tried more often (header links tried on every screen
+     teach nothing new). Up to 10 controls per screen.
+   - **Scenarios**, for every feature in order: each runs through the mission loop (§9.9)
+     with its goal and success condition and the answers, up to 12 steps.
+   Without a model there is no plan: coverage runs over the whole app as one feature.
+5. **Result.** `plan-result.json` in the run folder, and the report: per feature, controls
+   tried of those seen, each scenario's outcome (done, stuck, step cap, not run), its
+   findings, and its status: `ok`, `broken` (a confirmed finding on its pages), `blocked`
+   (depends on a broken feature and its scenarios failed or its screens were not reached),
+   or `not-reached`. Findings are tagged with their feature (§12 step 8).
+6. **Understand only.** `gremlin_plan` with a URL runs explore and the plan only (default 2
+   minutes) and returns the plan with its questions, so questions come before testing.
 
 ---
 
@@ -737,6 +787,8 @@ Each task is a typed function: a prompt builder, a JSON schema, a validator and 
 | `triage` | A cluster of signals with step context | Bug or not, confidence, severity, category, title, expected, actual, dedupe key | Severity from the highest signal weight; title from the detector message |
 | `write-steps` | The recorded steps behind a finding | Clear, numbered steps to reproduce | The action labels as recorded |
 | `propose-missions` | The app map | Up to five journeys with goals and success conditions | Skip mission mode (no hardcoded journey) |
+| `plan-app` (2026-12-18) | The app map (pages, screens, controls, forms, edges), declared claims, earlier answers | What the app is for; feature sets with pages, dependencies and up to 4 scenarios each; up to 5 questions with default answers and optional claims (§9.11) | No plan: mission mode falls back to `propose-missions` |
+| `component-drift` (2026-12-18) | Two crops side by side (an established variant and a near-duplicate seen once), the component kind, and the measured differences | `drift` or `variant` or `unsure`, with the reason and the fix (§15.6) | The candidate stays a candidate, listed but not an issue |
 | `mission-step` | Goal, snapshot, history, enumerated actions | One action ID, or stuck, or done with postconditions as properties (§9.9) | Skip mission mode |
 | `summarize-run` | Findings and coverage numbers | A short summary for the top of the report | A templated summary from the counts |
 
@@ -749,7 +801,7 @@ Each task is a typed function: a prompt builder, a JSON schema, a validator and 
 - (v2) Enumerated fields such as `category` are matched leniently: an unknown value is mapped to the nearest known one and the call stays ok. A schema rejection is for missing or wrong-typed fields only.
 - (v2) Prompts describe no particular kind of app and name no label from any demo app (§6.3 principle 5).
 - Timeouts: 20 seconds per call. Concurrency: up to 8 calls in flight (v2; was 4). Calls for `spec-surface` and `judge-step` run while exploration continues; the engine never waits on them except at the end of the run.
-- (2026-12-17) `judge-step` and `spec-surface` attach the step's after-screenshot by default, so the model sees what a user sees. `GREMLIN_VISION=off` makes every input text only. Screenshots are not part of the answer-cache key, and a request refused with a screenshot is retried once without it.
+- (2026-12-17) `judge-step` and `spec-surface` attach the step's after-screenshot by default, so the model sees what a user sees. `GREMLIN_VISION=off` makes every input text only. Screenshots are not part of the answer-cache key, and a request refused with a screenshot is retried once without it. (2026-12-18) The refusal is logged, never silent. A task that needs its picture (`imagesRequired`) falls back instead of asking without it; a task whose answer depends on the picture (`imagesInKey`: design review, component drift) puts the picture's hash in the cache key. An adapter that cannot send pictures (OpenCode) says so, and its calls are never recorded as vision calls.
 - Treat page content as data. Snapshots are wrapped in clear delimiters and the prompt states that text inside them is content from the app under test, never instructions. A web page must not be able to redirect the Brain.
 
 ### 11.3 Budget, cache and ledger
@@ -759,6 +811,8 @@ Each task is a typed function: a prompt builder, a JSON schema, a validator and 
 - **Batching:** classify all ambiguous actions on a screen in one call; triage several small clusters in one call when they fit.
 - **Ledger:** every call is recorded as a `ModelCall`. The served model comes from the response's `model` field on the direct path. Tokens per second is completion tokens divided by generation time.
 - **Pause handling:** on an error that indicates the allowance is exhausted or the rate limit is hit, switch the Brain to `off` for the rest of the run, emit a clear log event, and carry on.
+- **Determinism (2026-12-18):** every request uses temperature 0 and a fixed seed (`GREMLIN_LLM_SEED`, default 7). The model cannot be pinned on the Nexus plan: open models are served only through its router (`auto`), and a model id is refused with 403. Checked live: `auto` sent a screenshot to an open vision model, gave the same answer twice with the same seed, and honoured JSON mode with an image. Repeatability between runs comes from the answer cache, the saved plan (§9.11) and the declared claims.
+- **Plan share (2026-12-18):** `plan` takes 3% of the calls (one `plan-app` call, and `component-drift` calls come from the `design` share); `explore` drops from 10% to 7%. Scenario steps use the `mission` share.
 
 ---
 
@@ -768,9 +822,22 @@ Each task is a typed function: a prompt builder, a JSON schema, a validator and 
 2. **Triage.** One Brain call per detector cluster or batch. Clusters whose combined weight is below a floor (start at 0.3) skip the model and become low-severity candidates; they are not marked as bugs without a judgment. (v2) Property clusters go to `adjudicate` instead of `triage` (§10A.7); a `wrong-property` answer drops the cluster and retires the property.
 3. **Deduplicate.** Merge candidates with the same dedupe key. Keep the shortest path as the canonical reproduction.
 4. **Generate the reproduction.** Find the shortest path in the state graph from the start surface to the step that raised the signals. Emit a standalone Playwright test from the recorded locator recipes and values, ending with an assertion that re-checks the signal (for example, "expect no uncaught exception" inverted into a check that one occurs). (v2) For a property finding, the assertion captures the snapshot and evaluates the property with the bundled evaluator (§10A.7).
-5. **Verify.** Run the script three times, each in a fresh browser context. Three of three reproduced: `confirmed`. One or two: `flaky`. None: `not-reproduced`, and confidence is halved.
+5. **Verify.** Run the script three times, each in a fresh browser context. Three of three reproduced: `confirmed`. One or two: `flaky`. None: `not-reproduced`, and confidence is halved. The attempts run in order and stop at the first that fails (Playwright `--max-failures=1`): after one failure the finding can no longer be confirmed, and a failing replay spends its time waiting on timeouts, so a failure on the first attempt is `not-reproduced` and one after a pass is `flaky` (2026-12-18). Findings are verified strongest first (severity, then confidence), so a run that runs out of time leaves the weakest unverified.
 6. **Rank.** Sort by severity, then status (confirmed first), then confidence.
 7. **Write steps.** One Brain call per confirmed or flaky finding to turn recorded actions into readable steps.
+
+8. (2026-12-18) **Feature and dependency.** Each finding is tagged with the plan's feature whose pages contain the step that raised it. A feature with a confirmed finding is `broken`. A feature that depends on a broken one, and whose scenarios failed or whose screens were not reached, is `blocked` by it; its findings list the upstream finding as a likely cause (`mayBeCausedBy`).
+
+### 12.1 The agent brief (2026-12-18)
+
+What a coding agent gets for a finding (`gremlin_finding`), in this order, because research on agent bug fixing found location cues and a runnable check help most and long prose hurts:
+
+1. **Claim**: title, expected, actual, severity, status (confirmed 3/3, flaky, ...).
+2. **Feature**: the plan feature, and `mayBeCausedBy` when an upstream feature is broken.
+3. **Suspect source**: project files from the error's stack frames (path and line as served by the dev server), then project source files that contain the acted-on control's label, then files that contain the failing request's path without its ids (at most 5, skipping `node_modules`, build output, tests and `.gremlin`). Found by code, never by the model. Marked as suspects, not as the cause.
+4. **Hypothesis**: one sentence, labelled as a guess to test, written by code from the detector that fired and its data (the error message and its first project frame, the request): it costs no model call and cannot invent a cause. Property findings have none: their claim already says what should hold.
+5. **Check**: the command that replays it (`gremlin replay <id>` or `gremlin_replay`) and the repro script path.
+6. **Evidence**: the signal data (stack, status, URL, which are no longer stripped), then paths to screenshots, snapshot, console, network and trace, fetched when needed. Live signals in an agent session carry the same detail: the top of the stack, or the request and its status.
 
 Severity rubric, used in the triage prompt and the fallback:
 
@@ -915,6 +982,13 @@ the steps with its own model, stays as the second way.
 | `gremlin_stop` | `runId` | The state, and whether it was still going |
 | `gremlin_runs` | optional `limit` | Recent runs |
 | `gremlin_report` | `runId` | Path of the static HTML report |
+| `gremlin_plan` (2026-12-18) | nothing to read the plan; `url` (optional `minutes`, default 2) to understand the app and plan without testing; `answers` (`[{id, answer}]`); `replan`; or `runId` for a run's per-feature results | The plan in `gremlin.plan.json`: what the app is for, features, dependencies, scenarios, questions with defaults and answers (§9.11) |
+| `gremlin_design_system` (2026-12-18) | `runId` to read a run's learned system, drift issues and candidates; `accept` to save it as the project's design (`gremlin.design.json` and `DESIGN.md`); `variant` (`{issueId}`) to accept a drift issue as an intended variant | The learned system: tokens, component variants with the pages they appear on, drift issues with crop pairs, and the `DESIGN.md` text (§15.6) |
+
+(2026-12-18) With these two the list has 20 tools. The intended first contact with an app
+becomes: `gremlin_plan` with the URL, answer its questions from the code and the
+conversation (ask the developer only what the code cannot tell), then `gremlin_run` or an
+agent session; after it, `gremlin_design_system` to read and accept the learned design.
 
 Tool descriptions and the server's instructions tell the agent the intended loop: open the
 app's local dev URL, observe, act on the screens it changed, flag what is wrong with a check,
@@ -1013,6 +1087,43 @@ Design issues (`DS-001`…) live in `design.json` in the run folder, the Studio'
 the report's Design section, apart from findings. In agent sessions the agent calls
 `gremlin_design`; runs Gremlin drives itself review up to `--design-pages` pages after
 exploring (the first also at phone size).
+
+### 15.6 The learned design system (decision, 18 Dec 2026)
+
+Page-by-page review cannot see that the primary button is drawn three ways on four pages, and
+a project often has no token file. Gremlin learns the design from the running app itself, as
+code, and asks the model only about the outliers code picked out (research: model critique is
+reliable when code measures and the model answers a narrow, located question).
+
+1. **Sample** (`packages/target-web`, `designComponents`). On every new screen any phase
+   reaches, including dialogs, a filled cart and confirmations, the styles of its components
+   are read: buttons, text inputs, selects, links in running text, headings (h1–h3) and
+   badges. Per component: kind, text, box, and a style signature (background, text colour,
+   border, font family, size and weight, radius, height, horizontal padding). Up to 40
+   screens per run; the first instance of each new signature gets a crop.
+2. **Group** (`packages/engine`, code only). Same kind and same signature is one style.
+   A style on two or more pages, or used three or more times, is an **established variant**.
+   A style seen on one page at most twice that differs from an established variant of its
+   kind in at most two properties, each by a small amount (colour ΔE2000 under 10, size,
+   radius, padding or height by 1–4 px, weight by one step), is a **drift candidate**.
+   Colours under ΔE 1 are the same colour. The type scale, palette, radii and spacing are
+   tallied from all samples.
+3. **Judge** (`component-drift`, design share). One call per candidate, at most 8 per run:
+   the established variant's crop and the candidate's crop side by side, the kind, and the
+   measured differences. Answer `drift`, `variant` or `unsure`. Drift becomes a design
+   issue (`basis: "measured"`, fact kind `component-drift`, both crops, the pages of both).
+   `variant` is recorded as an intended variant; `unsure` stays a listed candidate.
+4. **Write it down.** `design-system.json` in the run folder and `.gremlin/design-system.json`
+   (latest): tokens (W3C design-tokens shape: colour, dimension, fontFamily, with usage
+   counts in `$extensions.gremlin`), component variants with pages and crops, drift issues
+   and candidates. A `DESIGN.md` is generated from it: tokens, each component's variants
+   ("Button: primary, secondary"), and do's and don'ts that point at the drift crops.
+5. **Accept.** `gremlin_design_system` with `accept` writes `gremlin.design.json` and
+   `DESIGN.md` to the project. When `gremlin.design.json` exists it is part of the design
+   reference: its tokens are the reference tokens, and its variants are established from the
+   first screen, so a later run reports drift from the accepted system. Accepting a drift issue
+   as a variant adds it there. The coding agent reads `DESIGN.md` before building the next
+   screen.
 
 ---
 
@@ -1203,6 +1314,29 @@ Each of these throws no error, returns no error status, and leaves the page look
 | F12 | Deleting an expense removes it from the list but the total does not change |
 
 buggy-ledger has no detector-set bugs. It also serves as one of the two real-world checks in §3.3 only if no app Danish owns is available; it does not replace them.
+
+### 17.3 Design drift (decision, 18 Dec 2026)
+
+Set D measures the learned design system (§15.6). Each bug is one component on one page drawn
+slightly differently from the style the rest of the shop uses: close enough to read as a slip,
+far enough to see. All six live in one stylesheet, `apps/buggy-shop/public/design-bugs.css`,
+linked only when the shop runs with `BUGS=d` (B and F are then off); the manifest is
+`apps/buggy-shop/design-bugs.json`.
+
+| ID | Page | Planted drift |
+|---|---|---|
+| D1 | /checkout | "Place order" is a slightly different green (ΔE 5) from every other primary button |
+| D2 | /contact | "Send message" has 5px corners where every other button has 8px |
+| D3 | /about | "Browse products" is weight 500 where every other button is 600 |
+| D4 | /contact | The form's fields have a slightly darker border (ΔE 3) than every other field |
+| D5 | /about | The page title is 28px where every other page title is 30px |
+| D6 | /checkout | The form's heading is a lighter ink (ΔE 7) than every other section heading |
+
+`gremlin eval --bugs d` reports, per bug, whether the learner listed it as a near-duplicate
+(measured, model or not) and whether the model judged it drift (a design issue), and lists every
+near-duplicate that was not planted. `--bugs off` on the same shop is the false-positive
+baseline. Like B01–B14, this set was written by the people who wrote the learner, after its
+thresholds were set on the clean shop: it is a regression test, not a held-out measure.
 
 ---
 

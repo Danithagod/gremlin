@@ -16,6 +16,7 @@ export function createOpencodeAdapter(env: NodeJS.ProcessEnv = process.env): Mod
 
   return {
     name: "opencode",
+    vision: false,
     async complete(req) {
       const scratch = mkdtempSync(path.join(tmpdir(), "gremlin-brain-"));
       const prompt = `${req.system}\n\n---\n\n${req.user}\n\nOutput only the JSON.`;

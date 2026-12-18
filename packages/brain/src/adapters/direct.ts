@@ -7,6 +7,10 @@ export function createDirectAdapter(env: NodeJS.ProcessEnv = process.env): Model
   if (!key) return null;
   const base = env.GREMLIN_LLM_BASE_URL || "https://api.fireworks.ai/inference/v1";
   const model = env.GREMLIN_LLM_MODEL || "auto";
+  // Determinism (decisions, 18 Dec 2026): temperature 0 and a fixed seed. The Nexus plan
+  // serves open models only through its router, so the model cannot be pinned; the seed and
+  // the answer cache keep a repeated question on one answer.
+  const seed = Number.parseInt(env.GREMLIN_LLM_SEED ?? "", 10);
 
   return {
     name: "direct",
@@ -41,7 +45,12 @@ export function createDirectAdapter(env: NodeJS.ProcessEnv = process.env): Model
             // a prompt prefix (one task's instructions) together, so more of it is reused.
             ...(req.cacheKey ? { prompt_cache_key: req.cacheKey } : {}),
             max_tokens: req.maxTokens,
-            temperature: 0.2,
+            temperature: 0,
+            seed: Number.isFinite(seed) ? seed : 7,
+            // Every task answers with one JSON object. Without JSON mode a routed model sometimes
+            // answered in prose or left content empty (7 of 16 judge-step calls, 18 Dec); checked
+            // live that auto honours it, with and without a screenshot.
+            response_format: { type: "json_object" },
             ...(req.reasoningEffort ? { reasoning_effort: req.reasoningEffort } : {}),
           }),
         });

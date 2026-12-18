@@ -26,11 +26,13 @@ import {
   type DesignTokens,
   type DesignFactKind,
   type DesignFacts,
+  type ComponentSamples,
 } from "@gremlin/core";
 import { chromium, type Browser, type BrowserContext, type Page } from "playwright";
 import { enumerateActions, skippedActions, type EnumerateOptions } from "./actions.js";
 import { inspectLayout } from "./layout.js";
 import { measureDesign, settleForDesign, drawOverlay, clearOverlay, DEV_TOOLS_SELECTOR } from "./design.js";
+import { sampleComponents } from "./components.js";
 import { decodePng, readInk } from "./pixels.js";
 import { Recording, publicUrl } from "./evidence.js";
 import { webScripts } from "./repro.js";
@@ -736,6 +738,17 @@ export class WebTarget implements Target {
       return await this.measureDesignFacts(tokens);
     } finally {
       await this.hideDevTools(false);
+    }
+  }
+
+  /** The styles of the components on the current screen (learned design system, PRD §15.6). */
+  async designComponents(): Promise<ComponentSamples> {
+    const page = this.page!;
+    try {
+      return await page.evaluate(sampleComponents);
+    } catch {
+      // A navigation in progress destroys the context: nothing to sample this time.
+      return { url: page.url(), viewport: page.viewportSize() ?? { width: 0, height: 0 }, components: [] };
     }
   }
 

@@ -23,7 +23,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { startMcpServer } from "@gremlin/mcp";
 
-const VALID_MODES: ModeName[] = ["explore", "chaos", "soak", "mission"];
+const VALID_MODES: ModeName[] = ["explore", "plan", "chaos", "soak", "mission"];
 const VERSION = "0.1.0";
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 
@@ -121,7 +121,7 @@ program
   .command("run")
   .description("Run against a URL and write a run folder")
   .argument("<url>", "the app to test (you should own it)")
-  .option("--mode <list>", "comma-separated modes (default explore,chaos,soak). Mission is optional")
+  .option("--mode <list>", "comma-separated modes (default explore,plan,chaos,soak). Mission is optional; with a plan its scenarios replace it")
   .option("--steps <n>", "step budget")
   .option("--time <duration>", "time budget, e.g. 90s or 5m")
   .option("--llm-calls <n>", "model call budget")
@@ -141,7 +141,7 @@ program
     const pick = <T>(cli: T, file: T | undefined, fallback: T): T =>
       cli !== undefined && cli !== null ? cli : (file ?? fallback);
 
-    const modes = String(pick(opts.mode, fileOpts.mode as string, "explore,chaos,soak"))
+    const modes = String(pick(opts.mode, fileOpts.mode as string, "explore,plan,chaos,soak"))
       .split(",")
       .map((m) => m.trim())
       .filter((m): m is ModeName => VALID_MODES.includes(m as ModeName));
@@ -441,12 +441,12 @@ program
 program
   .command("eval")
   .description("Run against buggy-shop and score against the planted bugs")
-  .option("--mode <list>", "comma-separated modes (default explore,mission,chaos,soak)")
+  .option("--mode <list>", "comma-separated modes (default explore,plan,chaos,soak)")
   .option("--steps <n>", "step budget")
   .option("--time <duration>", "time budget")
   .option("--llm-calls <n>", "model call budget")
   .option("--headed", "show the browser window")
-  .option("--bugs <set>", "planted sets to turn on: b (detector set, default), f, on (both) or off")
+  .option("--bugs <set>", "planted sets to turn on: b (detector set, default), f, on (both), d (design drift, buggy-shop only) or off")
   .option("--app <name>", "demo app: buggy-shop (default), buggy-ledger or market")
   .option("--brain <mode>", "on (default) or off: eval alone may run code-only, to measure what the model adds (§3.3)")
   .action(async (opts: Record<string, unknown>) => {
@@ -457,19 +457,20 @@ program
     if (!["on", "off"].includes(brainMode)) throw new Error("--brain must be on or off");
     if (brainMode === "on") requireModel(opts.llmCalls);
     if (brainMode === "off") console.log("Model off: code-only eval, detectors only (no properties are written).");
-    const { loadBugs, scoreFindings, formatEval, startShop, loadFunctional, scoreFunctional, formatFunctional } = await import("@gremlin/engine");
+    const { loadBugs, scoreFindings, formatEval, startShop, loadFunctional, scoreFunctional, formatFunctional, loadDesignBugs, scoreDesign, formatDesignEval } = await import("@gremlin/engine");
     const app = String(opts.app ?? "buggy-shop");
     if (!["buggy-shop", "buggy-ledger", "market"].includes(app)) throw new Error("--app must be buggy-shop, buggy-ledger or market");
     // market has a single sealed set: its bug switch takes on or off only.
     if (app === "market" && !["on", "off"].includes(String(opts.bugs ?? "on").toLowerCase())) throw new Error("market takes --bugs on or off");
     const bugSet = String(opts.bugs ?? (app === "market" ? "on" : "b")).toLowerCase();
-    if (!["b", "f", "on", "off"].includes(bugSet)) throw new Error("--bugs must be b, f, on or off");
-    const modes = String(opts.mode ?? "explore,mission,chaos,soak")
+    if (!["b", "f", "on", "off", "d"].includes(bugSet)) throw new Error("--bugs must be b, f, on, d or off");
+    if (bugSet === "d" && app !== "buggy-shop") throw new Error("the design set d is planted in buggy-shop only");
+    const modes = String(opts.mode ?? "explore,plan,chaos,soak")
       .split(",")
       .map((m) => m.trim())
       .filter((m): m is ModeName => VALID_MODES.includes(m as ModeName));
     if (!modes.length) throw new Error("Choose supported modes.");
-    const shop = await startShop(4399, bugSet as "b" | "f" | "on" | "off", app);
+    const shop = await startShop(4399, bugSet as "b" | "f" | "on" | "off" | "d", app);
     console.log(`${app} started at ${shop.url} (bugs: ${bugSet})`);
     try {
       const config: RunConfig = {
@@ -490,6 +491,8 @@ program
         designPages: 0,
         // A claim declared for a planted bug would hand the answer to the run.
         declaredProperties: false,
+        // Likewise the project's plan and accepted design: the eval plans from scratch.
+        projectFiles: false,
       };
       const cwd = process.cwd();
       const baseDir = defaultBaseDir(cwd);
@@ -519,6 +522,13 @@ program
       const functional = scoreFunctional(loadFunctional(app), result.findings);
       if (bugSet === "f" || bugSet === "on") console.log(formatFunctional(app, functional.rows, functional.confirmed));
       if (bugSet === "off") console.log(`\nClean app: ${functional.confirmed} confirmed property finding(s) (target 0)`);
+      // Design drift (set d), and its false-positive baseline on the clean shop (off).
+      const systemFile = path.join(store.root, "design-system.json");
+      if (app === "buggy-shop" && (bugSet === "d" || bugSet === "off") && fs.existsSync(systemFile)) {
+        const system = JSON.parse(fs.readFileSync(systemFile, "utf8"));
+        const scored = scoreDesign(bugSet === "d" ? loadDesignBugs() : [], system.drift ?? []);
+        console.log(formatDesignEval(scored.rows, scored.unexpected, brainMode === "on"));
+      }
       const bugs = app === "buggy-shop" && (bugSet === "b" || bugSet === "on") ? loadBugs() : [];
       const { rows, unexpected } = scoreFindings(bugs, result.findings);
       const found = rows.filter((r) => r.found).length;

@@ -43,7 +43,7 @@ const SEVERITIES = ["critical", "high", "medium", "low"] as const;
 const SEVERITY_RANK: Record<string, number> = { critical: 0, high: 1, medium: 2, low: 3 };
 const FINDING_STATUSES = ["candidate", "confirmed", "flaky", "not-reproduced"] as const;
 const DECISIONS = ["bug", "not-a-bug", "duplicate", "needs-info"] as const;
-const MODES = ["explore", "chaos", "soak", "mission"] as const;
+const MODES = ["explore", "plan", "chaos", "soak", "mission"] as const;
 
 // ---------------------------------------------------------------- schemas (exported for tests)
 
@@ -51,7 +51,7 @@ const runState = z.enum(RUN_STATES as [RunState, ...RunState[]]);
 const usage = z.object({ used: z.number(), limit: z.number().nullable() });
 
 const signalList = z
-  .array(z.object({ detector: z.string(), message: z.string(), stepId: z.string() }))
+  .array(z.object({ detector: z.string(), message: z.string(), stepId: z.string(), detail: z.string().optional().describe("The top of the error's stack, or the request and its status") }))
   .describe("Problems Gremlin's detectors and model saw since you last heard: errors, failed requests, dead controls, slow interactions, layout and accessibility issues");
 
 export const observationShape = {
@@ -218,6 +218,54 @@ export const schemas = {
       file: z.string(),
     },
   },
+  gremlin_plan: {
+    input: {
+      url: z.string().optional().describe("Understand and plan without testing: Gremlin maps this app (your local dev URL) and writes the plan with its questions"),
+      minutes: z.number().min(1).max(15).optional().describe("Time for the understand-only pass (default 2)"),
+      answers: z.array(z.object({ id: z.string().max(60), answer: z.string().max(500) })).max(20).optional()
+        .describe('Answers to the plan\'s questions, by question id. Answer "yes ..." to make a question\'s claim a declared claim'),
+      replan: z.boolean().optional().describe("Plan again on the next run (keeps the answers)"),
+      runId: z.string().optional().describe("Instead: the per-feature results of a run (coverage, scenarios, findings, broken or blocked)"),
+    },
+    output: {
+      file: z.string(),
+      runId: z.string().optional(),
+      state: z.string().optional(),
+      app: z.string(),
+      features: z.array(z.object({
+        id: z.string(), name: z.string(), pages: z.array(z.string()).optional(), dependsOn: z.array(z.string()).optional(),
+        scenarios: z.array(z.object({ id: z.string(), title: z.string(), kind: z.string(), ended: z.string().optional() })),
+        status: z.string().optional(), coverage: z.object({ seen: z.number(), tried: z.number(), screens: z.number() }).optional(),
+        findings: z.array(z.string()).optional(), blockedBy: z.array(z.string()).optional(),
+      })),
+      questions: z.array(z.object({
+        id: z.string(), question: z.string(), why: z.string().optional(), default: z.string(), answer: z.string().optional(),
+        claim: z.object({ page: z.string(), claim: z.string() }).optional(),
+      })),
+      declared: z.array(z.string()).optional(),
+      unknown: z.array(z.string()).optional(),
+      unplanned: z.array(z.string()).optional(),
+    },
+  },
+  gremlin_design_system: {
+    input: {
+      runId: z.string().optional().describe("The run whose learned system to read (default: the latest run that learned one)"),
+      accept: z.boolean().optional().describe("Save this learned system as the project's design: gremlin.design.json and DESIGN.md. Later runs report drift from it"),
+      variant: z.string().optional().describe("A drift issue id (DS-...) to accept as an intended variant instead of drift; needs runId"),
+    },
+    output: {
+      runId: z.string().nullable(),
+      accepted: z.boolean(),
+      screens: z.number(),
+      variants: z.array(z.object({ kind: z.string(), name: z.string(), style: z.string(), count: z.number(), pages: z.array(z.string()), crop: z.string().nullable() })),
+      drift: z.array(z.object({
+        kind: z.string(), status: z.string(), page: z.string(), text: z.string(), diffs: z.array(z.string()),
+        established: z.string(), issueId: z.string().nullable(), crop: z.string().nullable(), compareCrop: z.string().nullable(), reason: z.string().nullable(),
+      })),
+      designMd: z.string().nullable(),
+      files: z.array(z.string()).optional(),
+    },
+  },
   gremlin_finish: {
     input: { runId: z.string() },
     output: { runId: z.string(), state: runState, studioUrl: z.string() },
@@ -278,6 +326,13 @@ export const schemas = {
       reproduced: z.object({ reproduced: z.number(), attempts: z.number() }).nullable(),
       evidence: z.array(z.object({ kind: z.string(), path: z.string() })),
       verdict: z.enum(DECISIONS).nullable(),
+      feature: z.string().nullable().describe("The plan feature it belongs to"),
+      mayBeCausedBy: z.array(z.string()).describe("Confirmed findings in a feature this one depends on: fix those first"),
+      suspects: z.array(z.object({ file: z.string(), line: z.number().nullable(), why: z.string() }))
+        .describe("Project files that likely hold the cause (absolute paths): stack frames first, then files containing the control's label or the request's path. Suspects, not proof"),
+      hypothesis: z.string().nullable().describe("A guess at the cause, to test, not a conclusion"),
+      check: z.object({ tool: z.string(), command: z.string() }).describe("How to check a fix: gremlin_replay, or the CLI command"),
+      data: z.unknown().describe("What the detector recorded: the error's stack, the request's method, URL and status, the message"),
     },
   },
   gremlin_replay: {
@@ -352,6 +407,11 @@ class Backend {
 
   get runsDir(): string {
     return path.join(this.opts.baseDir, "runs");
+  }
+
+  /** The project folder (the one that holds .gremlin) */
+  get projectRoot(): string {
+    return path.dirname(this.opts.baseDir);
   }
 
   /** Call the server; one retry after finding (or restarting) it, if the connection fails. */
@@ -502,10 +562,12 @@ export function createMcpServer(opts: McpOptions): McpServer {
       instructions:
         "Gremlin is a test harness for the web app you are building, run on its local dev server. You drive a real browser; Gremlin watches every step " +
         "(errors, failed requests, dead controls, slow interactions, layout, accessibility), its own model checks what each screen should do, and every bug " +
-        "is reproduced in fresh browsers before it counts. The loop: gremlin_open with the app's local URL (give the user the studioUrl to watch live), " +
+        "is reproduced in fresh browsers before it counts. First contact with an app: gremlin_plan with its local URL, then answer the plan's questions from the code " +
+        "(ask the user only what the code cannot tell); runs then test feature by feature in dependency order. The loop: gremlin_open with the app's local URL (give the user the studioUrl to watch live), " +
         "gremlin_observe, gremlin_act on the screens you changed, gremlin_flag anything wrong with a check Gremlin can test, gremlin_design on screens you changed to catch visual drift (fonts, spacing, colours, alignment), gremlin_finish, gremlin_wait, " +
         "gremlin_findings with status=confirmed, gremlin_finding for steps and the repro script, fix the code, then gremlin_replay to confirm the fix. " +
-        "gremlin_run instead lets Gremlin explore on its own with its model.",
+        "gremlin_run instead lets Gremlin explore on its own with its model, following the plan. After a run, gremlin_design_system shows the design " +
+        "Gremlin learned across screens and where screens drift from it; accept it to save DESIGN.md for the next screens you build.",
     },
   );
   const read = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false };
@@ -815,6 +877,146 @@ export function createMcpServer(opts: McpOptions): McpServer {
   );
 
   server.registerTool(
+    "gremlin_plan",
+    {
+      title: "Understand the app and plan the test",
+      description:
+        "Start here with a new app. With url: Gremlin maps the app for a couple of minutes (no testing) and writes gremlin.plan.json: what the app is for, " +
+        "its feature sets in dependency order, the scenarios most likely to break, and questions only the builder can answer, each with a default. " +
+        "Then call gremlin_wait and gremlin_plan with no arguments to read it. Answer the questions yourself from the code and the conversation " +
+        "(answers: [{id, answer}]); ask the user only what you cannot tell. A yes to a question with a claim adds that claim to the declared claims. " +
+        "Runs never wait for answers: open questions use their default. Later runs follow the same plan; replan: true plans again. " +
+        "With runId: the run's results per feature (controls tried, scenarios, findings, broken or blocked by an upstream feature).",
+      inputSchema: schemas.gremlin_plan.input,
+      outputSchema: schemas.gremlin_plan.output,
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    },
+    async (args) => {
+      try {
+        type Q = { id: string; question: string; why?: string; default: string; answer?: string; claim?: { page: string; claim: string } };
+        type Feat = { id: string; name: string; pages?: string[]; dependsOn?: string[]; scenarios: { id: string; title: string; kind: string; ended?: string }[] };
+        type P = { app: string; features: Feat[]; questions: Q[] };
+        const qLines = (qs: Q[]) => qs.map((q) => `\n- [${q.id}] ${q.question}${q.answer ? ` → ${q.answer}` : ` (default: ${q.default})`}${q.claim ? ` [yes declares: ${q.claim.page} ${q.claim.claim}]` : ""}`).join("");
+        if (args.runId) {
+          type R = { app: string; features: (Feat & { status: string; coverage: { seen: number; tried: number; screens: number }; findings: string[]; blockedBy?: string[] })[]; questions: Q[]; unplanned: string[] };
+          const r = await backend.call<R>("GET", `/api/runs/${encodeURIComponent(args.runId)}/plan`);
+          const text = `Run ${args.runId}, by feature:` + r.features.map((f) =>
+            `\n- ${f.name}: ${f.status}${f.blockedBy ? ` (blocked by ${f.blockedBy.join(", ")})` : ""}; ${f.coverage.tried}/${f.coverage.seen} controls tried; scenarios ${f.scenarios.map((s) => `${s.title}: ${s.ended}`).join("; ") || "none"}; findings ${f.findings.join(", ") || "none"}`).join("") +
+            (r.unplanned.length ? `\nNot in any feature: ${r.unplanned.join(", ")}` : "");
+          return ok(text, { file: "gremlin.plan.json", app: r.app, features: r.features, questions: r.questions.map((q) => ({ ...q, default: q.default ?? "" })), unplanned: r.unplanned });
+        }
+        if (args.url) {
+          const target = checkTargetUrl(args.url);
+          const summary = await backend.call<RunSummary>("POST", "/api/runs", { url: target.href, time: args.minutes ?? 2, planOnly: true });
+          return ok(
+            `Understanding ${summary.url} (run ${summary.runId}, no testing). Next: gremlin_wait with this runId, then gremlin_plan with no arguments to read the plan and its questions.`,
+            { file: "gremlin.plan.json", runId: summary.runId, state: stateOf(summary), app: "", features: [], questions: [] },
+          );
+        }
+        let declared: string[] | undefined;
+        let unknown: string[] | undefined;
+        let plan: P | null;
+        if (args.answers?.length) {
+          const r = await backend.call<{ plan: P; declared: string[]; unknown: string[] }>("POST", "/api/plan/answers", { answers: args.answers });
+          plan = r.plan;
+          declared = r.declared;
+          unknown = r.unknown;
+        } else if (args.replan) {
+          plan = (await backend.call<{ plan: P | null }>("POST", "/api/plan/replan")).plan;
+        } else {
+          const r = await backend.call<{ plan: P | null; errors: string[] }>("GET", "/api/plan");
+          if (r.errors.length) throw new ToolError("invalid-input", r.errors.join("; "));
+          plan = r.plan;
+        }
+        if (!plan) {
+          return ok("No plan yet. Call gremlin_plan with the app's local URL first.", { file: "gremlin.plan.json", app: "", features: [], questions: [] });
+        }
+        const open = plan.questions.filter((q) => !q.answer);
+        const text =
+          (args.replan ? "The next run plans again (answers kept). " : "") +
+          (plan.app ? `${plan.app}\n` : "") +
+          `Features in test order: ${plan.features.map((f) => `${f.name} (${(f.pages ?? []).join(", ")}${f.dependsOn?.length ? `; after ${f.dependsOn.join(", ")}` : ""}; ${f.scenarios.length} scenario(s))`).join(" → ") || "none"}` +
+          (declared?.length ? `\nDeclared from your answers: ${declared.join(", ")} (see gremlin_declare).` : "") +
+          (unknown?.length ? `\nNo such question: ${unknown.join(", ")}.` : "") +
+          (open.length ? `\nOpen questions (answer from the code if you can; runs assume the default):${qLines(open)}` : "\nAll questions answered.") +
+          (plan.questions.length > open.length ? `\nAnswered:${qLines(plan.questions.filter((q) => q.answer))}` : "");
+        return ok(text, { file: "gremlin.plan.json", app: plan.app, features: plan.features, questions: plan.questions, declared, unknown });
+      } catch (err) {
+        return fail(err);
+      }
+    },
+  );
+
+  server.registerTool(
+    "gremlin_design_system",
+    {
+      title: "The design system Gremlin learned",
+      description:
+        "What the app's design actually is, learned from every screen a run reached (dialogs and filled-in states included): colour, type and radius tokens, " +
+        "each component's variants (buttons, fields, headings, badges) with the pages they appear on, and near-duplicates: the same component drawn slightly " +
+        "differently on one page. Each near-duplicate was judged drift or an intended variant by looking at the two crops side by side; drift is a design issue (DS-...). " +
+        "Read DESIGN.md before building the next screen. accept: true saves it as the project's design (gremlin.design.json and DESIGN.md), so later runs report " +
+        "drift from it; variant: DS-id keeps one difference as intended. Fix drift by using the established style it names.",
+      inputSchema: schemas.gremlin_design_system.input,
+      outputSchema: schemas.gremlin_design_system.output,
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    },
+    async (args) => {
+      try {
+        type Learned = {
+          screens: number;
+          variants: { kind: string; name: string; style: Record<string, unknown>; count: number; pages: string[]; crop?: string }[];
+          drift: { kind: string; status: string; page: string; text: string; diffs: string[]; established: { name: string; pages: string[] }; issueId?: string; crop?: string; compareCrop?: string; reason?: string }[];
+        };
+        type Got = { runId: string | null; system: Learned | null; markdown: string; runDir: string | null; accepted: boolean };
+        let files: string[] | undefined;
+        let note = "";
+        if (args.variant) {
+          if (!args.runId) throw new ToolError("invalid-input", "Give the runId of the run the drift issue came from.");
+          await backend.call("POST", "/api/design-system/variant", { runId: args.runId, issueId: args.variant });
+          note = `${args.variant} is now an intended variant in gremlin.design.json. `;
+        }
+        if (args.accept) {
+          const r = await backend.call<{ files: string[]; runId: string }>("POST", "/api/design-system/accept", { runId: args.runId });
+          files = r.files.map((f) => path.join(backend.projectRoot, f));
+          note += `Accepted: wrote ${r.files.join(" and ")} in the project. Later runs report drift from it. `;
+        }
+        const got = await backend.call<Got>("GET", `/api/design-system${args.runId ? `?runId=${encodeURIComponent(args.runId)}` : ""}`);
+        if (!got.system || !got.runDir) {
+          return ok("No learned design system yet. Run Gremlin (gremlin_run or an agent session) first; every screen it reaches is sampled.", {
+            runId: null, accepted: got.accepted, screens: 0, variants: [], drift: [], designMd: null,
+          });
+        }
+        const abs = (rel?: string) => (rel ? path.join(got.runDir!, rel) : null);
+        const styleText = (s: Record<string, unknown>) => Object.entries(s).filter(([, v]) => v !== "none" && v !== 0).map(([k, v]) => `${k} ${v}`).join(", ");
+        const variants = got.system.variants.map((v) => ({ kind: v.kind, name: v.name, style: styleText(v.style), count: v.count, pages: v.pages, crop: abs(v.crop) }));
+        const drift = got.system.drift.map((d) => ({
+          kind: d.kind, status: d.status, page: d.page, text: d.text, diffs: d.diffs, established: `${d.established.name} (${d.established.pages.slice(0, 3).join(", ")})`,
+          issueId: d.issueId ?? null, crop: abs(d.crop), compareCrop: abs(d.compareCrop), reason: d.reason ?? null,
+        }));
+        const designMd = path.join(got.runDir, "DESIGN.md");
+        const text =
+          note +
+          `Learned from ${got.system.screens} screen(s) of run ${got.runId}${got.accepted ? "; the project has an accepted system (gremlin.design.json)" : "; not accepted yet"}.\n` +
+          `Variants: ${variants.map((v) => `${v.name} (${v.count}× on ${v.pages.slice(0, 3).join(", ")})`).join(", ") || "none"}.` +
+          (drift.length
+            ? `\nNear-duplicates:` + drift.map((d) => `\n- [${d.status}${d.issueId ? ` ${d.issueId}` : ""}] ${d.kind} "${d.text}" on ${d.page}: ${d.diffs.join("; ")}. Established: ${d.established}.${d.reason ? ` ${d.reason}` : ""}`).join("")
+            : "\nNo near-duplicates: every component kind is drawn consistently.") +
+          `\nDESIGN.md: ${designMd}`;
+        const result = ok(text, { runId: got.runId, accepted: got.accepted || Boolean(files), screens: got.system.screens, variants, drift, designMd, ...(files ? { files } : {}) });
+        // The first drift pair, as pictures: established first, then the drift.
+        const first = drift.find((d) => d.status === "drift" && d.crop && d.compareCrop);
+        for (const file of first ? [first.compareCrop!, first.crop!] : []) {
+          if (fs.existsSync(file)) (result.content as { type: string; data?: string; mimeType?: string }[]).push({ type: "image", data: fs.readFileSync(file).toString("base64"), mimeType: "image/png" });
+        }
+        return result;
+      } catch (err) {
+        return fail(err);
+      }
+    },
+  );
+
+  server.registerTool(
     "gremlin_finish",
     {
       title: "Finish an agent session",
@@ -928,7 +1130,9 @@ export function createMcpServer(opts: McpOptions): McpServer {
     "gremlin_finding",
     {
       title: "One finding in full",
-      description: "Everything about one finding: expected, what happened, numbered steps, the reproduction script's path and the evidence files. IDs like GR-003 repeat across runs, so runId is required.",
+      description: "One finding as a brief for fixing it: the claim (expected, actual, status), its feature and any upstream finding that may cause it, suspect files with lines, a hypothesis to test, " +
+        "how to check the fix (gremlin_replay), what the detector recorded (stack, request, status), then numbered steps, the reproduction script and evidence files to open if needed. " +
+        "IDs like GR-003 repeat across runs, so runId is required.",
       inputSchema: schemas.gremlin_finding.input,
       outputSchema: schemas.gremlin_finding.output,
       annotations: read,
@@ -953,8 +1157,26 @@ export function createMcpServer(opts: McpOptions): McpServer {
           reproduced: f.repro ? { reproduced: f.repro.reproduced, attempts: f.repro.attempts } : null,
           evidence: (f.evidence ?? []).map((e) => ({ kind: e.kind, path: path.join(folder, e.path) })),
           verdict: f.verdict?.decision ?? null,
+          feature: f.feature ?? null,
+          mayBeCausedBy: f.mayBeCausedBy ?? [],
+          suspects: (f.suspects ?? []).map((s) => ({ file: path.join(backend.projectRoot, s.file), line: s.line ?? null, why: s.why })),
+          hypothesis: f.hypothesis ?? null,
+          check: { tool: `gremlin_replay {runId: "${runId}", findingId: "${f.id}"}`, command: `npx gremlin-test replay ${f.id} --run ${runId}` },
+          data: f.repro?.check?.data ?? null,
         };
-        return ok(`${f.id}: ${f.title} (${f.severity}, ${f.status}).`, data);
+        const repro = f.repro ? ` reproduced ${f.repro.reproduced}/${f.repro.attempts}` : "";
+        // The brief, in the order that helps an agent fix it: claim, place, guess, check; evidence on demand.
+        const text = [
+          `${f.id}: ${f.title} (${f.severity}, ${f.status}${repro}).`,
+          `Expected: ${f.expected}`,
+          `Actual: ${f.actual}`,
+          data.feature ? `Feature: ${data.feature}${data.mayBeCausedBy.length ? `; may be caused by ${data.mayBeCausedBy.join(", ")} upstream (fix those first)` : ""}` : "",
+          data.suspects.length ? `Suspect files (not proof):${data.suspects.map((s) => `\n- ${s.file}${s.line ? `:${s.line}` : ""} (${s.why})`).join("")}` : "",
+          data.hypothesis ? `Hypothesis (a guess to test): ${data.hypothesis}` : "",
+          `Check a fix: ${data.check.tool}`,
+          data.reproScript ? `Repro script: ${data.reproScript}` : "",
+        ].filter(Boolean).join("\n");
+        return ok(text, data);
       } catch (err) {
         return fail(err);
       }

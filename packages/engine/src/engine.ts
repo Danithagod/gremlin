@@ -12,7 +12,7 @@ import { summarizeRunTask, type Brain } from "@gremlin/brain";
 import { StateGraph } from "./graph.js";
 import { runExplore, type ExploreResult } from "./explore.js";
 import { runChaos } from "./chaos.js";
-import { runMission, type MissionResult } from "./mission.js";
+import { runMission, type MissionResult, type MissionEnd } from "./mission.js";
 import { runSoak } from "./soak.js";
 import { StepLog } from "./steps.js";
 import { runFindingsPipeline } from "./pipeline.js";
@@ -22,6 +22,9 @@ import { AgentSession } from "./agent-session.js";
 import { DesignLog, canReviewDesign, reviewDesign } from "./design-review.js";
 import { loadDesignReference } from "./design-reference.js";
 import { PROPERTIES_FILE, loadDeclared } from "./declared.js";
+import { DesignSystemLearner, loadAccepted } from "./design-system.js";
+import { attachBriefs } from "./brief.js";
+import { PLAN_FILE, WHOLE_APP, makePlan, orderFeatures, planContext, resolvePlanResult, runCoverage, scenarioOrder, type Plan } from "./plan.js";
 
 export interface EngineOptions {
   config: RunConfig;
@@ -64,6 +67,8 @@ export class Engine {
   readonly agent: AgentSession | null;
   /** Design issues found in this run (design.json) */
   readonly design: DesignLog;
+  /** The design system learned across the screens this run reaches (PRD §15.6) */
+  private learner: DesignSystemLearner | null = null;
 
   constructor(opts: EngineOptions) {
     this.config = opts.config;
@@ -133,10 +138,11 @@ export class Engine {
       if (stopped() || Date.now() >= deadlineAt || this.brain.budget().used >= this.config.budgets.modelCalls) break;
       try {
         const u = new URL(url);
-        await this.target.perform({
+        const obs = await this.target.perform({
           id: `nav_goto_${u.pathname}`, kind: "navigate", label: `Open ${u.pathname}${u.hash}`, risk: "safe",
           payload: { locator: { strategy: "css", css: "body" }, key: "goto", url: `${u.pathname}${u.search}${u.hash}` },
         });
+        await this.learner?.sampleIfNew(obs.after);
         const r = await this.reviewDesignNow(urls.indexOf(url) === 0);
         this.log(`Design: ${u.pathname}${u.hash} has ${r.issues.length} measured issue(s), ${r.opinions.length} opinion(s)`);
       } catch (err) {
@@ -197,7 +203,16 @@ export class Engine {
             }
           : undefined,
       });
-      const checked = oracle.wrap(this.target);
+      // The learned design system samples every new screen any phase reaches (PRD §15.6).
+      if (DesignSystemLearner.canLearn(this.target)) {
+        this.learner = new DesignSystemLearner(this.target, {
+          storeRoot: this.store.root,
+          baseDir: this.store.baseDir,
+          accepted: config.projectFiles === false ? null : loadAccepted(path.dirname(this.store.baseDir)),
+          log: (m, level) => this.log(m, level),
+        });
+      }
+      const checked = this.learner ? this.learner.wrap(oracle.wrap(this.target)) : oracle.wrap(this.target);
 
       // Agent session: the agent chooses every step; nothing else picks steps in this run.
       if (this.agent) {
@@ -229,8 +244,9 @@ export class Engine {
           allowDestructive: config.allowDestructive,
           budgets: config.budgets,
           startedAt: this.startedAt,
-          // Leave room in the time budget for mission, chaos, soak, triage and verify.
-          deadlineAt: phaseEnd(config.modes.length === 1 ? 0.68 : 0.30),
+          // Leave room in the time budget for the plan, chaos, soak, triage and verify; an
+          // understand-only run (gremlin_plan) spends most of its time mapping.
+          deadlineAt: phaseEnd(config.planOnly ? 0.8 : config.modes.length === 1 ? 0.68 : config.modes.includes("plan") ? 0.18 : 0.30),
           shouldStop: () => stopped() || (config.modes.length > 1 && this.count >= Math.ceil(config.budgets.steps * 0.53)),
           emit: (e) => this.emit(e),
           log: (m) => this.log(m),
@@ -251,9 +267,80 @@ export class Engine {
         this.log(`Explore finished: ${explore.steps} steps, ${explore.surfaces} surfaces, ${explore.signals} signals`);
       }
 
+      // Understand, ask, plan (PRD §9.11): the plan from the project's file or the model, then
+      // features in dependency order: coverage of every untried control, then the scenarios.
+      const projectRoot = path.dirname(this.store.baseDir);
+      const useFiles = config.projectFiles !== false;
+      let plan: Plan | null = null;
+      let planReused = false;
+      let planRan = false;
+      const scenarioOutcomes = new Map<string, { ended: MissionEnd; steps: number }>();
+      if (config.modes.includes("plan") && !this.agent && !stopped()) {
+        planRan = true;
+        this.emit({ type: "phase.changed", phase: "plan" });
+        const planning = makePlan({ projectRoot, brain: this.brain, graph: this.graph, useFile: useFiles, log: (m, level) => this.log(m, level) });
+        let planned = false;
+        void planning.then(() => { planned = true; }, () => { planned = true; });
+        const tried = new Map<string, Set<string>>();
+        let covered = 0;
+        const cover = async (feature: typeof WHOLE_APP, deadlineAt: number, shouldStop: () => boolean) => {
+          const cov = await runCoverage({
+              target: checked, graph: this.graph, feature, allowDestructive: config.allowDestructive, tried,
+              deadlineAt, shouldStop,
+              emit: (e) => this.emit(e), log: (m, level) => this.log(m, level),
+              beginTrail: () => this.steps.beginTrail(),
+              recordStep: (obs, action, surfaceId) => this.steps.add({
+                stepId: obs.stepId, surfaceId, afterSurfaceId: obs.after, action, durationMs: obs.durationMs,
+                settleMs: obs.settleMs, interactionMs: obs.interactionMs ?? null, signals: obs.signals, writes: obs.writes,
+              }),
+            });
+          covered += cov.steps;
+          this.signals.push(...cov.signals);
+        };
+        // While the model plans, the browser is free: coverage tries the whole app until the
+        // plan arrives (the plan call took 12 to 38 s live, 18 Dec), so neither waits.
+        if (!config.planOnly) await cover(WHOLE_APP, phaseEnd(0.45), () => stopped() || planned);
+        const made = await planning;
+        plan = made.plan;
+        planReused = made.reused;
+        if (plan) this.emit({ type: "plan.ready", plan, file: useFiles ? PLAN_FILE : null });
+        if (!config.planOnly) {
+          const features = plan ? orderFeatures(plan.features) : [WHOLE_APP];
+          // Without a plan there are no scenarios, so coverage may use their time too.
+          const coverEnd = phaseEnd(plan ? 0.27 : 0.45);
+          for (const feature of features) {
+            if (stopped() || Date.now() >= coverEnd) break;
+            await cover(feature, coverEnd, stopped);
+          }
+          this.log(`Coverage: tried ${covered} control(s) no phase had tried`);
+          // Only a few scenarios fit a run: the main path through the deepest feature first,
+          // then the riskiest (PRD §9.11 item 4).
+          const scenarios = plan ? scenarioOrder(plan.features) : [];
+          if (scenarios.length && !stopped()) {
+            const context = plan ? planContext(plan) : "";
+            const res = await runMission({
+              target: checked, graph: this.graph, steps: this.steps, brain: this.brain, startSurfaceId: "s1",
+              maxMissions: scenarios.length,
+              maxStepsPerMission: Number(process.env.GREMLIN_SCENARIO_STEPS ?? 12),
+              // The first is the main path through the deepest feature: room for a whole flow.
+              missions: scenarios.map((s, i) => ({ goal: `${s.title}: ${s.goal}`, success: s.success, context, ...(i === 0 && s.kind === "happy" ? { maxSteps: 20 } : {}) })),
+              shouldStop: () => stopped() || Date.now() >= phaseEnd(0.45),
+              emit: (e) => this.emit(e), log: (m, level) => this.log(m, level),
+              elapsed: () => Date.now() - this.startedAt,
+              beginTrail: () => this.steps.beginTrail(),
+              recordStep: (step) => this.steps.add(step),
+            });
+            res.outcomes.forEach((o, i) => scenarioOutcomes.set(scenarios[i]!.id, { ended: o.ended, steps: o.steps }));
+            this.signals.push(...res.signals);
+            this.log(`Scenarios: ${res.outcomes.filter((o) => o.ended === "done").length} done, ${res.outcomes.filter((o) => o.ended === "stuck").length} stuck, ${scenarios.length - res.outcomes.length} not run (of ${scenarios.length})`);
+          }
+        }
+      }
+
       // Mission: realistic journeys proposed by the Brain (PRD 9.9). Runs before chaos so
       // hostile passes (double-submit, invalid form, history) can build on those journeys.
-      if (config.modes.includes("mission") && !stopped()) {
+      // With a plan, its scenarios are the journeys (§9.9 item 7).
+      if (config.modes.includes("mission") && !(planRan && plan) && !config.planOnly && !stopped()) {
         this.emit({ type: "phase.changed", phase: "mission" });
         mission = await runMission({
           target: checked,
@@ -282,14 +369,14 @@ export class Engine {
 
       // Contract exercise (PRD v2 §10A.6): try each active contract at least twice, from
       // different states. Runs only when the model has written properties.
-      if (!this.agent && (oracle.checker.active().some((p) => p.kind !== "invariant") || oracle.pendingDeclared().length) && !stopped()) {
+      if (!this.agent && !config.planOnly && (oracle.checker.active().some((p) => p.kind !== "invariant") || oracle.pendingDeclared().length) && !stopped()) {
         this.emit({ type: "phase.changed", phase: "exercise" });
         const ex = await runExercise({
           target: checked,
           graph: this.graph,
           steps: this.steps,
           oracle,
-          deadlineAt: phaseEnd(0.60),
+          deadlineAt: phaseEnd(0.48),
           shouldStop: () => stopped() || this.count >= Math.ceil(config.budgets.steps * 0.72),
           emit: (e) => this.emit(e),
           log: (m) => this.log(m),
@@ -312,7 +399,7 @@ export class Engine {
       }
 
       // Chaos: hostile variations on the screens found (PRD 9.7).
-      if (config.modes.includes("chaos") && !stopped()) {
+      if (config.modes.includes("chaos") && !config.planOnly && !stopped()) {
         this.emit({ type: "phase.changed", phase: "chaos" });
         const chaos = await runChaos({
           graph: this.graph,
@@ -324,7 +411,8 @@ export class Engine {
           log: (m) => this.log(m),
           elapsed: () => Date.now() - this.startedAt,
           beginTrail: () => this.steps.beginTrail(),
-          deadlineAt: phaseEnd(0.70),
+          // Soak needs its repetitions to see drift (PRD 9.10): chaos leaves it a fixed window.
+          deadlineAt: phaseEnd(config.modes.includes("soak") ? 0.60 : 0.70),
           shouldStop: () => stopped() || (config.modes.includes("soak") && this.count >= Math.ceil(config.budgets.steps * 0.83)),
           recordStep: (obs, action, surfaceId) =>
             this.steps.add({
@@ -345,7 +433,7 @@ export class Engine {
 
       // Soak: repeat loops and look for drift (PRD 9.8).
       let soakLoops: import("./soak.js").Loop[] = [];
-      if (config.modes.includes("soak") && !stopped()) {
+      if (config.modes.includes("soak") && !config.planOnly && !stopped()) {
         this.emit({ type: "phase.changed", phase: "soak" });
         const soak = await runSoak({
           graph: this.graph,
@@ -357,7 +445,7 @@ export class Engine {
           emit: (e) => this.emit(e),
           log: (m) => this.log(m),
           elapsed: () => Date.now() - this.startedAt,
-          deadlineAt: phaseEnd(0.76),
+          deadlineAt: phaseEnd(0.74),
           shouldStop: stopped,
         });
         soakLoops = soak.loopList;
@@ -383,13 +471,27 @@ export class Engine {
 
       // Design review of the main pages (autonomous runs; in agent sessions the agent asks).
       const designPages = config.designPages ?? 3;
-      if (!this.agent && designPages > 0 && canReviewDesign(this.target) && !stopped() && Date.now() < end - 60_000) {
+      // The last 20% of the time belongs to triage and verification (PRD 9.10).
+      const designEnd = phaseEnd(0.78);
+      // Cross-screen drift first: one narrow question per near-duplicate component (PRD §15.6).
+      if (this.learner) {
+        if (!config.planOnly && !this.stopRequested && Date.now() < designEnd) {
+          await this.learner.judge(this.brain, this.design, { deadlineAt: this.agent ? end - 30_000 : designEnd, emit: (e) => this.emit(e) });
+        }
+        const system = this.learner.write();
+        const asked = system.drift.filter((d) => d.status !== "candidate").length;
+        this.log(`Design system: ${system.variants.length} component variant(s) on ${system.screens} screen(s); ${system.drift.length} near-duplicate(s)${asked ? ` (${system.drift.filter((d) => d.status === "drift").length} judged drift)` : ""}; DESIGN.md written to the run folder`);
+        this.emit({ type: "design.system", variants: system.variants.length, drift: system.drift.length, screens: system.screens });
+      }
+      if (!this.agent && !config.planOnly && designPages > 0 && canReviewDesign(this.target) && !stopped() && Date.now() < designEnd - 15_000) {
         this.emit({ type: "phase.changed", phase: "design" });
-        await this.reviewMainPages(designPages, end - 45_000, stopped);
+        await this.reviewMainPages(designPages, designEnd, stopped);
       }
 
       // Findings pipeline: triage, dedupe, reproduce, verify (PRD 12).
-      if (this.signals.length) {
+      if (config.planOnly) {
+        this.log(`Understand only: ${this.signals.length} signal(s) seen while mapping, not triaged. Answer the plan's questions, then run.`);
+      } else if (this.signals.length) {
         this.emit({ type: "phase.changed", phase: "triage" });
         findings = await runFindingsPipeline({
           store: this.store,
@@ -410,6 +512,22 @@ export class Engine {
         this.log(`Findings: ${findings.length} (${findings.filter((f) => f.status === "confirmed").length} confirmed by reproduction)`);
       } else {
         this.log("No signals raised, so there is nothing to triage.");
+      }
+      // The agent brief (PRD §12.1): suspect files and a labelled hypothesis for each finding.
+      if (findings.length) {
+        try {
+          attachBriefs(findings, { projectRoot, steps: this.steps, signals: this.signals });
+        } catch (err) {
+          this.log(`Could not look for suspect files: ${err instanceof Error ? err.message : String(err)}`, "warn");
+        }
+      }
+      if (planRan) {
+        const result = resolvePlanResult({ plan, reused: planReused, graph: this.graph, steps: this.steps, findings, scenarios: scenarioOutcomes });
+        fs.writeFileSync(path.join(this.store.root, "plan-result.json"), JSON.stringify(result, null, 2) + "\n");
+        this.emit({ type: "plan.result", result });
+        for (const f of result.features) {
+          this.log(`Feature ${f.name}: ${f.status}${f.blockedBy ? ` (by ${f.blockedBy.join(", ")})` : ""}, ${f.coverage.tried}/${f.coverage.seen} controls tried, ${f.scenarios.filter((s) => s.ended === "done").length}/${f.scenarios.length} scenarios done, ${f.findings.length} finding(s)`, f.status === "ok" ? "info" : "warn");
+        }
       }
       const task = summarizeRunTask({
         findings: findings.length, confirmed: findings.filter(f => f.status === "confirmed").length,

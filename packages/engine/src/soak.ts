@@ -6,7 +6,7 @@
 
 import { recordAction } from "./record-action.js";
 import { randomUUID } from "node:crypto";
-import type { Signal, Surface, Target } from "@gremlin/core";
+import type { Action, Signal, Surface, Target } from "@gremlin/core";
 import type { StateGraph } from "./graph.js";
 import type { StepLog } from "./steps.js";
 
@@ -143,7 +143,10 @@ export function findLoops(graph: StateGraph, maxLoops: number): Loop[] {
     if (labels.includes("Reload") || labels.includes("external")) s -= 100;
     return s;
   };
-  loops.sort((a, b) => score(b) - score(a));
+  // On a tie, the loop whose screen is fewest steps from the start: a long path is more
+  // likely to need state a replay does not rebuild (a filtered list, a filled form).
+  const reach = (loop: Loop) => graph.pathTo(loop.surfaceId)?.length ?? Infinity;
+  loops.sort((a, b) => score(b) - score(a) || reach(a) - reach(b) || a.length - b.length);
   return loops.slice(0, maxLoops);
 }
 
@@ -170,14 +173,36 @@ export async function runSoak(opts: SoakOptions): Promise<SoakResult> {
     const path = graph.pathTo(loop.surfaceId);
     if (!path) continue;
     await target.reset();
-    for (const edge of path) {
-      if (stopped()) break;
-      if (edge.action) await recordAction(opts, edge.action, edge.from);
-    }
+    // Opening the loop's screen by its URL is one step where the path may be several;
+    // kept only when it gives the same screen.
+    const url = graph.node(loop.surfaceId)?.url;
     let current: Surface = await target.observe();
+    if (url && path.length > 1 && current.id !== loop.surfaceId) {
+      const open: Action = { id: `soak-open-${loop.surfaceId}`, kind: "navigate", label: "Open the loop's screen", risk: "safe", payload: { key: "goto", url } };
+      await recordAction(opts, open, current.id);
+      current = await target.observe();
+      if (current.id !== loop.surfaceId) await target.reset();
+    }
     if (current.id !== loop.surfaceId) {
-      opts.log(`Soak: could not reach ${loop.surfaceId} for ${loop.id}; skipping`);
-      continue;
+      for (const edge of path) {
+        if (stopped()) break;
+        if (edge.action) await recordAction(opts, edge.action, edge.from);
+      }
+      current = await target.observe();
+    }
+    if (current.id !== loop.surfaceId) {
+      // The loop's own screen needs state a replay did not rebuild (a filtered list). A loop
+      // that opens and closes something works from any screen that offers its first control
+      // (the same "View details" on the unfiltered list), so run it from here; its
+      // reproduction then starts from this screen.
+      const first = loop.actions[0] as Action | undefined;
+      const offered = first ? (await target.actions(current)).some((a) => a.id === first.id) : false;
+      if (!offered) {
+        opts.log(`Soak: could not reach ${loop.surfaceId} for ${loop.id}; skipping`);
+        continue;
+      }
+      opts.log(`Soak: could not reach ${loop.surfaceId} for ${loop.id}; running it from ${current.id}, which offers the same controls`);
+      loop.surfaceId = current.id;
     }
 
     const series: Record<string, number[]> = { heapMB: [], domNodes: [], listeners: [], latencyMs: [] };

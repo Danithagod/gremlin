@@ -121,6 +121,14 @@ export interface Finding {
   repro: ReproInfo | null;
   dedupeKey: string;
   verdict?: Verdict;
+  /** The plan feature whose pages hold the step that raised it (PRD §9.11) */
+  feature?: string;
+  /** Findings in features this one depends on, broken in the same run: a likely cause */
+  mayBeCausedBy?: string[];
+  /** Project files that likely hold the cause (PRD §12.1): stack frames first, then label matches */
+  suspects?: { file: string; line?: number; why: string }[];
+  /** One sentence, labelled as a guess (triage or adjudication) */
+  hypothesis?: string;
 }
 
 export interface ModelCall {
@@ -152,7 +160,7 @@ export interface Budgets {
  * "agent": a coding agent chooses every step through the MCP tools (an agent session);
  * Gremlin records, checks and verifies. The other modes pick steps themselves.
  */
-export type ModeName = "explore" | "chaos" | "soak" | "mission" | "agent";
+export type ModeName = "explore" | "chaos" | "soak" | "mission" | "agent" | "plan";
 
 export interface RunConfig {
   url: string;
@@ -171,6 +179,13 @@ export interface RunConfig {
    * it off: a claim declared for a planted bug would hand the answer to the run.
    */
   declaredProperties?: boolean;
+  /**
+   * Read and write the project's gremlin.plan.json and gremlin.design.json (default true).
+   * The eval turns it off for the same reason as declared claims.
+   */
+  projectFiles?: boolean;
+  /** Understand and plan only (gremlin_plan with a URL): explore, write the plan, stop. */
+  planOnly?: boolean;
 }
 
 // ---------------------------------------------------------------------------
@@ -258,6 +273,8 @@ export interface Target {
   designFacts?(tokens: DesignTokens | null): Promise<DesignFacts>;
   designShot?(outFile: string, maxHeight?: number): Promise<boolean>;
   designCrop?(boxes: DesignBox[], label: string, outFile: string): Promise<boolean>;
+  /** The learned design system (§15.6): the styles of the components on the current screen. */
+  designComponents?(): Promise<ComponentSamples>;
   setViewport?(width: number, height: number): Promise<void>;
   /** Where the target is now (for design review and agent sessions) */
   currentUrl?(): string;
@@ -317,7 +334,9 @@ export type DesignFactKind =
   | "image-broken"
   | "text-spill"
   | "height-mismatch"
-  | "offscreen";
+  | "offscreen"
+  /** The same kind of component drawn almost like an established variant, on another page (§15.6) */
+  | "component-drift";
 
 export interface DesignBox {
   x: number;
@@ -406,4 +425,39 @@ export interface DesignIssue {
   crop: string | null;
   shot: string | null;
   verdict?: "bug" | "not-a-bug";
+  /** Cross-screen drift (§15.6): the established variant's crop and page, to compare with `crop` */
+  compare?: { crop: string | null; url: string; label: string };
+}
+
+// ---------------------------------------------------------------------------
+// The learned design system (PRD §15.6): component styles sampled on every screen.
+// ---------------------------------------------------------------------------
+
+export type ComponentKind = "button" | "input" | "select" | "link" | "h1" | "h2" | "h3" | "badge";
+
+/** The style of one component, rounded so equal-looking components compare equal. */
+export interface ComponentStyle {
+  bg: string; // "#rrggbb" or "none"
+  fg: string;
+  border: string; // "1px #rrggbb" or "none"
+  font: string; // first family, lower case
+  size: number; // px
+  weight: number;
+  radius: number; // px
+  height: number; // px
+  padX: number; // px
+}
+
+export interface ComponentSample {
+  kind: ComponentKind;
+  style: ComponentStyle;
+  text: string;
+  selector: string;
+  box: DesignBox;
+}
+
+export interface ComponentSamples {
+  url: string;
+  viewport: { width: number; height: number };
+  components: ComponentSample[];
 }

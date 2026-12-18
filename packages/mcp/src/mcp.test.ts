@@ -86,19 +86,21 @@ afterAll(() => {
 });
 
 describe("tool list", () => {
-  it("lists exactly the eighteen tools, each with input and output schemas", async () => {
+  it("lists exactly the twenty tools, each with input and output schemas", async () => {
     const { tools } = await client.listTools();
     expect(tools.map((t) => t.name).sort()).toEqual([
       "gremlin_act",
       "gremlin_declare",
       "gremlin_design",
       "gremlin_design_reference",
+      "gremlin_design_system",
       "gremlin_finding",
       "gremlin_findings",
       "gremlin_finish",
       "gremlin_flag",
       "gremlin_observe",
       "gremlin_open",
+      "gremlin_plan",
       "gremlin_replay",
       "gremlin_report",
       "gremlin_run",
@@ -284,6 +286,11 @@ describe("the loop", () => {
     expect((d.steps as string[]).length).toBeGreaterThan(0);
     expect(path.isAbsolute(String(d.reproScript))).toBe(true);
     expect(fs.existsSync(String(d.reproScript))).toBe(true);
+    // The brief (PRD §12.1): how to check a fix always; hypothesis and suspects are labelled guesses.
+    expect(String((d.check as { tool: string }).tool)).toContain(`gremlin_replay {runId: "${runId}"`);
+    expect(Array.isArray(d.suspects)).toBe(true);
+    for (const s of d.suspects as { file: string }[]) expect(path.isAbsolute(s.file)).toBe(true);
+    expect(detail.content[0]!.type === "text" && detail.content[0]!.text).toContain("Check a fix:");
 
     const replay = await call(client, "gremlin_replay", { runId, findingId: id });
     expect(replay.isError).toBeFalsy();

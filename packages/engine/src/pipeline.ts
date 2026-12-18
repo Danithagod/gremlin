@@ -107,7 +107,12 @@ export async function runFindingsPipeline(opts: PipelineOptions): Promise<Findin
       cluster.signals.find((s) => s.detector === "agent.flagged") ??
       cluster.signals.find((s) => statefulDetectors.has(s.detector) && !s.stepId.startsWith("st_")) ??
       cluster.signals.find(s => s.detector === "perf.slow-interaction") ??
-      cluster.signals.reduce((best,s) => s.weight > best.weight ? s : best);
+      // Among the heaviest, the one with the shortest trail: fewer steps replay more reliably
+      // (a dialog opened from the full list, not from a search that filters the list).
+      cluster.signals.reduce((best, s) =>
+        s.weight > best.weight + 0.01 ||
+        (Math.abs(s.weight - best.weight) <= 0.01 && steps.trailTo(s.stepId).length < steps.trailTo(best.stepId).length)
+          ? s : best);
     const offendingStep = steps.get(offending.stepId);
     const soakLoopId = (offending.data as { loop?: string } | null)?.loop;
     const soakLoopForTrail = offending.detector.startsWith("soak.")
@@ -362,6 +367,8 @@ export async function runFindingsPipeline(opts: PipelineOptions): Promise<Findin
   // other's state and turn real findings into "flaky" ones. The rest run three at a time.
   const wroteToServer = (f: Finding) =>
     f.stepIds.slice(0, 1).some((id) => steps.trailTo(id).some((s) => s.writes.some((w) => w.status >= 200 && w.status < 300)));
+  // Strongest first (PRD 9.10): when time runs out, the findings left unverified are the weakest.
+  toVerify.sort((a, b) => SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity] || b.confidence - a.confidence);
   const serial = toVerify.filter(wroteToServer);
   const parallel = toVerify.filter((f) => !wroteToServer(f));
   if (toVerify.length) opts.emit({ type: "phase.changed", phase: "verify" });

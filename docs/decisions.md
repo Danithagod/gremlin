@@ -1555,3 +1555,134 @@ finding" fails in about half of full-suite runs and passes alone: its 1-minute r
 verification with no time left ("reproduced 0 of 0"), the same findings as passing runs,
 and the same happened in runs before this change (load, not this feature). Code-only shop
 eval: 6/14, same misses as before.
+
+## 18 Dec 2026: understand, ask, plan; the learned design system; the agent brief (agreed with Danish)
+
+Research (reports/, not committed) and the audit of the shop eval agreed on two things.
+None of the 8 missed shop bugs was a detector problem: 4 were never tried (B01 lamp never
+opened, B02 quantity, B03 Apply coupon, B09 back after ordering), 1 was cut short by time
+(B04, 11 of 12 soak loops) and 3 were found but not confirmed for lack of verify time or the
+wrong replay step (B07, B08, B11). And models judge design reliably only when code measures
+and the model answers a narrow question about what code picked out. Danish asked for a human
+in the loop: understand the app first, ask questions, write the answers down, plan feature
+sets and their dependencies, then test in that order. Agreed design:
+
+1. **Understand, ask, plan** (PRD §9.11). After explore has mapped the app, one model call
+   (`plan-app`, new `plan` budget share) writes what the app is for, its feature sets (pages,
+   what each depends on, up to 4 scenarios each: happy, edge, hostile) and up to 5 questions,
+   each with a default answer. The plan is saved in the project as `gremlin.plan.json` and
+   reused by later runs (the same plan every time) until the agent asks to plan again.
+2. **Who answers**: the coding agent first (it has the source and the user's intent), through
+   `gremlin_plan`; it passes on to the developer only what it cannot answer. A run never
+   waits: unanswered questions take their default. An answer "yes" to a question that carries
+   a claim adds that claim to `gremlin.properties.json` (declared, checked every run).
+   `gremlin_plan` with a URL runs a short understand-only pass (explore + plan) so the
+   questions come before any testing.
+3. **Test in order**: features in dependency order. Per feature, a coverage pass (code) tries
+   each control on the feature's screens that no phase has tried yet, then its scenarios run
+   through the mission loop. Mission mode now takes its journeys from the plan.
+4. **Dependency grouping**: each finding is tagged with its feature. A feature with a
+   confirmed finding is broken; a feature that depends on it, and whose scenarios failed or
+   whose screens were not reached, is reported as blocked by it, not as separate bugs. The run
+   writes `plan-result.json`: per feature, coverage (controls tried / seen), scenario outcomes,
+   findings, status.
+5. **The learned design system** (PRD §15.6). On every new screen any phase reaches (dialogs,
+   a filled cart, the confirmation), code samples the styles of its components (buttons,
+   inputs, links, headings, badges). Across screens, the same kind of component is grouped by
+   its style; a style seen on two or more pages (or three or more times) is an established
+   variant; a style seen once that differs from an established variant in at most two small
+   ways (colour within a few ΔE, a 1-4 px size, radius or padding) is a drift candidate. The
+   model gets one narrow question per candidate, with the two crops side by side: intended
+   variant or drift. Drift becomes a design issue citing the measured differences. The system
+   is written to `.gremlin/design-system.json` and a `DESIGN.md` draft; `gremlin_design_system`
+   returns it and can accept it into the project (`gremlin.design.json` plus `DESIGN.md`),
+   after which it is the design reference and its variants are expected.
+6. **The agent brief** (PRD §12.1). `gremlin_finding` leads with a fixed brief: the claim
+   (expected / actual), the feature, suspect source files (stack frames of the error, or
+   project files containing the control's label), a hypothesis labelled as one, the check
+   command, then evidence paths. The signal data (stack, status, URL) is no longer stripped.
+   Design drift is listed by `gremlin_design_system`; a drift the team meant is accepted as an
+   intended variant with `variant: <issue id>`, which adds it to `gremlin.design.json`.
+7. **Determinism and pictures** (PRD §11.3). Checked live: the Nexus plan serves open models
+   only through its router (`auto`); a pinned model id is refused (403, "not included").
+   So the model is not pinned. Requests use temperature 0 and a fixed seed
+   (`GREMLIN_LLM_SEED`, default 7); `auto` sent a screenshot to an open vision model
+   (deepseek-v4p1-flash-1214-ultrafast), returned the same answer twice and honoured JSON
+   mode with an image. Screenshot handling no longer fails silently: a refused screenshot is
+   logged, a task that needs its picture falls back instead of asking without it, the
+   OpenCode connection says it cannot send pictures, and the design review's cache key
+   includes the picture.
+8. **Scheduling**: the last 20% of the time budget is kept for triage and verification;
+   verification goes confirmed-likely first; soak gets the loops it needs.
+
+Cut for the deadline: model ensembles and voting, fine-tuning or grounding models, Figma or
+Storybook import, pixel baselines, hover, focus and dark-mode states, deep debugging probes,
+Studio work beyond showing the plan and the design system.
+
+## 18 Dec 2026: built and measured: plan, learned design system, agent brief, scheduling
+
+What the 18 Dec decision above turned into, and what the runs showed. All runs on buggy-shop,
+5 min unless noted, from `gremlin eval`.
+
+**Learned design system: design set D added (PRD §17.3).** Six near-miss drifts, each one
+component on one page, in one stylesheet linked only with `BUGS=d`. The first clean-shop run
+listed six near-duplicates that were not bugs: buttons 2px taller than their 40px min-height
+(content, not design) and headings whose size and weight both differ (an empty state's 18/700
+beside a card's 16/600: another text style, not a slip). So, before D was planted:
+- height within 2px counts as the same; font size is near only within 2px (radius and padding
+  stay at 4px);
+- size and weight changed together is a different style, never a near-duplicate.
+Results (3 min, explore + plan):
+
+| Run | Planted drifts listed | Judged drift by the model | Near-duplicates not planted |
+|---|---|---|---|
+| `--bugs d`, model off | 6 / 6 | (none judged) | 0 |
+| `--bugs off`, model off | n/a | n/a | 0 |
+| `--bugs d`, keyed (31 calls) | 6 / 6 | 6 / 6 | 0 |
+
+Like B01-B14, set D was written after the thresholds were set, by the people who set them: a
+regression test, not a held-out measure. The model was asked one narrow question per candidate
+with the two crops; it called all six drift and invented none.
+
+**Agent brief (PRD §12.1).** Suspects come from code: stack frames mapped to project files,
+files containing the acted-on control's label, files containing the failing request's path.
+The hypothesis is one sentence per detector written by code (no model call, nothing invented);
+property findings have none. Live signals in agent sessions carry the top of the stack or the
+request. Changed from the 18 Dec text, which said the hypothesis would come from triage: a
+code-written one costs nothing and cannot name a cause the evidence does not show.
+
+**Scheduling.** Code-only runs showed where the time went:
+- coverage spent 103 replay steps to try 27 controls (a reset and a full path replay after every
+  click that left the screen). It now goes back by opening the screen's URL (one recorded step
+  that starts a fresh, short trail), replaying only when the URL gives a different screen;
+  labels tried less often anywhere go first, so header links tried on every screen wait;
+- soak got no loops (0 of 12 repetitions) when chaos ran long. Chaos now ends at 60% of the
+  time when soak is on; soak gets to 74%. With that, soak found B04 again (code-only run 2);
+- verification goes strongest first (severity, then confidence), so what time cuts off is the
+  weakest;
+- for equal-weight signals, the finding is replayed from the shortest trail (an a11y finding
+  replayed from a search that filtered the list away failed every time).
+Keyed, `plan-app` ran out of tokens (18 551 characters of reasoning in 6000 tokens) and hit the
+20 s request cap; it now has 16 000 tokens and 60 s, as a one-off call. Scenarios got 42 s and
+ran one of 26 in feature order, so checkout was never reached. Scenarios now run the main path
+through the deepest feature first (it walks every feature it depends on, with up to 20 steps),
+then edge and hostile scenarios riskiest first; explore ends at 18%, coverage at 27%,
+scenarios at 45%. 7 of 16 judge-step answers had no JSON; the direct adapter now asks for
+JSON mode (checked live on `auto`, with and without a screenshot).
+
+Code-only B-set recall moved 6/14 → 7/14 → 7/14 across these changes (B01 and B04 each found
+in one of two runs; the B items behind a filled cart need the model's scenarios).
+
+Keyed B-set runs (5 min, explore + plan + chaos + soak, Nexus `auto`) as the fixes landed:
+
+| Run (18 Dec) | Change | Model calls | Recall |
+|---|---|---|---|
+| `03-22-31` | plan stage, first keyed run | 76 | 7 / 14 |
+| `03-34-52` | scenario order, new windows, JSON mode, plan-app 16k tokens | 50 | 6 / 14 (plan call took 38 s; verification cut off) |
+| `03-42-29` | coverage while planning; replays stop at the first failure | 77 | 11 / 14 |
+| `03-48-53` | main path by risk; soak runs a loop from a screen that offers it | 66 | 12 / 14 |
+
+In the last run the main path placed an order in 8 steps, soak found B04 from an equivalent
+screen, and the misses were B03 (Apply coupon sits on a filled cart that coverage never sees)
+and B09 (chaos ran out of time before its history tactic). The 16 Dec 14/14 runs had no plan,
+design or property phases in the same 5 minutes.

@@ -80,7 +80,7 @@ export function scoreFindings(bugs: PlantedBug[], findings: Finding[]): { rows: 
  * Start a demo app on a free port and return a handle. `bugs` selects the planted sets:
  * "b" (detector set), "f" (functional set), "on" (both) or "off" (clean).
  */
-export async function startShop(port = 4399, bugs: "on" | "off" | "b" | "f" = "b", app = "buggy-shop"): Promise<{ url: string; stop: () => void }> {
+export async function startShop(port = 4399, bugs: "on" | "off" | "b" | "f" | "d" = "b", app = "buggy-shop"): Promise<{ url: string; stop: () => void }> {
   const server = spawn(process.execPath, [path.join(process.cwd(), "apps", app, "server.mjs")], {
     env: { ...process.env, PORT: String(port), BUGS: bugs },
     stdio: ["ignore", "pipe", "ignore"],
@@ -178,5 +178,61 @@ export function formatEval(report: EvalReport): string {
     lines.push("Findings that do not match a planted bug:");
     for (const u of report.unexpected) lines.push(`  ${u.id}  ${u.status.padEnd(14)} ${u.title.slice(0, 70)}`);
   }
+  return lines.join("\n");
+}
+
+/**
+ * A planted design drift (design-bugs.json): one component kind on one page, close to the style
+ * the rest of the shop uses. Scored against the learned system's drift list (decisions 18 Dec).
+ */
+export interface DesignBug {
+  id: string;
+  page: string;
+  kind: string;
+  props: string[];
+  description: string;
+}
+
+type DriftEntry = { kind: string; status: string; page: string; pages: string[]; text: string; diffs: string[]; issueId?: string };
+
+const DIFF_PREFIX: Record<string, string> = { bg: "background", fg: "text colour", border: "border", font: "font", size: "font size", weight: "weight", radius: "radius", height: "height", padX: "horizontal padding" };
+
+export interface DesignEvalRow {
+  bug: DesignBug;
+  /** Flagged as a near-duplicate by measurement (with or without the model) */
+  measured: boolean;
+  /** Judged drift by the model, so it became a design issue */
+  judged: boolean;
+  by?: string;
+}
+
+export function loadDesignBugs(file = "apps/buggy-shop/design-bugs.json"): DesignBug[] {
+  return JSON.parse(fs.readFileSync(file, "utf8")) as DesignBug[];
+}
+
+/**
+ * Recall: planted drifts the learner listed (measured) and the model judged drift (judged).
+ * Precision: of the drift the learner listed or judged, how much was planted.
+ */
+export function scoreDesign(bugs: DesignBug[], drift: DriftEntry[]): { rows: DesignEvalRow[]; unexpected: DriftEntry[] } {
+  const matches = (b: DesignBug, d: DriftEntry) =>
+    d.kind === b.kind && (d.pages ?? [d.page]).includes(b.page) && b.props.some((p) => d.diffs.some((t) => t.startsWith(DIFF_PREFIX[p] ?? p)));
+  const rows = bugs.map((bug) => {
+    const hits = drift.filter((d) => matches(bug, d));
+    const judged = hits.find((d) => d.status === "drift");
+    return { bug, measured: hits.length > 0, judged: Boolean(judged), by: judged?.issueId ?? (hits[0] ? `${hits[0].kind} "${hits[0].text}"` : undefined) };
+  });
+  const unexpected = drift.filter((d) => d.status !== "variant" && !bugs.some((b) => matches(b, d)));
+  return { rows, unexpected };
+}
+
+export function formatDesignEval(rows: DesignEvalRow[], unexpected: DriftEntry[], modelOn: boolean): string {
+  const measured = rows.filter((r) => r.measured).length;
+  const judged = rows.filter((r) => r.judged).length;
+  const lines = ["", `Design drift: ${measured} of ${rows.length} planted drifts measured${modelOn ? `, ${judged} judged drift by the model` : " (model off: none judged)"}`];
+  for (const r of rows) lines.push(`  ${r.judged ? "judged " : r.measured ? "listed " : "MISSED "}  ${r.bug.id}  ${r.bug.kind.padEnd(7)} ${r.bug.page.padEnd(10)} ${r.bug.description.slice(0, 64)}${r.by ? ` (${r.by})` : ""}`);
+  const falseDrift = unexpected.filter((d) => d.status === "drift");
+  lines.push(`Near-duplicates that were not planted: ${unexpected.length}${modelOn ? ` (${falseDrift.length} judged drift)` : ""}`);
+  for (const d of unexpected) lines.push(`  ${d.status.padEnd(7)} ${d.kind.padEnd(7)} ${d.pages.join(", ").padEnd(18)} "${d.text.slice(0, 30)}" ${d.diffs.join("; ").slice(0, 80)}`);
   return lines.join("\n");
 }

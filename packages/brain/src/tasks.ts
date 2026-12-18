@@ -296,6 +296,8 @@ export interface MissionStepInput {
   surfaceSummary: string;
   history: string[];
   actions: { id: string; label: string; kind: string; risk: string }[];
+  /** What the team said about the app (plan answers), so success is judged their way */
+  context?: string;
 }
 
 export function missionStepTask(input: MissionStepInput): BrainTask<z.infer<typeof missionStepSchema>> {
@@ -304,7 +306,7 @@ export function missionStepTask(input: MissionStepInput): BrainTask<z.infer<type
     phase: "mission",
     promptVersion: 1,
     system: "You drive a browser to complete one user journey, one action at a time. Pick exactly one action id from the list, or 'done' if the success condition is met, or 'stuck' if no action can make progress. Output JSON only.",
-    user: `${DATA_RULE}\n\nMission goal: ${input.goal}\nSuccess condition: ${input.success}\n\nCurrent screen:\n<page>\n${input.surfaceSummary}\n</page>\n\nWhat happened so far (oldest first):\n${input.history.length ? input.history.join("\n") : "(nothing yet)"}\n\nAvailable actions:\n${input.actions.map((a) => `${a.id}: [${a.kind}, ${a.risk}] ${a.label}`).join("\n") || "(none)"}\n\nChoose the single action that moves the journey toward its success condition. The actionId MUST be copied exactly from the list above (never invent one, and do not repeat an action that already failed to change the screen unless the history shows why it would work now). Reply with JSON: {"actionId":"<id>"} to perform one action, or {"actionId":"done"} if the success condition is already met, or {"actionId":"stuck","reason":"..."} if you cannot make progress.`,
+    user: `${DATA_RULE}\n\nMission goal: ${input.goal}\nSuccess condition: ${input.success}${input.context ? `\n\nWhat the team says about this app:\n${input.context}` : ""}\n\nCurrent screen:\n<page>\n${input.surfaceSummary}\n</page>\n\nWhat happened so far (oldest first):\n${input.history.length ? input.history.join("\n") : "(nothing yet)"}\n\nAvailable actions:\n${input.actions.map((a) => `${a.id}: [${a.kind}, ${a.risk}] ${a.label}`).join("\n") || "(none)"}\n\nChoose the single action that moves the journey toward its success condition. The actionId MUST be copied exactly from the list above (never invent one, and do not repeat an action that already failed to change the screen unless the history shows why it would work now). Reply with JSON: {"actionId":"<id>"} to perform one action, or {"actionId":"done"} if the success condition is already met, or {"actionId":"stuck","reason":"..."} if you cannot make progress.`,
     schema: missionStepSchema,
     // PRD v2 9.9: no code-only journey. If the model fails mid-mission the journey is
     // abandoned without a signal ("abort"), since the app did nothing wrong.

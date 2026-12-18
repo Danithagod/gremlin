@@ -8,7 +8,7 @@ const dialog = document.getElementById("product-dialog");
 const cartCount = document.getElementById("cart-count");
 
 // The bug mode must survive SPA navigation (internal links drop the query string).
-const BUG_MODES = ["on", "off", "b", "f"];
+const BUG_MODES = ["on", "off", "b", "f", "d"];
 try {
   const bugsParam = String(new URLSearchParams(location.search).get("bugs") || "").toLowerCase();
   if (BUG_MODES.includes(bugsParam)) sessionStorage.setItem("gremlin-bugs-mode", bugsParam);

@@ -13,3 +13,6 @@ export * from "./agent-session.js";
 export * from "./design-reference.js";
 export * from "./design-review.js";
 export * from "./declared.js";
+export * from "./plan.js";
+export * from "./design-system.js";
+export * from "./brief.js";

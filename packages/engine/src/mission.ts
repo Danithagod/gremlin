@@ -17,6 +17,11 @@ export interface MissionOptions {
   startSurfaceId: string;
   maxMissions: number;
   maxStepsPerMission: number;
+  /**
+   * Journeys given by the plan (PRD §9.11): run these, in order, instead of asking the model
+   * to propose some. `context` (the team's answers) goes with every step.
+   */
+  missions?: { goal: string; success: string; context?: string; maxSteps?: number }[];
   shouldStop: () => boolean;
   emit(event: Record<string, unknown> & { type: string }): void;
   log(message: string, level?: "info" | "warn" | "error"): void;
@@ -41,14 +46,19 @@ export interface MissionResult {
   steps: number;
   signals: Signal[];
   stopReason: "completed" | "stop-requested";
+  /** How each journey ended, in the order run */
+  outcomes: { goal: string; ended: MissionEnd; steps: number; signals: number; stepIds: string[] }[];
 }
 
+export type MissionEnd = "done" | "stuck" | "aborted" | "step-cap" | "stop-requested";
+
 export async function runMission(opts: MissionOptions): Promise<MissionResult> {
-  const { target, graph, brain } = opts;
+  const { graph, brain } = opts;
   const signals: Signal[] = [];
-  let steps = 0;
-  let missionsRun = 0;
-  let stopReason: MissionResult["stopReason"] = "completed";
+  const stopReason: MissionResult["stopReason"] = "completed";
+  const outcomes: MissionResult["outcomes"] = [];
+
+  if (opts.missions) return runJourneys(opts, opts.missions.slice(0, opts.maxMissions), { signals, outcomes });
 
   // 1. Give the Brain the app map and ask for realistic journeys (up to five).
   const map = graph
@@ -71,9 +81,22 @@ export async function runMission(opts: MissionOptions): Promise<MissionResult> {
   if (!missions.length) {
     // PRD v2 9.9: no hardcoded journey to fall back on.
     opts.log(`Mission: skipped, no journeys proposed (${proposed.ok ? "the model proposed none" : "model off or failed"})`, "warn");
-    return { missions: 0, steps: 0, signals, stopReason };
+    return { missions: 0, steps: 0, signals, stopReason, outcomes };
   }
   opts.log(`Mission: ${missions.length} journey(s) proposed: ${missions.map((m) => m.goal).join(" | ")}`);
+  return runJourneys(opts, missions, { signals, outcomes });
+}
+
+async function runJourneys(
+  opts: MissionOptions,
+  missions: NonNullable<MissionOptions["missions"]>,
+  acc: { signals: Signal[]; outcomes: MissionResult["outcomes"] },
+): Promise<MissionResult> {
+  const { target, graph, brain } = opts;
+  const { signals, outcomes } = acc;
+  let steps = 0;
+  let missionsRun = 0;
+  let stopReason: MissionResult["stopReason"] = "completed";
 
   for (const [missionIndex, mission] of missions.entries()) {
     if (opts.shouldStop()) {
@@ -86,9 +109,12 @@ export async function runMission(opts: MissionOptions): Promise<MissionResult> {
     const history: string[] = [];
     const failedActions = new Set<string>();
     let lastStepId = "";
-    let ended: "done" | "stuck" | "aborted" | "step-cap" | "stop-requested" = "step-cap";
+    let ended: MissionEnd = "step-cap";
+    const before = { steps, signals: signals.length };
+    const stepIds: string[] = [];
+    const cap = mission.maxSteps ?? opts.maxStepsPerMission;
 
-    for (let i = 0; i < opts.maxStepsPerMission; i++) {
+    for (let i = 0; i < cap; i++) {
       if (opts.shouldStop()) {
         stopReason = "stop-requested";
         ended = "stop-requested";
@@ -104,6 +130,7 @@ export async function runMission(opts: MissionOptions): Promise<MissionResult> {
         surfaceSummary: current.summary.slice(0, 3000),
         history,
         actions: actions.map((a) => ({ id: a.id, label: a.label, kind: a.kind, risk: a.risk })),
+        context: mission.context,
       });
       const decision = await brain.run(stepTask);
       if (opts.shouldStop()) { ended = "stop-requested"; break; }
@@ -156,6 +183,7 @@ export async function runMission(opts: MissionOptions): Promise<MissionResult> {
       });
       const obs: Observation = await target.perform(action, stepId);
       steps++;
+      stepIds.push(stepId);
       if (obs.signals.length) {
         signals.push(...obs.signals);
         opts.log(
@@ -203,13 +231,14 @@ export async function runMission(opts: MissionOptions): Promise<MissionResult> {
       opts.log(`Mission ${missionIndex + 1}: stopped after ${history.length} step(s) (phase time or stop request) — ${mission.goal}`, "warn");
     }
     if (ended === "step-cap") {
-      opts.log(`Mission ${missionIndex + 1}: hit the ${opts.maxStepsPerMission}-step cap — ${mission.goal}`, "warn");
+      opts.log(`Mission ${missionIndex + 1}: hit the ${cap}-step cap — ${mission.goal}`, "warn");
     }
     missionsRun++;
+    outcomes.push({ goal: mission.goal, ended, steps: steps - before.steps, signals: signals.length - before.signals, stepIds });
     if (stopReason === "stop-requested") break;
   }
 
-  return { missions: missionsRun, steps, signals, stopReason };
+  return { missions: missionsRun, steps, signals, stopReason, outcomes };
 }
 
 function urlOf(surface: Surface): string {

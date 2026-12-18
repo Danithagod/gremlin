@@ -99,6 +99,8 @@ export function designReviewTask(input: DesignReviewInput): BrainTask<DesignRevi
       `"intentional":[{"factId","reason"}],"opinions":[{"title","why"}]}`,
     schema: designReviewSchema,
     images: [...(input.shot ? [input.shot] : []), ...input.referenceImages.slice(0, 2)],
+    // Opinions come from the picture: a screen that looks different must be looked at again.
+    imagesInKey: true,
     fallback: () => ({
       // Without a usable answer: every measured fact stands as its own issue, nothing is judged intentional.
       issues: facts.facts.map((f) => ({
@@ -111,5 +113,56 @@ export function designReviewTask(input: DesignReviewInput): BrainTask<DesignRevi
       intentional: [],
       opinions: [],
     }),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// component-drift (PRD §15.6): one narrow question about one near-duplicate component
+// ---------------------------------------------------------------------------
+
+const verdict = z.preprocess((v) => (typeof v === "string" ? v.toLowerCase().trim() : v), z.enum(["drift", "variant", "unsure"]).catch("unsure"));
+
+export const componentDriftSchema = z.object({
+  verdict,
+  title: z.string().max(160).optional().default(""),
+  reason: z.string().max(400).optional().default(""),
+  fix: z.string().max(300).optional().default(""),
+});
+
+export interface ComponentDriftInput {
+  kind: string;
+  /** The established variant: where it appears and how often */
+  established: { pages: string[]; count: number; text: string; style: string };
+  candidate: { page: string; count: number; text: string; style: string };
+  /** Measured differences, e.g. "background #2563eb (established #2463eb, ΔE 0.6)" */
+  differences: string[];
+  images: { mime: "image/png"; base64: string }[];
+}
+
+export function componentDriftTask(input: ComponentDriftInput): BrainTask<z.infer<typeof componentDriftSchema>> {
+  const pictures = input.images.length === 2
+    ? "The first image shows the established component, the second the candidate (each outlined in the page)."
+    : "No pictures could be taken; judge from the measurements.";
+  return {
+    name: "component-drift",
+    phase: "design",
+    promptVersion: 1,
+    maxTokens: 1200,
+    system:
+      "You are a senior product designer checking that an app draws the same component the same way on every screen. " +
+      "Code found a component that is almost, but not exactly, like a style the app uses elsewhere. Decide one thing: is it drift " +
+      "(the same component drawn slightly wrong: an off-by-a-few-pixels size, a near-miss colour, a different font) or an intended variant " +
+      "(a different role, such as a destructive, secondary, small or selected version, where the difference carries meaning)? " +
+      "If you cannot tell from the pictures and numbers, say unsure. Output JSON only.",
+    user:
+      `${DATA_RULE}\n\nComponent kind: ${input.kind}\n${pictures}\n\n` +
+      `Established style, used ${input.established.count} time(s) on ${input.established.pages.length} page(s) (${input.established.pages.slice(0, 5).join(", ")}):\n<page>\n${input.established.text}\n</page>\n${input.established.style}\n\n` +
+      `Candidate, used ${input.candidate.count} time(s) on ${input.candidate.page}:\n<page>\n${input.candidate.text}\n</page>\n${input.candidate.style}\n\n` +
+      `Measured differences:\n${input.differences.map((d) => `- ${d}`).join("\n")}\n\n` +
+      `Reply with JSON: {"verdict":"drift|variant|unsure","title":"what a designer would say, sentence case","reason":"one or two sentences","fix":"the concrete change, with the value to use"}`,
+    schema: componentDriftSchema,
+    images: input.images,
+    imagesInKey: true,
+    fallback: () => ({ verdict: "unsure" as const, title: "", reason: "", fix: "" }),
   };
 }

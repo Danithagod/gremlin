@@ -1,7 +1,8 @@
 // buggy-shop ("Larch & Co."): a small shop app with deliberately planted bugs (PRD 17).
 // One command: node server.mjs   (state resets on restart)
-// Bug sets: B (detector bugs, bugs.json) and F (functional bugs, functional.json).
-// ?bugs=off or BUGS=off turns all off; ?bugs=b / ?bugs=f keeps only that set; default is all on.
+// Bug sets: B (detector bugs, bugs.json), F (functional bugs, functional.json) and D (design
+// drift, design-bugs.json: one stylesheet, linked only with BUGS=d; B and F are then off).
+// ?bugs=off or BUGS=off turns all off; ?bugs=b / ?bugs=f keeps only that set; default is B and F on.
 import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
@@ -10,7 +11,7 @@ import { fileURLToPath } from "node:url";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(__dirname, "public");
 const PORT = Number(process.env.PORT || 4319);
-const BUG_MODES = new Set(["on", "off", "b", "f"]);
+const BUG_MODES = new Set(["on", "off", "b", "f", "d"]);
 const envMode = String(process.env.BUGS || "").toLowerCase();
 const BUGS_ENV_MODE = BUG_MODES.has(envMode) && envMode !== "on" ? envMode : null;
 
@@ -218,7 +219,9 @@ const server = http.createServer(async (req, res) => {
 
   if (BUGS_ENV_MODE && (shellRoutesForClean.has(p) || p === "/index.html")) {
     res.writeHead(200, { "content-type": MIME[".html"] });
-    res.end(fs.readFileSync(path.join(PUBLIC, "index.html"), "utf8").replace("<head>", `<head><meta name="bugs" content="${BUGS_ENV_MODE}">`));
+    let shell = fs.readFileSync(path.join(PUBLIC, "index.html"), "utf8").replace("<head>", `<head><meta name="bugs" content="${BUGS_ENV_MODE}">`);
+    if (BUGS_ENV_MODE === "d") shell = shell.replace('<link rel="stylesheet" href="/styles.css" />', '<link rel="stylesheet" href="/styles.css" />\n    <link rel="stylesheet" href="/design-bugs.css" />');
+    res.end(shell);
     return;
   }
   if (fs.existsSync(filePath) && fs.statSync(filePath).isFile()) {

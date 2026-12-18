@@ -9,6 +9,8 @@ import { emptyBudgetState, type Brain, type BrainResult, type BrainTask, type Bu
 /** One adapter call. Kept separate from the Brain so the Brain owns budget, cache and ledger. */
 export interface ModelAdapter {
   readonly name: string;
+  /** False when the adapter cannot send pictures (OpenCode's CLI); the Brain then never claims it did. */
+  readonly vision?: boolean;
   /** Returns the raw text answer plus what the response said about the turn. */
   complete(req: {
     system: string;
@@ -59,6 +61,7 @@ export class GremlinBrain implements Brain {
   private readonly queue: (() => void)[] = [];
   private readonly cancellation = new AbortController();
   private deadlineAt = Infinity;
+  private warnedNoVision = false;
 
   constructor(opts: BrainOptions) {
     this.state = emptyBudgetState(Number.isFinite(opts.totalCalls) ? Math.max(0, Math.floor(opts.totalCalls)) : 0);
@@ -98,7 +101,9 @@ export class GremlinBrain implements Brain {
    */
   private cacheKey(task: BrainTask<unknown>): string {
     const text = `${task.name}|v${task.promptVersion}|${task.system}|${task.user}`.replace(LOCAL_ORIGIN, "http://local-app");
-    return stableHash(text);
+    const pictures = task.imagesInKey && task.images?.length
+      ? `|img:${task.images.map((img) => stableHash(img.base64)).join(",")}` : "";
+    return stableHash(text + pictures);
   }
 
   setDeadline(deadlineAt: number): void {
@@ -159,14 +164,22 @@ export class GremlinBrain implements Brain {
     let previous: ModelCall | undefined;
     let maxTokens = task.maxTokens ?? 3000;
     let truncated = false;
-    // If a request with screenshots fails (a model behind the router may not take images),
-    // the second attempt goes without them.
+    // If a request with screenshots is refused (a model behind the router may not take images),
+    // the second attempt goes without them and says so; a task that needs them falls back.
     let images = task.images?.length ? task.images : undefined;
+    if (images && this.adapter.vision === false) {
+      if (task.imagesRequired) return fallback({ ...newCall(), error: "this model connection cannot send screenshots" });
+      if (!this.warnedNoVision) {
+        this.warnedNoVision = true;
+        this.log("warn", `The ${this.adapter.name} connection cannot send screenshots; the model judges from the page text only.`);
+      }
+      images = undefined;
+    }
     for (let i = 0; i < 2; i++) {
       await this.acquire();
       try {
         const t0 = Date.now();
-        const timeoutMs = Math.min(20_000, Math.min(this.deadlineAt, task.deadlineAt ?? Infinity) - t0);
+        const timeoutMs = Math.min(task.timeoutMs ?? 20_000, Math.min(this.deadlineAt, task.deadlineAt ?? Infinity) - t0);
         // Reserve synchronously before *each* outbound call, including the repair attempt.
         if (timeoutMs <= 0 || !this.reserve(task.phase)) {
           return fallback(previous ?? { ...newCall(), error: timeoutMs <= 0 ? "deadline reached" : "budget spent" });
@@ -217,7 +230,14 @@ export class GremlinBrain implements Brain {
           const message = err instanceof Error ? err.message : String(err);
           call.error = /^HTTP \d{3}/.exec(message)?.[0] ?? "Model request failed";
           call.vision = Boolean(images);
-          if (images && /^HTTP 4\d\d/.test(message) && !/429/.test(message)) images = undefined;
+          if (images && /^HTTP 4\d\d/.test(message) && !/429/.test(message)) {
+            if (task.imagesRequired) {
+              this.log("warn", `The model refused the screenshot for ${task.name} (${call.error}); this task needs it, so it is skipped.`);
+              return fallback(call);
+            }
+            this.log("warn", `The model refused the screenshot for ${task.name} (${call.error}); asking once more without it.`);
+            images = undefined;
+          }
           if (this.state.off) {
             call.error = "Model request cancelled";
             return fallback(call);

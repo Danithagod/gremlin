@@ -12,6 +12,8 @@ import {
   Engine, defaultBudgets, addIgnoreRules, writeReport, AgentCommandError, type AgentCommand,
   readProjectConfig, writeDesignConfig, loadDesignReference, suggestTokenFiles, type DesignConfig,
   loadDeclared, declareClaim, removeClaim, PROPERTIES_FILE, type DeclaredClaim, type DeclaredFile, type DeclaredOutcome,
+  loadPlan, answerQuestions, replan, PLAN_FILE, type Plan, type PlanResult,
+  acceptSystem, acceptVariant, loadAccepted, DESIGN_SYSTEM_FILE, DESIGN_MD, type LearnedSystem,
 } from "@gremlin/engine";
 import { createWebTarget, verifyRepro } from "@gremlin/target-web";
 
@@ -232,6 +234,8 @@ export class RunManager {
     allowDestructive?: boolean;
     headed?: boolean;
     authFile?: string;
+    /** Explore and plan only (gremlin_plan with a URL) */
+    planOnly?: boolean;
   }): Promise<RunSummary> {
     if (!this.modelAvailable()) throw new NoModelError();
     const busy = [...this.live.values()].find((r) => !isFinalRunState(r.summary.state));
@@ -241,8 +245,9 @@ export class RunManager {
     const agent = input.modes?.includes("agent") ?? false;
     const config: RunConfig = {
       url: input.url,
-      // Same default as the CLI (PRD 15.1): explore, chaos and soak; mission is opt-in.
-      modes: agent ? ["agent"] : input.modes?.length ? input.modes : ["explore", "chaos", "soak"],
+      // Same default as the CLI (PRD 15.1): explore, plan, chaos and soak; mission is opt-in.
+      // Understand only (gremlin_plan with a URL): explore and plan, nothing else.
+      modes: agent ? ["agent"] : input.planOnly ? ["explore", "plan"] : input.modes?.length ? input.modes : ["explore", "plan", "chaos", "soak"],
       budgets: defaultBudgets({
         steps: input.steps ?? (agent ? 1000 : 250),
         timeMs: input.timeMs ?? (agent ? 30 * 60_000 : 5 * 60_000),
@@ -253,6 +258,7 @@ export class RunManager {
       headed: input.headed ?? false,
       authFile: input.authFile,
       vision: process.env.GREMLIN_VISION !== "off",
+      ...(input.planOnly ? { planOnly: true } : {}),
     };
 
     const store = RunStore.newRun(this.baseDir);
@@ -457,6 +463,37 @@ export class RunManager {
     return readJson<{ issues: DesignIssue[] }>(path.join(this.runsDir(), runId, "design.json"))?.issues ?? [];
   }
 
+  /**
+   * A run's learned design system (PRD §15.6), with its DESIGN.md text; without a run, the
+   * latest one learned. Also whether the project has accepted a system.
+   */
+  designSystem(runId?: string): { runId: string | null; system: LearnedSystem | null; markdown: string; runDir: string | null; accepted: boolean } {
+    const id = runId ?? this.listRuns().find((r) => fs.existsSync(path.join(this.runsDir(), r.runId, "design-system.json")))?.runId ?? null;
+    const accepted = Boolean(loadAccepted(this.projectRoot()));
+    if (!id || !isRunId(id)) return { runId: null, system: null, markdown: "", runDir: null, accepted };
+    const runDir = path.join(this.runsDir(), id);
+    const system = readJson<LearnedSystem>(path.join(runDir, "design-system.json"));
+    let markdown = "";
+    try {
+      markdown = fs.readFileSync(path.join(runDir, DESIGN_MD), "utf8");
+    } catch { /* none */ }
+    return { runId: id, system, markdown, runDir, accepted };
+  }
+
+  /** Accept a run's learned system into the project (gremlin.design.json and DESIGN.md). */
+  acceptDesignSystem(runId?: string): { files: string[]; runId: string } | null {
+    const got = this.designSystem(runId);
+    if (!got.system || !got.runId || !got.runDir) return null;
+    const cropBase = path.relative(this.projectRoot(), got.runDir).replace(/\\/g, "/") + "/";
+    return { ...acceptSystem(this.projectRoot(), got.system, cropBase), runId: got.runId };
+  }
+
+  /** Accept one drift issue of a run as an intended variant. */
+  acceptDesignVariant(runId: string, issueId: string): boolean {
+    const got = this.designSystem(runId);
+    return got.system ? acceptVariant(this.projectRoot(), got.system, issueId) : false;
+  }
+
   /** The project folder: the one that holds .gremlin */
   projectRoot(): string {
     return path.dirname(this.baseDir);
@@ -494,6 +531,27 @@ export class RunManager {
 
   removeDeclared(id: string): boolean {
     return removeClaim(this.projectRoot(), id);
+  }
+
+  /** The project's plan (gremlin.plan.json), or null before the first plan. */
+  plan(): { plan: Plan | null; errors: string[]; file: string } {
+    return { ...loadPlan(this.projectRoot()), file: PLAN_FILE };
+  }
+
+  /** Record answers to the plan's questions; a yes to a question with a claim declares it. */
+  answerPlan(answers: { id: string; answer: string }[]): { plan: Plan; declared: string[]; unknown: string[]; file: string } {
+    return { ...answerQuestions(this.projectRoot(), answers), file: PLAN_FILE };
+  }
+
+  /** Plan again on the next run, keeping the answers. */
+  replan(): Plan | null {
+    return replan(this.projectRoot());
+  }
+
+  /** Per-feature results of a run that planned (null when it did not). */
+  planResult(runId: string): PlanResult | null {
+    if (!isRunId(runId)) return null;
+    return readJson<PlanResult>(path.join(this.runsDir(), runId, "plan-result.json"));
   }
 
   /** What became of each declared claim in a run (null when the run had none). */

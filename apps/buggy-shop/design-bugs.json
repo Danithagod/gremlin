@@ -1,0 +1,8 @@
+[
+  { "id": "D1", "page": "/checkout", "kind": "button", "props": ["bg"], "description": "The checkout's 'Place order' button is a slightly different green from every other primary button" },
+  { "id": "D2", "page": "/contact", "kind": "button", "props": ["radius"], "description": "The contact form's 'Send message' button has 5px corners where every other button has 8px" },
+  { "id": "D3", "page": "/about", "kind": "button", "props": ["weight"], "description": "The about page's 'Browse products' button is set in weight 500 where every other button is 600" },
+  { "id": "D4", "page": "/contact", "kind": "input", "props": ["border"], "description": "The contact form's fields have a slightly darker border than every other field" },
+  { "id": "D5", "page": "/about", "kind": "h1", "props": ["size"], "description": "The about page's title is 28px where every other page title is 30px" },
+  { "id": "D6", "page": "/checkout", "kind": "h2", "props": ["fg"], "description": "The checkout form's heading is a lighter ink than every other section heading" }
+]

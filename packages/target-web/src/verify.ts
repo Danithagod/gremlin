@@ -27,6 +27,12 @@ export function parseVerification(output: string, attempts: number): VerifyResul
         Number.isInteger(unexpected) && unexpected >= 0 && expected + unexpected === attempts) {
       return { attempts, reproduced: expected, output: expected === attempts ? "" : unexpected + " replay attempts failed" };
     }
+    // Stopped at the first failed attempt (--max-failures=1): it can no longer reproduce
+    // every time, so the attempts left were skipped. Counted as run: the failure was real.
+    const stoppedEarly = Array.isArray(errors) && errors.length === 1 && /stopped early after 1 maximum allowed failure/i.test(String(errors[0]?.message ?? ""));
+    if (stoppedEarly && !flaky && unexpected === 1 && Number.isInteger(expected) && Number.isInteger(skipped) && expected + unexpected + skipped === attempts) {
+      return { attempts, reproduced: expected, output: `replay attempt ${expected + 1} failed; the rest were skipped` };
+    }
   } catch { /* a partial reporter stream is inconclusive */ }
   return { attempts: 0, reproduced: 0, output: "Verification interrupted, skipped or incomplete" };
 }
@@ -47,7 +53,9 @@ export async function verifyRepro(specPath: string, attempts = 3, deadlineAt = I
   // New scripts register one test per attempt so a single worker can reuse Chromium.
   // Playwright gives each test a fresh context. Retain support for previous exports.
   const batched = fs.readFileSync(specPath, "utf8").includes("process.env.GREMLIN_REPEATS");
-  const args = [cliJs, "test", path.basename(specPath), "--workers=1", "--reporter=json"];
+  // A finding is confirmed only when every attempt reproduces it, so the first failed attempt
+  // settles it: stop there instead of waiting out the rest (a failing replay waits on timeouts).
+  const args = [cliJs, "test", path.basename(specPath), "--workers=1", "--reporter=json", "--max-failures=1"];
   if (!batched) args.push("--repeat-each", String(attempts));
   if (Number.isFinite(remaining)) args.push("--global-timeout", String(Math.max(1, remaining - 1200)));
   return new Promise((resolve) => {

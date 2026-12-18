@@ -1,0 +1,21 @@
+/* Design bug set D (design-bugs.json): near-misses of the shop's own styles, each on one page.
+   Linked into the page only when the server runs with BUGS=d. Every value here is close to the
+   style the rest of the shop uses, so each reads as a slip, not a new role. */
+
+/* D1: the checkout's "Place order" is a slightly different green from every other primary button. */
+#view:has(#checkout-form) button.primary { background: #3b5a48; border-color: #3b5a48; }
+
+/* D2: the contact form's "Send message" has 5px corners where every other button has 8px. */
+#view:has(#contact-form) button.primary { border-radius: 5px; }
+
+/* D3: the about page's "Browse products" is set in 500 where every other button is 600. */
+#view:has(.values) .btn.primary { font-weight: 500; }
+
+/* D4: the contact form's fields have a slightly darker border than every other field. */
+#contact-form input, #contact-form textarea { border-color: #c4bcae; }
+
+/* D5: the about page's title is 28px where every other page title is 30px. */
+#view:has(.values) h1 { font-size: 28px; }
+
+/* D6: the checkout form's heading is a lighter ink than every other section heading. */
+#checkout-form h2 { color: #35322c; }
