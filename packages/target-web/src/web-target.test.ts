@@ -356,3 +356,29 @@ it("clicks a control inside a shadow tree, which is not covered by its own host"
     server.close();
   }
 }, 30_000);
+
+it("records which fields an unvalidated form submitted, and how each was invalid", async () => {
+  const { SETTLE_INIT_SCRIPT } = await import("./settle.js");
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage();
+    await page.addInitScript({ content: SETTLE_INIT_SCRIPT });
+    const html = `<form novalidate onsubmit="event.preventDefault()">
+      <label for="n">Full name</label><input id="n" required>
+      <label>Email <input type="email" name="email"></label>
+      <input type="number" name="qty" min="1" value="1">
+      <button>Send</button></form>`;
+    await page.goto("data:text/html," + encodeURIComponent(html));
+    await page.evaluate(() => (window as unknown as { __gremlinResetStep(): void }).__gremlinResetStep());
+    await page.fill("input[type=email]", "not-an-email");
+    await page.click("button");
+    const state = await page.evaluate(() => (window as unknown as { __gremlinSettleState(): { invalidSubmit: boolean; invalidFields: unknown[] } }).__gremlinSettleState());
+    expect(state.invalidSubmit).toBe(true);
+    expect(state.invalidFields).toEqual([
+      { field: "Full name", reason: "empty" },
+      { field: "Email", reason: "wrong format" },
+    ]);
+  } finally {
+    await browser.close();
+  }
+}, 15_000);

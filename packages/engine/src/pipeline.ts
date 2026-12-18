@@ -365,8 +365,11 @@ export async function runFindingsPipeline(opts: PipelineOptions): Promise<Findin
   // Findings whose trail wrote to the server are verified one at a time: replays running in
   // parallel against shared server state (a global cart, stock, counters) corrupt each
   // other's state and turn real findings into "flaky" ones. The rest run three at a time.
+  // Any write sent counts, whatever it was answered: a submit refused during the run (an empty
+  // cart) can succeed in a replay and empty the cart another replay is about to order from
+  // (seen live, 18 Dec: two real findings lost that way).
   const wroteToServer = (f: Finding) =>
-    f.stepIds.slice(0, 1).some((id) => steps.trailTo(id).some((s) => s.writes.some((w) => w.status >= 200 && w.status < 300)));
+    f.stepIds.slice(0, 1).some((id) => steps.trailTo(id).some((s) => s.writes.length > 0));
   // Strongest first (PRD 9.10): when time runs out, the findings left unverified are the weakest.
   toVerify.sort((a, b) => SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity] || b.confidence - a.confidence);
   const serial = toVerify.filter(wroteToServer);

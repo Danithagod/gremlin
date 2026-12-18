@@ -33,3 +33,11 @@ it("waits for the replayed screen and for network responses before asserting", (
   expect(slow).toContain("r.ms > 3000");
   expect(slow).toContain("waitForTimeout(50)");
 });
+
+it("replays an accepted invalid form only when the same kind of invalid value goes through", () => {
+  const malformed = script(signal("form.accepts-invalid", "invalid", { fields: [{ field: "Email", reason: "wrong format" }] }));
+  expect(malformed).toContain('for (const r of ["wrong format"])');
+  expect(malformed).toContain("metrics.invalidFields");
+  // An older signal without field details keeps the plain check.
+  expect(script(signal("form.accepts-invalid", "invalid"))).not.toContain("metrics.invalidFields");
+});

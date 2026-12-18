@@ -220,6 +220,69 @@ describe("coverage", () => {
     }
   });
 
+  it("reaches a screen whose state neither its URL nor the shortest path rebuilds by the trail that reached it", async () => {
+    const g = new StateGraph();
+    g.addNode({ id: "s1", fingerprint: "a", summary: "", payload: {} }, 0, "http://app.test/");
+    g.addNode({ id: "s2", fingerprint: "b", summary: "", payload: {} }, 1, "http://app.test/cart");
+    g.addEdge({ from: "s1", to: "s2", actionId: "go-cart", actionLabel: 'Click "Cart"', stepId: "st_1", action: act("go-cart", 'Click "Cart"') });
+    let at = "s1";
+    let items = 0;
+    const performed: string[] = [];
+    const target = {
+      kind: "web",
+      reset: async () => { at = "s1"; items = 0; performed.push("reset"); },
+      perform: async (a: Action, stepId?: string): Promise<Observation> => {
+        performed.push(a.id);
+        const before = at;
+        if (a.id === "add") items++;
+        // The cart with an item is s2; an empty cart is another screen.
+        if (a.id === "go-cart" || a.kind === "navigate") at = items ? "s2" : "s9";
+        if (a.id === "coupon") at = "s2";
+        return { stepId: stepId!, before, after: at, durationMs: 1, settleMs: 1, settleCapped: false, signals: [], evidence: [] };
+      },
+      observe: async () => ({ id: at, fingerprint: at, summary: "", payload: { url: "http://app.test/cart" } }),
+      actions: async () => (at === "s2" ? [act("coupon", 'Click "Apply coupon"')] : []),
+    } as unknown as Target;
+    const cart = normalisePlan({ app: "", features: [{ id: "cart", name: "Cart", pages: ["/cart"] }] }).features[0]!;
+    await runCoverage({
+      target, graph: g, feature: cart, allowDestructive: false, tried: new Map(), deadlineAt: Date.now() + 5000,
+      shouldStop: () => false, emit() {}, log() {}, beginTrail() {}, recordStep() {},
+      recordedTrail: (id) => (id === "s2" ? [{ action: act("add", 'Click "Add to cart"'), from: "s1" }, { action: act("go-cart", 'Click "Cart"'), from: "s1" }] : null),
+    });
+    expect(performed).toEqual(["reset", "go-cart", "reset", "add", "go-cart", "coupon"]);
+  });
+
+  it("tries a screen's own controls before site chrome, and a counter label as the control it already tried", async () => {
+    const g = new StateGraph();
+    g.addNode({ id: "s1", fingerprint: "a", summary: "", payload: {} }, 0, "http://app.test/");
+    g.addNode({ id: "s2", fingerprint: "b", summary: "", payload: {} }, 1, "http://app.test/cart");
+    g.node("s1")!.controls = ['Click "Shop name"', 'Click "Cart 0"'];
+    g.node("s2")!.controls = ['Click "Shop name"', 'Click "Cart 1"', 'Click "Apply coupon"'];
+    const toCart = act("go-cart", 'Click "Cart 0"');
+    g.addEdge({ from: "s1", to: "s2", actionId: "go-cart", actionLabel: 'Click "Cart 0"', stepId: "st_1", action: toCart });
+    // In page order: the header first, as a page lists them.
+    const onCart = [act("logo", 'Click "Shop name"'), act("cart1", 'Click "Cart 1"'), act("coupon", 'Click "Apply coupon"')];
+    let at = "s1";
+    const performed: string[] = [];
+    const target = {
+      kind: "web",
+      reset: async () => { at = "s1"; performed.push("reset"); },
+      perform: async (a: Action, stepId?: string): Promise<Observation> => {
+        performed.push(a.id);
+        const before = at;
+        if (a.id === "go-cart") at = "s2";
+        return { stepId: stepId!, before, after: at, durationMs: 1, settleMs: 1, settleCapped: false, signals: [], evidence: [] };
+      },
+      observe: async () => ({ id: at, fingerprint: at, summary: "", payload: { url: at === "s1" ? "http://app.test/" : "http://app.test/cart" } }),
+      actions: async () => (at === "s2" ? onCart : []),
+    } as unknown as Target;
+    await runCoverage({
+      target, graph: g, feature: WHOLE_APP, allowDestructive: false, tried: new Map(), deadlineAt: Date.now() + 5000,
+      shouldStop: () => false, emit() {}, log() {}, beginTrail() {}, recordStep() {}, onlyScreens: new Set(["s2"]),
+    });
+    expect(performed.filter((p) => ["logo", "cart1", "coupon"].includes(p))).toEqual(["coupon", "logo", "cart1"]);
+  });
+
   it("counts same-labelled controls as distinct when different actions were tried", () => {
     const g = new StateGraph();
     const n = g.addNode({ id: "s1", fingerprint: "a", summary: "", payload: {} }, 0, "http://app.test/");

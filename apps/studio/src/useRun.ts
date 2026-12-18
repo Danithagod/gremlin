@@ -1,11 +1,15 @@
 import { useCallback, useRef, useSyncExternalStore } from "react";
-import type { BudgetView, DesignIssueView, MetricSample, FindingView, SignalView, StepView, SurfaceView } from "./types";
+import type { BudgetView, DesignIssueView, DesignSystemView, MetricSample, FindingView, PlanResultView, PlanView, SignalView, StepView, SurfaceView } from "./types";
 
 export interface RunState {
   steps: StepView[];
   signals: SignalView[];
   findings: FindingView[];
   design: DesignIssueView[];
+  /** The plan, from plan.ready; what became of it, from plan.result */
+  plan: PlanView | null;
+  planResult: PlanResultView | null;
+  designSystem: DesignSystemView | null;
   surfaces: SurfaceView[];
   phase: string;
   logs: string[];
@@ -56,6 +60,9 @@ export const EMPTY: RunState = {
   signals: [],
   findings: [],
   design: [],
+  plan: null,
+  planResult: null,
+  designSystem: null,
   surfaces: [],
   phase: "launch",
   logs: [],
@@ -358,6 +365,12 @@ export function reduce(s: RunState, evt: Record<string, unknown>): RunState {
       const d = evt.issue as DesignIssueView;
       return { ...s, design: [...s.design.filter((x) => x.id !== d.id), d] };
     }
+    case "plan.ready":
+      return { ...s, plan: evt.plan as PlanView };
+    case "plan.result":
+      return { ...s, planResult: evt.result as PlanResultView };
+    case "design.system":
+      return { ...s, designSystem: { variants: Number(evt.variants ?? 0), drift: Number(evt.drift ?? 0), screens: Number(evt.screens ?? 0) } };
     case "model.call": {
       const done = (evt.call as { id?: string } | undefined)?.id;
       if (done && s.modelActive.some((c) => c.id === done)) s = { ...s, modelActive: s.modelActive.filter((c) => c.id !== done) };

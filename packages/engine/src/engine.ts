@@ -6,7 +6,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
-import type { Budgets, Finding, RunConfig, Signal, Target } from "@gremlin/core";
+import type { Action, Budgets, Finding, RunConfig, Signal, Target } from "@gremlin/core";
 import { RunStore, redactDeep } from "@gremlin/core";
 import { summarizeRunTask, type Brain } from "@gremlin/brain";
 import { StateGraph } from "./graph.js";
@@ -283,10 +283,23 @@ export class Engine {
         void planning.then(() => { planned = true; }, () => { planned = true; });
         const tried = new Map<string, Set<string>>();
         let covered = 0;
-        const cover = async (feature: typeof WHOLE_APP, deadlineAt: number, shouldStop: () => boolean) => {
+        // The shortest recorded trail that landed on a screen, without destructive actions
+        // unless they are allowed (a trail through "Place order" is not a way to the cart).
+        const recordedTrail = (surfaceId: string) => {
+          let best: { action: Action; from: string }[] | null = null;
+          for (const s of this.steps.all()) {
+            if (s.afterSurfaceId !== surfaceId) continue;
+            const trail = this.steps.trailTo(s.stepId);
+            if (!config.allowDestructive && trail.some((t) => t.action.risk === "destructive")) continue;
+            if (trail.some((t) => t.action.kind === "navigate" && (t.action.payload as { key?: string } | null)?.key === "reload")) continue;
+            if (!best || trail.length < best.length) best = trail.map((t) => ({ action: t.action, from: t.surfaceId }));
+          }
+          return best;
+        };
+        const cover = async (feature: typeof WHOLE_APP, deadlineAt: number, shouldStop: () => boolean, onlyScreens?: Set<string>) => {
           const cov = await runCoverage({
               target: checked, graph: this.graph, feature, allowDestructive: config.allowDestructive, tried,
-              deadlineAt, shouldStop,
+              deadlineAt, shouldStop, onlyScreens, recordedTrail,
               emit: (e) => this.emit(e), log: (m, level) => this.log(m, level),
               beginTrail: () => this.steps.beginTrail(),
               recordStep: (obs, action, surfaceId) => this.steps.add({
@@ -324,7 +337,7 @@ export class Engine {
               maxStepsPerMission: Number(process.env.GREMLIN_SCENARIO_STEPS ?? 12),
               // The first is the main path through the deepest feature: room for a whole flow.
               missions: scenarios.map((s, i) => ({ goal: `${s.title}: ${s.goal}`, success: s.success, context, ...(i === 0 && s.kind === "happy" ? { maxSteps: 20 } : {}) })),
-              shouldStop: () => stopped() || Date.now() >= phaseEnd(0.45),
+              shouldStop: () => stopped() || Date.now() >= phaseEnd(0.42),
               emit: (e) => this.emit(e), log: (m, level) => this.log(m, level),
               elapsed: () => Date.now() - this.startedAt,
               beginTrail: () => this.steps.beginTrail(),
@@ -333,6 +346,21 @@ export class Engine {
             res.outcomes.forEach((o, i) => scenarioOutcomes.set(scenarios[i]!.id, { ended: o.ended, steps: o.steps }));
             this.signals.push(...res.signals);
             this.log(`Scenarios: ${res.outcomes.filter((o) => o.ended === "done").length} done, ${res.outcomes.filter((o) => o.ended === "stuck").length} stuck, ${scenarios.length - res.outcomes.length} not run (of ${scenarios.length})`);
+            // Screens the scenarios went through (a filled cart, a filled form) often need state
+            // coverage could not rebuild before: their untried controls get one try each now,
+            // reached by the scenario's own trail when nothing shorter works.
+            // Only screens the earlier coverage never got to: the home page the scenarios passed
+            // through was covered already, the filled cart was not (seen live, 18 Dec).
+            const coveredEarlier = (id: string) => this.graph.edgesFrom(id).some((e) => e.stepId?.startsWith("cv_"));
+            const reached = new Set(
+              res.outcomes.flatMap((o) => o.stepIds).map((id) => this.steps.get(id)?.afterSurfaceId)
+                .filter((id): id is string => Boolean(id) && !coveredEarlier(id!)),
+            );
+            if (reached.size && !stopped()) {
+              const before = covered;
+              await cover(WHOLE_APP, phaseEnd(0.46), stopped, reached);
+              this.log(`Coverage of ${reached.size} screen(s) the scenarios reached: tried ${covered - before} control(s)`);
+            }
           }
         }
       }

@@ -1686,3 +1686,52 @@ In the last run the main path placed an order in 8 steps, soak found B04 from an
 screen, and the misses were B03 (Apply coupon sits on a filled cart that coverage never sees)
 and B09 (chaos ran out of time before its history tactic). The 16 Dec 14/14 runs had no plan,
 design or property phases in the same 5 minutes.
+
+### 18 Dec (afternoon): stateful screens, chaos order, a main path that finishes, Studio plan view
+
+- Coverage reaches a screen whose state neither its URL nor the shortest path rebuilds (a filled
+  cart) by the recorded trail that first reached it. Trails with a destructive action (unless
+  allowed) or a reload are skipped. After the scenarios, coverage runs once more over the
+  screens they reached that coverage had not tried, until 49% of the time.
+- Chaos: history abuse runs right after double submit and prefers submits whose trail rebuilds
+  state; the invalid-email fill runs before hostile numbers. Seen live: rounds of hostile
+  numbers used up the window first.
+- The plan prompt (version 3) asks for a main path carried to its end. A feature that ends in a
+  form or a final action fills every field and completes it, and success is what the page
+  shows afterwards. Seen live: a plan whose checkout scenarios stopped at "checkout loads", so
+  no order was ever placed and B07, B08 and B09 had nothing to act on (7/14).
+- Studio has a Plan tab with features in dependency order, a status for each, controls tried,
+  scenario outcomes, linked findings, the questions with the answer or default assumed, and
+  pages reached outside any feature. It is fed by the `plan.ready` and `plan.result` events.
+  The Design tab shows the learned system's counts and puts component drift beside the
+  established component.
+
+Recall varies run to run with the plan the model writes. Keyed runs today, same code except
+as noted: 12/14 (`16-22-03`, before the chaos reorder), 7/14 (`16-29-07`, the plan above).
+Code-only (no plan): 8/14 (`16-33-48`).
+
+Two more, from the runs with plan prompt version 3 (9/14 `16-39-59`, 10/14 `16-44-45`; both
+plans now placed an order on their main path):
+
+- Replays run one at a time when their trail sent any write, answered or not. Before, only
+  successful writes counted. A finding whose "Place order" was refused during the run (empty
+  cart, 400) was replayed in parallel with the double-submit finding. In the replay its order
+  went through and emptied the shared cart the other replay was ordering from. Both real
+  findings (duplicate order, back after checkout) came out 0 of 3, and both reproduce 3 of 3
+  when replayed alone with `gremlin replay`.
+- Scenarios end at 42% instead of 45%, post-scenario coverage at 46% and the exercise at 48%.
+  Chaos gets the 3% (about 9 s in a 5 min run). Scenarios ran two or three of 27 in each run;
+  chaos steps take about 0.65 s, and double submit plus history abuse used all 27 s replaying
+  checkout trails, so the invalid-email and hostile-input tactics never ran.
+
+With both: 11/14 (`16-55-20`, B02 B03 B07) and 13/14 (`16-59-48`, B03). In the 11/14 run
+chaos's invalid email was accepted, but that signal merged with an empty-fields submit, and
+the finding was replayed from the empty one. The detector now records each invalid field and
+how it was invalid (empty, wrong format, pattern, out of range, length). The fields go in the
+message, which keys the cluster, and the replay requires the same kinds. Then 14/14
+(`17-08-48`) and 13/14 (`17-13-45`, B03); code-only 8/14 (`17-18-32`).
+
+B03 is missed when coverage spends the window after the scenarios on header controls. Coverage
+now counts labels that differ only by a number as one control ("Cart 0", "Cart 1"), and among
+equally tried controls it takes first the ones found on the fewest screens. That puts a
+page's own controls before site chrome.

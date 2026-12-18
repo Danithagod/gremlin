@@ -395,7 +395,10 @@ function RunPanel({
     };
   }, [totals, rest.findings, summary, outboundCalls, finished, failed, runId]);
   const design = useRunSelect(runId, (s) => s.design);
-  return <FindingsPanel {...rest} runId={runId} tab={tab} report={report} design={design} />;
+  const plan = useRunSelect(runId, (s) => s.plan);
+  const planResult = useRunSelect(runId, (s) => s.planResult);
+  const designSystem = useRunSelect(runId, (s) => s.designSystem);
+  return <FindingsPanel {...rest} runId={runId} tab={tab} report={report} design={design} plan={plan} planResult={planResult} designSystem={designSystem} />;
 }
 
 const emptyReport = { steps: "0", screens: 0, modelCalls: "0", elapsed: "", summaryText: "", surfaces: [], onExport: null };

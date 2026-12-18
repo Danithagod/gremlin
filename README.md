@@ -1,9 +1,12 @@
 # Gremlin
 
-An exploratory tester for web apps. Point it at a URL; it explores like a hostile, tireless
-user, records everything, and comes back with a list of findings — each with evidence and a
-Playwright script that reproduces it. You review them in a local Studio and stamp each one
-as a real bug or not.
+An exploratory tester for web apps that coding agents drive while you build. Point it at a
+URL; it maps the app, asks what it cannot know, plans the features and the scenarios most
+likely to break, then explores like a hostile, tireless user. It learns the app's design
+system from its own screens and flags components drawn slightly wrong. Every finding comes
+back with evidence, a Playwright script that reproduces it, and a brief a coding agent can
+fix from: suspect files, a hypothesis to test, and the command that checks the fix. You
+review findings in a local Studio and stamp each one as a real bug or not.
 
 > Release a gremlin into your app. Come back to a verified list of what it broke.
 
@@ -27,6 +30,11 @@ Built for the Fireworks Ultra-fast Buildathon (Indie track) on Nexus Auto with o
 | Mission mode (Brain-proposed journeys) | ✅ built |
 | Brain: `direct`, `opencode`, `off` adapters | ✅ direct adapter verified live with a key; code-only fallback works |
 | Verdict loop: per-detector precision, triage calibration examples, "ignore similar findings" | ✅ |
+| Understand, ask, plan: features, dependencies, scenarios, questions (`gremlin.plan.json`) | ✅ |
+| Coverage: every safe control on the planned screens tried once | ✅ |
+| Learned design system: component variants across screens, drift judged one question at a time, `DESIGN.md` | ✅ |
+| Agent brief: suspect files, hypothesis, check command (`gremlin_finding`) | ✅ |
+| MCP: 20 tools, plan-first loop (`gremlin_plan`, `gremlin_design_system`) | ✅ |
 
 ## Quick start
 
@@ -56,10 +64,60 @@ node --env-file=.env apps/cli/dist/index.js eval --time 5m
 ```
 
 `gremlin doctor` reports whether the key is set without printing it, whether a request
-succeeds, and which model served it. With no key the run still completes: every Brain task
-falls back to code.
+succeeds, and which model served it. A run needs a model; only `gremlin eval --brain off`
+runs code-only, to measure what the model adds.
+
+For a coding agent (MCP), the loop is plan first, then test, then fix from the brief:
+
+1. `gremlin_plan` with the URL: explores briefly and returns the plan and its questions. The
+   agent answers from the code and the conversation (`answers`), asking you only what it
+   cannot know. A "yes" that names a rule becomes a declared claim checked on every run.
+2. `gremlin_run`, then `gremlin_wait`: the run follows the plan (coverage, scenarios,
+   chaos, soak, the design pass, verification).
+3. `gremlin_findings`, then `gremlin_finding` for each: the brief (claim, feature, suspect
+   files with lines, hypothesis, check), then evidence paths.
+4. After a fix, `gremlin_replay` re-runs the reproduction three times: `fixed` or not.
+5. `gremlin_design_system`: the learned variants and drift with crop pairs; `accept` writes
+   `gremlin.design.json` and `DESIGN.md` into the project, `variant` keeps a drift on purpose.
 
 ## Results (honest, measured)
+
+### Current code (18 Dec): plan, design system, brief
+
+All runs on `buggy-shop`, Nexus Auto (`auto`, open models only), `gremlin eval` defaults
+(5 min, explore + plan + chaos + soak). Each phase now shares those 5 minutes with planning,
+scenarios, the contract exercise and the design pass, which the 16 Dec runs below did not have.
+
+**Detector bugs (B01–B14), keyed:**
+
+| Run | Recall | Model calls | Missed |
+|---|---|---|---|
+| `03-22-31` first run with the plan stage | 7 / 14 | 76 | scenarios starved, checkout never reached |
+| `03-48-53` schedule fixed | 12 / 14 | 66 | B03, B09 |
+| `16-22-03` history after submits, trail replays | 12 / 14 | 56 | B03, B07 |
+| `16-29-07` same code; the plan's checkout stopped at "loads" | 7 / 14 | 51 | no order placed |
+| `16-59-48` main path completes forms; writing replays run alone; chaos +3% | 13 / 14 | 47 | B03 |
+| `17-08-48` invalid fields named in the finding | 14 / 14 | 55 | none |
+| `17-13-45` same code | 13 / 14 | 53 | B03 |
+
+With the model off (`--brain off`, no plan, no scenarios) the same 5 minutes find 8 / 14
+(`17-18-32`): the bugs behind a filled cart and a placed order need the model's scenarios.
+Recall still moves with the plan the model writes. The last three rows are consecutive runs,
+not picked; every run between fixes, worse ones included, is in `docs/decisions.md`.
+
+**Design drift (set D, PRD §17.3):** six near-miss drifts, each one component on one page.
+
+| Run | Drifts measured | Judged drift by the model | Near-duplicates not planted |
+|---|---|---|---|
+| `--bugs d`, model off | 6 / 6 | none judged | 0 |
+| `--bugs off`, model off (clean shop) | n/a | n/a | 0 |
+| `--bugs d`, keyed (31 calls) | 6 / 6 | 6 / 6 | 0 |
+
+Set D and B01–B14 were written by the people who built the detectors and the learner, after
+the thresholds were set: they are regression tests, not held-out measures. What changed and
+why is in `docs/decisions.md` (18 Dec).
+
+### Earlier (16 Dec): explore, mission, chaos, soak only
 
 Keyed `gremlin eval --time 5m` runs against `buggy-shop` (14 planted bugs) with the direct
 adapter on Nexus Auto (`auto` endpoint, open models only). Served models seen in the ledger
@@ -142,7 +200,7 @@ packages/engine     explore/chaos/soak, frontier, graph, findings pipeline, repr
 packages/server     local HTTP API + SSE, run manager, verdicts
 apps/cli            the gremlin command
 apps/studio         React Studio (shadcn/ui, Gremlin brand theme, light + dark)
-apps/buggy-shop     demo app with 14 planted bugs and bugs.json
+apps/buggy-shop     demo app: 14 detector bugs (B), held-out functional bugs (F), 6 design drifts (D)
 ```
 
 Principles kept: no Playwright import outside `target-web`; every Brain call behind one

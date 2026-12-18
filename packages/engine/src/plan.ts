@@ -359,6 +359,13 @@ export interface CoverageOptions {
   allowDestructive: boolean;
   /** Controls tried per screen at most (a long list of products is sampled, not exhausted) */
   perScreen?: number;
+  /** Only these screens (the ones scenarios reached), when set */
+  onlyScreens?: Set<string>;
+  /**
+   * A recorded trail that reached the screen (actions from a reset), for screens whose state
+   * neither their URL nor the shortest graph path rebuilds: a cart with an item in it.
+   */
+  recordedTrail?: (surfaceId: string) => { action: Action; from: string }[] | null;
   deadlineAt: number;
   shouldStop(): boolean;
   emit(event: Record<string, unknown> & { type: string }): void;
@@ -400,23 +407,33 @@ export async function runCoverage(opts: CoverageOptions): Promise<CoverageResult
 
   // Screens with the most labels nothing has tried go first, then the shallower ones.
   // How often each label was tried anywhere: header links tried on every screen teach nothing new.
+  // Labels that differ only by a number are one control ("Cart 0", "Cart 1").
   const triedCount = () => {
     const m = new Map<string, number>();
-    for (const n of graph.nodesList()) for (const e of graph.edgesFrom(n.id)) m.set(e.actionLabel, (m.get(e.actionLabel) ?? 0) + 1);
+    for (const n of graph.nodesList()) for (const e of graph.edgesFrom(n.id)) m.set(labelKey(e.actionLabel), (m.get(labelKey(e.actionLabel)) ?? 0) + 1);
+    return m;
+  };
+  // On how many screens a label appears: site chrome (header, footer) is on nearly all of
+  // them, a page's own controls on a few. Seen live, 18 Dec: the window after the scenarios
+  // went on the header's "Cart 1" and logo while the filled cart's "Apply coupon" waited.
+  const ubiquity = () => {
+    const m = new Map<string, number>();
+    for (const n of graph.nodesList()) for (const c of new Set((n.controls ?? []).map(labelKey))) m.set(c, (m.get(c) ?? 0) + 1);
     return m;
   };
   const fresh = (n: SurfaceNode) => {
     const used = triedCount();
-    return new Set((n.controls ?? []).filter((c) => !used.has(c) && !/^reload the page$/i.test(c))).size;
+    return new Set((n.controls ?? []).map(labelKey).filter((c) => !used.has(c) && !/^reload the page$/i.test(c))).size;
   };
   const nodes = graph.nodesList()
-    .filter((n) => featureMatches(feature, n.url) && (n.id === "s1" || graph.pathTo(n.id)))
+    .filter((n) => featureMatches(feature, n.url) && (!opts.onlyScreens || opts.onlyScreens.has(n.id)) && (n.id === "s1" || graph.pathTo(n.id) || opts.recordedTrail?.(n.id)))
     .map((n) => ({ n, fresh: fresh(n) }))
     .sort((a, b) => b.fresh - a.fresh || a.n.depth - b.n.depth)
     .map((x) => x.n);
 
   // Screens whose URL alone does not rebuild them (a dialog, a filled form): replay instead.
   const urlFails = new Set<string>();
+  const pathFails = new Set<string>();
   const goTo = async (node: SurfaceNode, from: string | null): Promise<boolean> => {
     // Opening the screen by its URL is one step where a replay is several, and it starts a
     // short trail, which replays more reliably for any finding made from here. Kept only
@@ -430,12 +447,28 @@ export async function runCoverage(opts: CoverageOptions): Promise<CoverageResult
       urlFails.add(node.id);
       if (!inTime()) return false;
     }
+    const path = graph.pathTo(node.id);
+    if (path && !pathFails.has(node.id)) {
+      opts.beginTrail();
+      await target.reset();
+      for (const edge of path) {
+        if (!edge.action || !inTime()) return false;
+        const obs = await recordAction(opts, edge.action, edge.from);
+        opts.recordStep(obs, edge.action, edge.from);
+      }
+      if ((await target.observe()).id === node.id) return true;
+      pathFails.add(node.id);
+    }
+    // The shortest path skips the steps that built the screen's state (adding the item that
+    // fills the cart): replay the trail that actually reached it.
+    const trail = opts.recordedTrail?.(node.id);
+    if (!trail?.length || !inTime()) return false;
     opts.beginTrail();
     await target.reset();
-    for (const edge of graph.pathTo(node.id) ?? []) {
-      if (!edge.action || !inTime()) return false;
-      const obs = await recordAction(opts, edge.action, edge.from);
-      opts.recordStep(obs, edge.action, edge.from);
+    for (const s of trail) {
+      if (!inTime()) return false;
+      const obs = await recordAction(opts, s.action, s.from);
+      opts.recordStep(obs, s.action, s.from);
     }
     return (await target.observe()).id === node.id;
   };
@@ -459,9 +492,12 @@ export async function runCoverage(opts: CoverageOptions): Promise<CoverageResult
       const surface = await target.observe();
       // New labels before repeats: one more "View details" waits until every other control here was tried.
       const counts = triedCount();
+      const spread = ubiquity();
       const candidates = (await target.actions(surface))
         .filter((a) => triable(a, opts.allowDestructive) && !tried.has(a.id))
-        .sort((a, b) => (counts.get(a.label) ?? 0) - (counts.get(b.label) ?? 0));
+        .sort((a, b) =>
+          (counts.get(labelKey(a.label)) ?? 0) - (counts.get(labelKey(b.label)) ?? 0) ||
+          (spread.get(labelKey(a.label)) ?? 0) - (spread.get(labelKey(b.label)) ?? 0));
       const next = candidates[0];
       if (!next) break;
       left = candidates.length - 1;
@@ -479,6 +515,11 @@ export async function runCoverage(opts: CoverageOptions): Promise<CoverageResult
     }
   }
   return { steps, signals, screens: nodes.map((n) => screenCoverage(graph, n)) };
+}
+
+/** A label with its numbers taken out, so a counter in it ("Cart 0", "Cart 3") is one control. */
+export function labelKey(label: string): string {
+  return label.replace(/\d+/g, "#").trim();
 }
 
 /** Controls seen on a screen, and how many of them any phase tried (same labels count per distinct action). */

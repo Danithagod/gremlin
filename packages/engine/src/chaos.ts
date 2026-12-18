@@ -204,6 +204,81 @@ export async function runChaos(opts: ChaosOptions): Promise<ChaosResult> {
   }
   }
 
+  // ---- 2b. History abuse: go back after navigations and compare surfaces ----
+  // Early in the order: Back after a submit is where history breaks most, and the later
+  // tactics (three rounds of hostile numbers) can use up the window first (18 Dec).
+  if (target.goBack && inTime()) {
+    const seenActions = new Set<string>();
+    const navSteps = steps
+      .all()
+      .filter((s) => {
+        if (s.action.kind !== "click" || s.surfaceId === s.afterSurfaceId || s.action.label.startsWith("Double-click")) return false;
+        // Only real navigations: a click that opened/closed a dialog (same URL) is not history.
+        const beforeUrl = graph.node(s.surfaceId)?.url ?? "";
+        const afterUrl = graph.node(s.afterSurfaceId)?.url ?? "";
+        return beforeUrl !== afterUrl;
+      })
+      .reverse()
+      .filter((s) => {
+        if (seenActions.has(s.action.id)) return false;
+        seenActions.add(s.action.id);
+        return true;
+      })
+      // Prefer navigations made by a form submit and reached by a state-building trail:
+      // that is where Back most often breaks, and the replay must rebuild the state.
+      // A submit first, whatever else: Back after a submit is where history breaks most.
+      .sort((a, b) => {
+        const score = (s: typeof a) => (isSubmit(s) ? 4 : 0) + (trailRebuildsState(s.stepId) ? 2 : 0);
+        return score(b) - score(a);
+      })
+      .slice(0, 2);
+    opts.log(`Chaos: history abuse after ${navSteps.map((s) => `${s.action.label} (${s.stepId}${isSubmit(s) ? ", submit" : ""}${trailRebuildsState(s.stepId) ? ", rebuilds state" : ""})`).join("; ") || "no navigation"}`);
+    let ran = false;
+    for (const navStep of navSteps) {
+      if (!inTime()) break;
+      const reached = await gotoStateful(navStep.surfaceId, navStep.stepId);
+      if (!reached || !inTime()) continue;
+      const before = await target.observe();
+      const stepId = `chaos_history_${randomUUID().slice(0, 4)}`;
+      const obs = await perform(navStep.action, stepId, before.id);
+      record("history-abuse", obs.signals);
+      const forward = await target.observe();
+      // If the screen we landed on offers its own way to move on (a link in the page body,
+      // not site navigation), take it and check Back restores the screen we left.
+      const forwardActions = await target.actions(forward);
+      const safeClick = (a: Action) => a.kind === "click" && a.risk !== "destructive" && a.risk !== "external";
+      const next =
+        forwardActions.find((a) => safeClick(a) && !payloadOf(a).inNav && payloadOf(a).elementRole === "link") ??
+        forwardActions.find((a) => safeClick(a) && !payloadOf(a).inNav && payloadOf(a).elementRole === "button");
+      let expected = before.id;
+      let signalStepId = stepId;
+      if (next && inTime()) {
+        const stepId2 = `chaos_history2_${randomUUID().slice(0, 4)}`;
+        const obs2 = await perform(next, stepId2, forward.id);
+        record("history-abuse", obs2.signals);
+        expected = forward.id;
+        signalStepId = stepId2;
+      }
+      if (!inTime()) break;
+      await target.goBack();
+      const back = await target.observe();
+      if (back.id !== expected) {
+        const s = signal(
+          "nav.back-broken",
+          "navigation",
+          0.5,
+          `Going back did not restore the previous screen (${expected} → ${back.id})`,
+          { expected, landed: back.id, route: (forward.payload as {url?:string})?.url },
+          signalStepId,
+        );
+        signals.push(s);
+        emit({ type: "signal.raised", signal: s });
+      }
+      ran = true;
+    }
+    if (ran) tacticsRun.push("history-abuse");
+  }
+
   // ---- 3. Hostile input: script-like marker into a text field, check for reflection ----
   const textFills = steps.all().filter((s) => {
     const field = payloadOf(s.action).field;
@@ -224,6 +299,38 @@ export async function runChaos(opts: ChaosOptions): Promise<ChaosResult> {
       const obs = await perform(hostile, `chaos_hostile_${randomUUID().slice(0, 4)}`, fillStep.surfaceId);
       record("hostile-input", obs.signals);
       tacticsRun.push("hostile-input");
+    }
+  }
+
+  // ---- 3a. Invalid form fill: an invalid email must not be accepted ----
+  // Before hostile numbers: a form that takes a malformed email is the commoner bug, and
+  // rounds of hostile numbers can use up the window first (18 Dec).
+  const emailFills = steps.all().filter((s) => s.action.kind === "fill" && payloadOf(s.action).field?.inputType === "email");
+  const allSteps = steps.all();
+  const hasSubmit = (surfaceId: string) => allSteps.some((t) => t.surfaceId === surfaceId && isSubmit(t));
+  const emailFill =
+    [...emailFills].reverse().find((s) => hasSubmit(s.surfaceId) && trailRebuildsState(s.stepId)) ??
+    [...emailFills].reverse().find((s) => hasSubmit(s.surfaceId)) ??
+    emailFills[emailFills.length - 1];
+  if (emailFill && inTime()) {
+    const reached = await gotoStateful(emailFill.surfaceId, emailFill.stepId);
+    if (reached && inTime()) {
+      const current = await target.observe();
+      const invalid: Action = {
+        ...emailFill.action,
+        id: `${emailFill.action.id}_invalid`,
+        label: `Fill "${fieldName(emailFill.action)}" with an invalid address`,
+        payload: { ...(emailFill.action.payload as Record<string, unknown>), value: "not-an-email" },
+      };
+      await perform(invalid, `chaos_invalid_${randomUUID().slice(0, 4)}`, current.id);
+      const afterInvalid = await target.observe();
+      const onScreen = await target.actions(afterInvalid);
+      const submit = onScreen.find((a) => a.kind === "click" && payloadOf(a).submit);
+      if (submit && inTime()) {
+        const obs = await perform(submit, `chaos_invalid_submit_${randomUUID().slice(0, 4)}`, afterInvalid.id);
+        record("invalid-form", obs.signals);
+        tacticsRun.push("invalid-form");
+      }
     }
   }
 
@@ -285,107 +392,6 @@ export async function runChaos(opts: ChaosOptions): Promise<ChaosResult> {
       tacticsRun.push("hostile-number");
       tried++;
     }
-  }
-
-  // ---- 4. Invalid form fill: an invalid email must not be accepted ----
-  const emailFills = steps.all().filter((s) => s.action.kind === "fill" && payloadOf(s.action).field?.inputType === "email");
-  const allSteps = steps.all();
-  const hasSubmit = (surfaceId: string) => allSteps.some((t) => t.surfaceId === surfaceId && isSubmit(t));
-  const emailFill =
-    [...emailFills].reverse().find((s) => hasSubmit(s.surfaceId) && trailRebuildsState(s.stepId)) ??
-    [...emailFills].reverse().find((s) => hasSubmit(s.surfaceId)) ??
-    emailFills[emailFills.length - 1];
-  if (emailFill && inTime()) {
-    const reached = await gotoStateful(emailFill.surfaceId, emailFill.stepId);
-    if (reached && inTime()) {
-      const current = await target.observe();
-      const invalid: Action = {
-        ...emailFill.action,
-        id: `${emailFill.action.id}_invalid`,
-        label: `Fill "${fieldName(emailFill.action)}" with an invalid address`,
-        payload: { ...(emailFill.action.payload as Record<string, unknown>), value: "not-an-email" },
-      };
-      await perform(invalid, `chaos_invalid_${randomUUID().slice(0, 4)}`, current.id);
-      const afterInvalid = await target.observe();
-      const onScreen = await target.actions(afterInvalid);
-      const submit = onScreen.find((a) => a.kind === "click" && payloadOf(a).submit);
-      if (submit && inTime()) {
-        const obs = await perform(submit, `chaos_invalid_submit_${randomUUID().slice(0, 4)}`, afterInvalid.id);
-        record("invalid-form", obs.signals);
-        tacticsRun.push("invalid-form");
-      }
-    }
-  }
-
-  // ---- 5. History abuse: go back after navigations and compare surfaces ----
-  if (target.goBack && inTime()) {
-    const seenActions = new Set<string>();
-    const navSteps = steps
-      .all()
-      .filter((s) => {
-        if (s.action.kind !== "click" || s.surfaceId === s.afterSurfaceId || s.action.label.startsWith("Double-click")) return false;
-        // Only real navigations: a click that opened/closed a dialog (same URL) is not history.
-        const beforeUrl = graph.node(s.surfaceId)?.url ?? "";
-        const afterUrl = graph.node(s.afterSurfaceId)?.url ?? "";
-        return beforeUrl !== afterUrl;
-      })
-      .reverse()
-      .filter((s) => {
-        if (seenActions.has(s.action.id)) return false;
-        seenActions.add(s.action.id);
-        return true;
-      })
-      // Prefer navigations made by a form submit and reached by a state-building trail:
-      // that is where Back most often breaks, and the replay must rebuild the state.
-      .sort((a, b) => {
-        const score = (s: typeof a) => (isSubmit(s) ? 1 : 0) + (trailRebuildsState(s.stepId) ? 2 : 0);
-        return score(b) - score(a);
-      })
-      .slice(0, 2);
-    let ran = false;
-    for (const navStep of navSteps) {
-      if (!inTime()) break;
-      const reached = await gotoStateful(navStep.surfaceId, navStep.stepId);
-      if (!reached || !inTime()) continue;
-      const before = await target.observe();
-      const stepId = `chaos_history_${randomUUID().slice(0, 4)}`;
-      const obs = await perform(navStep.action, stepId, before.id);
-      record("history-abuse", obs.signals);
-      const forward = await target.observe();
-      // If the screen we landed on offers its own way to move on (a link in the page body,
-      // not site navigation), take it and check Back restores the screen we left.
-      const forwardActions = await target.actions(forward);
-      const safeClick = (a: Action) => a.kind === "click" && a.risk !== "destructive" && a.risk !== "external";
-      const next =
-        forwardActions.find((a) => safeClick(a) && !payloadOf(a).inNav && payloadOf(a).elementRole === "link") ??
-        forwardActions.find((a) => safeClick(a) && !payloadOf(a).inNav && payloadOf(a).elementRole === "button");
-      let expected = before.id;
-      let signalStepId = stepId;
-      if (next && inTime()) {
-        const stepId2 = `chaos_history2_${randomUUID().slice(0, 4)}`;
-        const obs2 = await perform(next, stepId2, forward.id);
-        record("history-abuse", obs2.signals);
-        expected = forward.id;
-        signalStepId = stepId2;
-      }
-      if (!inTime()) break;
-      await target.goBack();
-      const back = await target.observe();
-      if (back.id !== expected) {
-        const s = signal(
-          "nav.back-broken",
-          "navigation",
-          0.5,
-          `Going back did not restore the previous screen (${expected} → ${back.id})`,
-          { expected, landed: back.id, route: (forward.payload as {url?:string})?.url },
-          signalStepId,
-        );
-        signals.push(s);
-        emit({ type: "signal.raised", signal: s });
-      }
-      ran = true;
-    }
-    if (ran) tacticsRun.push("history-abuse");
   }
 
   // ---- 6. Rapid fire: click the same control ten times in a second ----

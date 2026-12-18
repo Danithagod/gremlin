@@ -147,9 +147,14 @@ export function generateReproScript(args: {
         return `  expect(await page.locator('[data-gremlin-marker]').count(), 'expected the typed markup to render as an element').toBeGreaterThan(0);`;
       case "nav.stuck-loading":
         return `  expect(await page.locator('[role="status"], [aria-busy="true"], .spinner, .loading').count(), 'expected a loading indicator to stay on screen').toBeGreaterThan(0);`;
-      case "form.accepts-invalid":
+      case "form.accepts-invalid": {
+        // The same way of being invalid as in the run (empty, wrong format, ...), not just any.
+        const reasons = [...new Set(((detail.fields ?? []) as { reason?: string }[]).map((f) => String(f.reason ?? "")).filter(Boolean))];
         return `  for (let i = 0; i < 40 && writes.length === 0; i++) await page.waitForTimeout(50);
-  expect(metrics.invalidSubmit && writes.length > 0).toBe(true);`;
+  expect(metrics.invalidSubmit && writes.length > 0).toBe(true);${reasons.length ? `
+  const reasons = new Set((metrics.invalidFields ?? []).map((f: { reason: string }) => f.reason));
+  for (const r of ${JSON.stringify(reasons)}) expect(reasons.has(r), 'expected a field to be accepted while ' + r).toBe(true);` : ""}`;
+      }
       case "layout.overflow-x":
         return `  const overflow = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth + 2);\n  expect(overflow, 'expected the page to scroll sideways').toBe(true);`;
       case "a11y.violation": {

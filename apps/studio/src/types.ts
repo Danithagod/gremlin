@@ -118,4 +118,44 @@ export interface DesignIssueView {
   facts: { id: string; kind: string; message: string; value: string; expected: string; basis: "tokens" | "page"; selector: string; sample: string }[];
   crop: string | null;
   shot: string | null;
+  /** Component drift: the established component on other pages, to set beside this one */
+  compare?: { crop: string; url: string; label: string } | null;
+}
+
+/** The plan a run wrote or reused (gremlin.plan.json, PRD §9.11) */
+export interface PlanView {
+  app: string;
+  features: {
+    id: string;
+    name: string;
+    purpose: string;
+    pages: string[];
+    dependsOn: string[];
+    scenarios: { id: string; title: string; goal: string; success: string; kind: "happy" | "edge" | "hostile"; risk: "high" | "medium" | "low" }[];
+  }[];
+  questions: { id: string; question: string; why: string; default: string; answer?: string; claim?: { page: string; claim: string } }[];
+}
+
+/** What happened to each feature by the end of the run (plan-result.json) */
+export interface PlanResultView {
+  app: string;
+  planned: boolean;
+  reused: boolean;
+  features: {
+    id: string;
+    name: string;
+    status: "ok" | "broken" | "blocked" | "not-reached";
+    coverage: { seen: number; tried: number; screens: number };
+    scenarios: { id: string; title: string; kind: "happy" | "edge" | "hostile"; ended: string; steps: number }[];
+    findings: string[];
+    blockedBy?: string[];
+  }[];
+  unplanned: string[];
+}
+
+/** The learned design system, as counted at the end of the design pass */
+export interface DesignSystemView {
+  variants: number;
+  drift: number;
+  screens: number;
 }

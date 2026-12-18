@@ -62,7 +62,7 @@ export function planAppTask(input: PlanAppInput): BrainTask<PlanAppAnswer> {
   return {
     name: "plan-app",
     phase: "plan",
-    promptVersion: 2,
+    promptVersion: 3,
     // One call per run, made once per project: room for a routed model that reasons at length
     // before it answers (seen live, 18 Dec: 18 551 characters of reasoning ran out 6000 tokens).
     maxTokens: 16000,
@@ -83,7 +83,9 @@ export function planAppTask(input: PlanAppInput): BrainTask<PlanAppAnswer> {
       "id is a short slug; pages lists the path patterns where the feature lives (copied from the paths above); dependsOn lists ids of features that must work first " +
       "(a feature that needs data another feature creates depends on it). Order features so the ones others depend on come first.\n" +
       "3. scenarios per feature (up to 4): concrete things to try, each with a goal and a success condition a tester can check on the page. " +
-      "Include the main path (kind happy) and the ones most likely to break (kind edge or hostile): empty or zero values, invalid input, going back after submitting, " +
+      "Include the main path (kind happy) carried to its end: for a feature that ends in a form or a final action (submit, place, send, save, pay), " +
+      "the main path fills every field with valid values and completes it, and its success is what the page shows afterwards, not that the form loaded. " +
+      "Then the ones most likely to break (kind edge or hostile): empty or zero values, invalid input, going back after submitting, " +
       "submitting twice, changing an earlier choice, the same item twice, very long text. Use only controls the map shows. risk is how likely and how bad a failure would be.\n" +
       "4. questions (up to 5): rules of the app a tester cannot know from the screens but that decide whether something is a bug " +
       "(a limit, what should happen to totals, who may do what, what must persist). Each with why it matters and a default answer you would assume. " +

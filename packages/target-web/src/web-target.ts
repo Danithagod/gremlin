@@ -456,8 +456,13 @@ export class WebTarget implements Target {
       this.detectors.push("form.silent-failure", "form", 0.5, "The form submission failed without visible feedback", failed);
     }
     if (state.invalidSubmit && this.detectors.acceptedWrite) {
-      this.detectors.push("form.accepts-invalid", "form", 0.5, "The form was submitted while a field was invalid", {
+      const fields = state.invalidFields ?? [];
+      // The fields go in the message: it keys the cluster, so empty required fields and a
+      // malformed value become separate findings, each replayed from its own trail.
+      const which = fields.map((f) => `${f.field} (${f.reason})`).join(", ");
+      this.detectors.push("form.accepts-invalid", "form", 0.5, `The form was submitted while a field was invalid${which ? `: ${which}` : ""}`, {
         action: action.label,
+        fields,
       });
     }
     try {

@@ -69,6 +69,7 @@ export const SETTLE_INIT_SCRIPT = `
     g.interactions.length = 0;
     g.lastMutation = Date.now();
     g.invalidSubmit = false;
+    g.invalidFields = [];
     g.submitCount = 0;
     g.mutated = false;
   };
@@ -81,6 +82,18 @@ export const SETTLE_INIT_SCRIPT = `
       const form = e.target;
       if (form?.matches?.(":invalid")) {
         g.invalidSubmit = true;
+        // Which fields, and how: a required field left empty and a malformed value are
+        // different missing checks, and the replay must show the same one.
+        const reason = (v) =>
+          v.valueMissing ? "empty" : v.typeMismatch ? "wrong format" : v.patternMismatch ? "pattern" :
+          v.rangeUnderflow || v.rangeOverflow || v.stepMismatch ? "out of range" : v.tooShort || v.tooLong ? "length" : "invalid";
+        g.invalidFields = Array.from(form.querySelectorAll(":invalid"))
+          .filter((el) => el !== form && el.validity)
+          .slice(0, 6)
+          .map((el) => {
+            const label = (el.labels && el.labels[0] && el.labels[0].textContent) || el.getAttribute("aria-label") || el.name || el.id || el.type || "field";
+            return { field: String(label).replace(/\\s+/g, " ").trim().slice(0, 40), reason: reason(el.validity) };
+          });
       }
       g.submitCount = (g.submitCount || 0) + 1;
     },
@@ -96,6 +109,7 @@ export const SETTLE_INIT_SCRIPT = `
     domNodes: document.querySelectorAll("*").length,
     textLength: (document.body && (document.body.innerText || document.body.textContent) || "").replace(/\\s+/g, " ").trim().length,
     invalidSubmit: Boolean(g.invalidSubmit),
+    invalidFields: g.invalidFields || [],
     submitCount: g.submitCount || 0,
     mutated: !!g.mutated,
   });
@@ -111,6 +125,8 @@ export interface SettleState {
   domNodes: number;
   textLength: number;
   invalidSubmit?: boolean;
+  /** The invalid fields of the form submitted in this step, and how each was invalid */
+  invalidFields?: { field: string; reason: string }[];
   submitCount?: number;
   mutated?: boolean;
 }

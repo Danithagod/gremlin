@@ -1,17 +1,19 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import type { DesignIssueView, FindingView, SurfaceView } from "@/types";
+import type { DesignIssueView, DesignSystemView, FindingView, PlanResultView, PlanView, SurfaceView } from "@/types";
 import { artifactUrl } from "@/api";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { GremlinMark } from "@/components/GremlinMark";
+import { PlanPanel } from "@/components/PlanPanel";
 import { Icon } from "@/components/icons";
 import { statusLabel } from "@/lib/findings";
 import { cn } from "@/lib/utils";
 
-export type PanelTab = "bugs" | "review" | "cleared" | "design" | "report";
+export type PanelTab = "bugs" | "review" | "cleared" | "plan" | "design" | "report";
+type ListTab = Exclude<PanelTab, "report" | "design" | "plan">;
 
 /** Which list a finding belongs in: a verdict wins, then replay status. */
-export function tabOf(f: FindingView): Exclude<PanelTab, "report" | "design"> {
+export function tabOf(f: FindingView): ListTab {
   const decision = f.verdict?.decision;
   if (decision === "not-a-bug" || decision === "duplicate") return "cleared";
   if (decision === "bug") return "bugs";
@@ -23,11 +25,12 @@ const TABS: { id: PanelTab; label: string }[] = [
   { id: "bugs", label: "Bugs" },
   { id: "review", label: "Review" },
   { id: "cleared", label: "Cleared" },
+  { id: "plan", label: "Plan" },
   { id: "design", label: "Design" },
   { id: "report", label: "Report" },
 ];
 
-const NOTES: Record<Exclude<PanelTab, "report" | "design">, string> = {
+const NOTES: Record<ListTab, string> = {
   bugs: "Reproduced in fresh browsers, or stamped a bug by you",
   review: "Seen but not confirmed: your call",
   cleared: "Stamped not a bug, or a duplicate",
@@ -35,7 +38,7 @@ const NOTES: Record<Exclude<PanelTab, "report" | "design">, string> = {
 
 const SEVERITY_ORDER: Record<string, number> = { critical: 0, high: 1, medium: 2, low: 3 };
 
-const TAG: Record<Exclude<PanelTab, "report" | "design">, { text: string; className: string }> = {
+const TAG: Record<ListTab, { text: string; className: string }> = {
   bugs: { text: "Bug", className: "bg-destructive text-destructive-foreground" },
   review: { text: "Review", className: "bg-oat text-foreground" },
   cleared: { text: "Cleared", className: "bg-primer/45 text-foreground dark:bg-primer/25" },
@@ -66,9 +69,12 @@ interface Props {
   report: ReportData;
   runId: string;
   design: DesignIssueView[];
+  plan: PlanView | null;
+  planResult: PlanResultView | null;
+  designSystem: DesignSystemView | null;
 }
 
-export function FindingsPanel({ findings, selectedId, tab, onTab, onVisible, onSelect, detail, detailTitle, onCloseDetail, report, runId, design }: Props) {
+export function FindingsPanel({ findings, selectedId, tab, onTab, onVisible, onSelect, detail, detailTitle, onCloseDetail, report, runId, design, plan, planResult, designSystem }: Props) {
   const [severity, setSeverity] = useState("all");
   const counts = useMemo(() => {
     const c = { bugs: 0, review: 0, cleared: 0 };
@@ -77,7 +83,7 @@ export function FindingsPanel({ findings, selectedId, tab, onTab, onVisible, onS
   }, [findings]);
 
   const rows = useMemo(() => {
-    if (tab === "report" || tab === "design") return [];
+    if (tab === "report" || tab === "design" || tab === "plan") return [];
     return findings
       .filter((f) => tabOf(f) === tab && (severity === "all" || f.severity === severity))
       .sort((a, b) => (SEVERITY_ORDER[a.severity] ?? 9) - (SEVERITY_ORDER[b.severity] ?? 9));
@@ -101,9 +107,9 @@ export function FindingsPanel({ findings, selectedId, tab, onTab, onVisible, onS
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div role="tablist" aria-label="Findings" className="segmented grid shrink-0 grid-cols-5">
+      <div role="tablist" aria-label="Findings" className="segmented shrink-0 overflow-x-auto [scrollbar-width:none]">
         {TABS.map((t) => {
-          const count = t.id === "report" ? null : t.id === "design" ? design.filter((d) => d.basis === "measured").length : counts[t.id];
+          const count = t.id === "report" || t.id === "plan" ? null : t.id === "design" ? design.filter((d) => d.basis === "measured").length : counts[t.id];
           return (
             <button
               key={t.id}
@@ -114,9 +120,9 @@ export function FindingsPanel({ findings, selectedId, tab, onTab, onVisible, onS
                 onCloseDetail();
                 onTab(t.id);
               }}
-              className="flex h-9 min-w-0 items-center justify-center gap-0.5 rounded-[10px] px-0 text-[12px] font-medium outline-none hover:bg-card/60 focus-visible:ring-2 focus-visible:ring-ring sm:gap-1 sm:px-0.5 sm:text-[12.5px] xl:gap-1.5 xl:text-[13px]"
+              className="flex h-9 flex-auto shrink-0 items-center justify-center gap-0.5 rounded-[10px] px-1 text-[12px] font-medium whitespace-nowrap outline-none hover:bg-card/60 focus-visible:ring-2 focus-visible:ring-ring sm:text-[12.5px] xl:gap-1.5 xl:text-[13px]"
             >
-              <span className="truncate">{t.label}</span>
+              <span>{t.label}</span>
               {count != null && (
                 <span
                   className={cn(
@@ -148,8 +154,10 @@ export function FindingsPanel({ findings, selectedId, tab, onTab, onVisible, onS
         </div>
       ) : tab === "report" ? (
         <Report report={report} counts={counts} />
+      ) : tab === "plan" ? (
+        <PlanPanel plan={plan} result={planResult} onFinding={onSelect} />
       ) : tab === "design" ? (
-        <DesignList runId={runId} issues={design} />
+        <DesignList runId={runId} issues={design} system={designSystem} />
       ) : (
         <>
           <div className="flex items-center gap-2 px-1 pt-2.5 pb-2 sm:pt-3">
@@ -228,7 +236,7 @@ const DESIGN_TAG: Record<DesignIssueView["severity"], string> = {
  * Design issues: each rests on measured facts the model cited, shown with the numbers and an
  * outlined crop. What the model saw with nothing measured behind it is listed apart, as opinion.
  */
-function DesignList({ runId, issues }: { runId: string; issues: DesignIssueView[] }) {
+function DesignList({ runId, issues, system }: { runId: string; issues: DesignIssueView[]; system: DesignSystemView | null }) {
   const measured = useMemo(
     () => issues.filter((i) => i.basis === "measured").sort((a, b) => (SEVERITY_ORDER[a.severity] ?? 9) - (SEVERITY_ORDER[b.severity] ?? 9)),
     [issues],
@@ -237,7 +245,14 @@ function DesignList({ runId, issues }: { runId: string; issues: DesignIssueView[
   const [open, setOpen] = useState<string | null>(null);
   return (
     <>
-      <div className="px-1 pt-2.5 pb-2 text-[12px] text-muted-foreground sm:pt-3">Measured on the rendered page, then judged by the model</div>
+      <div className="px-1 pt-2.5 pb-2 text-[12px] leading-snug text-muted-foreground sm:pt-3">
+        Measured on the rendered page, then judged by the model
+        {system && (
+          <span className="mt-0.5 block">
+            Learned from {system.screens} screen{system.screens === 1 ? "" : "s"}: {system.variants} component variant{system.variants === 1 ? "" : "s"}, {system.drift} near-duplicate{system.drift === 1 ? "" : "s"}. DESIGN.md is in the run folder.
+          </span>
+        )}
+      </div>
       <ScrollArea className="min-h-0 flex-1">
         <div className="flex flex-col gap-2 p-1">
           {measured.length === 0 && (
@@ -273,11 +288,25 @@ function DesignList({ runId, issues }: { runId: string; issues: DesignIssueView[
                 </button>
                 {expanded && (
                   <div className="flex flex-col gap-2.5 px-3 pb-3">
-                    {d.crop && (
+                    {d.compare && d.crop ? (
+                      <div className="grid grid-cols-2 gap-2">
+                        {[
+                          { src: d.compare.crop, label: `Elsewhere · ${d.compare.label}` },
+                          { src: d.crop, label: `Here · ${pathOf(d.url)}` },
+                        ].map((c) => (
+                          <a key={c.src} href={artifactUrl(runId, c.src)} target="_blank" rel="noreferrer" className="flex min-w-0 flex-col gap-1">
+                            <span className="truncate text-[11px] text-muted-foreground">{c.label}</span>
+                            <span className="grid min-h-16 place-items-center overflow-hidden rounded-[10px] border-[1.5px] border-border bg-paper p-2">
+                              <img src={artifactUrl(runId, c.src)} alt={c.label} className="block h-auto max-w-full" />
+                            </span>
+                          </a>
+                        ))}
+                      </div>
+                    ) : d.crop ? (
                       <a href={artifactUrl(runId, d.crop)} target="_blank" rel="noreferrer" className="block overflow-hidden rounded-[10px] border-[1.5px] border-border bg-paper">
                         <img src={artifactUrl(runId, d.crop)} alt={`${d.id}: the elements, outlined`} className="block h-auto w-full" />
                       </a>
-                    )}
+                    ) : null}
                     <ul className="flex flex-col gap-1.5">
                       {d.facts.map((f) => (
                         <li key={f.id} className="rounded-[10px] bg-paper px-2.5 py-2 text-[12.5px] leading-snug">
