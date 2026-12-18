@@ -9,11 +9,13 @@ function escapeRegExp(s: string): string {
 }
 
 /**
- * Names that contain digits ("Cart 0", "Item 4 of 12") change as state changes, so the
- * recipe matches any digit run there instead of the exact value that was captured.
+ * The whole name, in any case: CSS can capitalise a label, so the text read off the page
+ * ("RATE LIMITS GUIDE") need not match the accessible name ("Rate Limits guide") in case.
+ * Seen live, 18 Dec: a link reported unreachable because its own locator missed it. Names
+ * that contain digits ("Cart 0", "Item 4 of 12") change as state changes, so any digit
+ * run matches there.
  */
-export function nameMatcher(name: string): string | RegExp {
-  if (!/\d/.test(name)) return name;
+export function nameMatcher(name: string): RegExp {
   const pattern = escapeRegExp(name).replace(/\d+/g, "\\d+");
   return new RegExp(`^${pattern}$`, "i");
 }
@@ -23,7 +25,7 @@ export function resolveLocator(page: Page, recipe: LocatorRecipe): Locator {
     case "role": {
       // Always pin the occurrence: names like "Contact" can appear in header and footer.
       const name = nameMatcher(recipe.name);
-      return page.getByRole(recipe.role as never, { name, exact: typeof name === "string" }).nth(recipe.index);
+      return page.getByRole(recipe.role as never, { name }).nth(recipe.index);
     }
     case "testid":
       return page.locator(`[data-testid="${recipe.testId}"]`);

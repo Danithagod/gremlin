@@ -14,35 +14,45 @@ const lower = (v: unknown) => (typeof v === "string" ? v.toLowerCase().trim() : 
 const slug = (v: unknown) =>
   typeof v === "string" ? v.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40) : v;
 
+// Limits cut, they never reject: one description over 400 characters once threw away a
+// whole plan (seen live, 18 Dec). A malformed item is dropped; the rest of the plan stays.
+const text = (max: number, min = 0) =>
+  z.preprocess((v) => (typeof v === "string" ? v.trim().slice(0, max) : v), z.string().min(min));
+const list = <T extends z.ZodTypeAny>(item: T, max: number) =>
+  z.preprocess(
+    (v) => (Array.isArray(v) ? v.filter((x) => item.safeParse(x).success).slice(0, max) : v),
+    z.array(item),
+  );
+
 const scenarioSchema = z.object({
-  title: z.string().min(1).max(120),
-  goal: z.string().min(1).max(300),
-  success: z.string().min(1).max(300),
+  title: text(120, 1),
+  goal: text(300, 1),
+  success: text(300, 1),
   kind: z.preprocess(lower, z.enum(["happy", "edge", "hostile"]).catch("happy")),
   risk: z.preprocess(lower, z.enum(["high", "medium", "low"]).catch("medium")),
 });
 
 const featureSchema = z.object({
   id: z.preprocess(slug, z.string().min(1).max(40)),
-  name: z.string().min(1).max(80),
-  purpose: z.string().max(240).optional().default(""),
-  pages: z.array(z.string().max(160)).max(12),
-  dependsOn: z.array(z.preprocess(slug, z.string().max(40))).max(8).optional().default([]),
-  scenarios: z.array(scenarioSchema).max(4).optional().default([]),
+  name: text(80, 1),
+  purpose: text(240).optional().default(""),
+  pages: list(text(160), 12),
+  dependsOn: list(z.preprocess(slug, z.string().max(40)), 8).optional().default([]),
+  scenarios: list(scenarioSchema, 4).optional().default([]),
 });
 
 const questionSchema = z.object({
   id: z.preprocess(slug, z.string().min(1).max(40)),
-  question: z.string().min(1).max(240),
-  why: z.string().max(240).optional().default(""),
-  default: z.string().min(1).max(160),
-  claim: z.object({ page: z.string().max(160), claim: z.string().min(1).max(300) }).optional(),
+  question: text(240, 1),
+  why: text(240).optional().default(""),
+  default: text(160, 1),
+  claim: z.object({ page: text(160), claim: text(300, 1) }).optional().catch(undefined),
 });
 
 export const planAppSchema = z.object({
-  app: z.string().min(1).max(400),
-  features: z.array(featureSchema).max(8),
-  questions: z.array(questionSchema).max(5).optional().default([]),
+  app: text(400, 1),
+  features: list(featureSchema, 8),
+  questions: list(questionSchema, 5).optional().default([]),
 });
 
 export type PlanAppAnswer = z.infer<typeof planAppSchema>;

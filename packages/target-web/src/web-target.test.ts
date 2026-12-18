@@ -382,3 +382,19 @@ it("records which fields an unvalidated form submitted, and how each was invalid
     await browser.close();
   }
 }, 15_000);
+
+it("finds a control by the name read off the page when CSS changed its case", async () => {
+  const { resolveLocator } = await import("./locator.js");
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage();
+    await page.setContent(`<a href="#guide" style="text-transform:uppercase">Rate Limits guide</a><button>Cart 3</button>`);
+    expect(await page.locator("a").innerText()).toBe("RATE LIMITS GUIDE");
+    expect(await resolveLocator(page, { strategy: "role", role: "link", name: "RATE LIMITS GUIDE", index: 0 }).count()).toBe(1);
+    expect(await resolveLocator(page, { strategy: "role", role: "button", name: "Cart 0", index: 0 }).count()).toBe(1);
+    // Still the whole name: "Rate" alone is not the link.
+    expect(await resolveLocator(page, { strategy: "role", role: "link", name: "Rate", index: 0 }).count()).toBe(0);
+  } finally {
+    await browser.close();
+  }
+}, 15_000);

@@ -106,6 +106,34 @@ describe("making the plan", () => {
     expect(brain.tasks).toEqual(["plan-app"]);
   });
 
+  it("does not follow or overwrite a plan made for another app in the same folder", async () => {
+    const root = tmp();
+    const brain = brainAnswering({ "plan-app": [MODEL_PLAN, MODEL_PLAN] });
+    await makePlan({ projectRoot: root, brain, graph: graph(), useFile: true, url: "http://127.0.0.1:4000/", log() {} });
+    expect(loadPlan(root).plan?.origin).toBe("http://127.0.0.1:4000");
+    const docs = await makePlan({ projectRoot: root, brain, graph: graph(), useFile: true, url: "http://localhost:5174/", log() {} });
+    expect(docs.reused).toBe(false);
+    expect(docs.plan?.origin).toBe("http://localhost:5174");
+    expect(loadPlan(root).plan?.origin).toBe("http://127.0.0.1:4000");
+  });
+
+  it("plans again, keeping answers, when most screens seen now are outside every planned feature", async () => {
+    const root = tmp();
+    const blank = { app: "A page that did not render", features: [{ id: "root", name: "Root page", pages: ["/"] }], questions: [{ id: "q", question: "Is login required?", default: "no" }] };
+    const brain = brainAnswering({ "plan-app": [blank, MODEL_PLAN] });
+    await makePlan({ projectRoot: root, brain, graph: graph(), useFile: true, url: "http://127.0.0.1:4000/", log() {} });
+    answerQuestions(root, [{ id: "q", answer: "yes" }]);
+    const grown = graph();
+    grown.addNode({ id: "s3", fingerprint: "c", summary: "Checkout", payload: {} }, 2, "http://127.0.0.1:4000/checkout");
+    grown.addNode({ id: "s4", fingerprint: "d", summary: "Account", payload: {} }, 2, "http://127.0.0.1:4000/account");
+    const again = await makePlan({ projectRoot: root, brain, graph: grown, useFile: true, url: "http://127.0.0.1:4000/", log() {} });
+    expect(again.reused).toBe(false);
+    expect(again.plan?.features).toHaveLength(3);
+    expect(again.plan?.questions.find((q) => q.id === "q")?.answer).toBe("yes");
+    // Too few screens to judge (two, both planned now): the new plan is followed.
+    expect((await makePlan({ projectRoot: root, brain, graph: graph(), useFile: true, url: "http://127.0.0.1:4000/", log() {} })).reused).toBe(true);
+  });
+
   it("neither reads nor writes the project's file when told not to (the eval)", async () => {
     const root = tmp();
     savePlan(root, normalisePlan(MODEL_PLAN));
@@ -252,7 +280,7 @@ describe("coverage", () => {
     expect(performed).toEqual(["reset", "go-cart", "reset", "add", "go-cart", "coupon"]);
   });
 
-  it("tries a screen's own controls before site chrome, and a counter label as the control it already tried", async () => {
+  it("tries a screen's own controls before site chrome and destructive ones, and a counter label as the control it already tried", async () => {
     const g = new StateGraph();
     g.addNode({ id: "s1", fingerprint: "a", summary: "", payload: {} }, 0, "http://app.test/");
     g.addNode({ id: "s2", fingerprint: "b", summary: "", payload: {} }, 1, "http://app.test/cart");
@@ -261,7 +289,7 @@ describe("coverage", () => {
     const toCart = act("go-cart", 'Click "Cart 0"');
     g.addEdge({ from: "s1", to: "s2", actionId: "go-cart", actionLabel: 'Click "Cart 0"', stepId: "st_1", action: toCart });
     // In page order: the header first, as a page lists them.
-    const onCart = [act("logo", 'Click "Shop name"'), act("cart1", 'Click "Cart 1"'), act("coupon", 'Click "Apply coupon"')];
+    const onCart = [act("remove", 'Click "Remove"', "destructive"), act("logo", 'Click "Shop name"'), act("cart1", 'Click "Cart 1"'), act("coupon", 'Click "Apply coupon"')];
     let at = "s1";
     const performed: string[] = [];
     const target = {
@@ -277,10 +305,11 @@ describe("coverage", () => {
       actions: async () => (at === "s2" ? onCart : []),
     } as unknown as Target;
     await runCoverage({
-      target, graph: g, feature: WHOLE_APP, allowDestructive: false, tried: new Map(), deadlineAt: Date.now() + 5000,
+      target, graph: g, feature: WHOLE_APP, allowDestructive: true, tried: new Map(), deadlineAt: Date.now() + 5000,
       shouldStop: () => false, emit() {}, log() {}, beginTrail() {}, recordStep() {}, onlyScreens: new Set(["s2"]),
     });
-    expect(performed.filter((p) => ["logo", "cart1", "coupon"].includes(p))).toEqual(["coupon", "logo", "cart1"]);
+    // A destructive control, when allowed, comes last: it can take away what the others need.
+    expect(performed.filter((p) => ["remove", "logo", "cart1", "coupon"].includes(p))).toEqual(["coupon", "logo", "cart1", "remove"]);
   });
 
   it("counts same-labelled controls as distinct when different actions were tried", () => {

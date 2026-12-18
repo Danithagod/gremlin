@@ -57,6 +57,8 @@ export interface PlanQuestion {
 export interface Plan {
   version: 1;
   app: string;
+  /** The origin the plan was made for; a run against another origin does not follow it */
+  origin?: string;
   features: PlanFeature[];
   questions: PlanQuestion[];
   createdAt: string;
@@ -140,9 +142,11 @@ export function normalisePlan(raw: unknown): Plan {
       ...(typeof o.declaredId === "string" ? { declaredId: o.declaredId } : {}),
     });
   }
+  const origin = str(r.origin, 200);
   return {
     version: 1,
     app: str(r.app, 400),
+    ...(origin ? { origin } : {}),
     features: features.slice(0, MAX_FEATURES),
     questions: questions.slice(0, 12),
     createdAt: str(r.createdAt, 40) || now,
@@ -311,6 +315,8 @@ export interface MakePlanOptions {
   useFile: boolean;
   /** Plan again even when the file has features */
   replan?: boolean;
+  /** The URL this run tests: a saved plan for another origin is not followed */
+  url?: string;
   log(message: string, level?: "info" | "warn" | "error"): void;
 }
 
@@ -321,28 +327,55 @@ export interface MakePlanOptions {
 export async function makePlan(opts: MakePlanOptions): Promise<{ plan: Plan | null; reused: boolean }> {
   const existing = opts.useFile ? loadPlan(opts.projectRoot) : { plan: null, errors: [] };
   for (const e of existing.errors) opts.log(e, "warn");
-  if (existing.plan?.features.length && !opts.replan) {
+  const origin = originOf(opts.url);
+  // A folder can serve more than one app (a dashboard and its docs): another app's plan is
+  // neither followed nor overwritten.
+  const otherApp = Boolean(existing.plan?.origin && origin && existing.plan.origin !== origin);
+  // A plan made when little of the app was reachable (a page that crashed on load) goes stale
+  // once the app grows: when most screens seen now lie outside every planned feature, plan
+  // again, keeping the team's answers.
+  const stale = Boolean(existing.plan?.features.length && !otherApp && outgrown(existing.plan, opts.graph));
+  if (existing.plan?.features.length && !opts.replan && !otherApp && !stale) {
     opts.log(`Plan: following ${PLAN_FILE} (${existing.plan.features.length} feature(s), ${existing.plan.questions.filter((q) => !q.answer).length} question(s) open)`);
     return { plan: existing.plan, reused: true };
   }
+  if (otherApp) opts.log(`Plan: ${PLAN_FILE} is for ${existing.plan!.origin}, not ${origin}; planning this app without saving over it`);
+  if (stale) opts.log(`Plan: most screens seen now are outside the features in ${PLAN_FILE}; planning again, keeping its answers`);
+  const save = opts.useFile && !otherApp;
   const { map, paths } = mapForPlan(opts.graph);
   const declared = opts.useFile ? loadDeclared(opts.projectRoot).claims.map((c) => `${c.page}: ${c.claim}`) : [];
-  const answered = (existing.plan?.questions ?? []).filter((q) => q.answer);
+  const answered = otherApp ? [] : (existing.plan?.questions ?? []).filter((q) => q.answer);
   const res = await opts.brain.run(planAppTask({ map, paths, declared, answers: answered.map((q) => ({ question: q.question, answer: q.answer! })) }));
   if (!res.ok || !res.value.features.length) {
     opts.log(`Plan: no plan was written (${res.ok ? "the model named no features" : res.call.error ?? "model off or failed"}); coverage runs over the whole app`, "warn");
     return { plan: null, reused: false };
   }
-  const plan = normalisePlan({ ...res.value, createdAt: existing.plan?.createdAt });
+  const plan = normalisePlan({ ...res.value, ...(origin ? { origin } : {}), createdAt: otherApp ? undefined : existing.plan?.createdAt });
   // Keep earlier answers (and the claims they created); new questions follow, up to the cap.
   const fresh = plan.questions.filter((q) => !answered.some((a) => a.id === q.id || a.question === q.question));
   plan.questions = [...answered, ...fresh].slice(0, answered.length + MAX_QUESTIONS);
-  if (opts.useFile) savePlan(opts.projectRoot, plan);
+  if (save) savePlan(opts.projectRoot, plan);
   opts.log(
     `Plan: ${plan.app ? `${plan.app} ` : ""}Features in order: ${orderFeatures(plan.features).map((f) => f.name).join(" → ")}. ` +
     `${plan.questions.filter((q) => !q.answer).length} question(s) for the team${opts.useFile ? ` in ${PLAN_FILE}` : ""}.`,
   );
   return { plan, reused: false };
+}
+
+function originOf(url: string | undefined): string {
+  try {
+    return url ? new URL(url).origin : "";
+  } catch {
+    return "";
+  }
+}
+
+/** Most screens seen in this run (at least three) lie on pages no planned feature covers. */
+export function outgrown(plan: Pick<Plan, "features">, graph: StateGraph): boolean {
+  const urls = graph.nodesList().map((n) => n.url).filter((u): u is string => Boolean(u) && /^https?:/.test(u!));
+  if (urls.length < 3) return false;
+  const outside = urls.filter((u) => !plan.features.some((f) => f.pages.length && featureMatches(f, u))).length;
+  return outside / urls.length > 0.5;
 }
 
 /** Used when there is no plan: the whole app as one feature, so coverage still runs. */
@@ -495,7 +528,10 @@ export async function runCoverage(opts: CoverageOptions): Promise<CoverageResult
       const spread = ubiquity();
       const candidates = (await target.actions(surface))
         .filter((a) => triable(a, opts.allowDestructive) && !tried.has(a.id))
+        // Destructive controls (when allowed) last: "Remove" empties the cart that "Apply
+        // coupon" needs, and coverage cannot always rebuild it (seen live, 18 Dec).
         .sort((a, b) =>
+          Number(a.risk === "destructive") - Number(b.risk === "destructive") ||
           (counts.get(labelKey(a.label)) ?? 0) - (counts.get(labelKey(b.label)) ?? 0) ||
           (spread.get(labelKey(a.label)) ?? 0) - (spread.get(labelKey(b.label)) ?? 0));
       const next = candidates[0];

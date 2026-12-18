@@ -35,10 +35,8 @@ function bundledEvaluator(): string {
 const STEP_HELPERS = `function locatorFor(page: import('@playwright/test').Page, recipe: Record<string, unknown>) {
   if (recipe.strategy === 'role') {
     const name = String(recipe.name);
-    // Names with digits ("Cart 0") match any digit run; others match exactly.
-    const matcher = /\\d/.test(name)
-      ? new RegExp('^' + name.replace(/[.*+?^\${}()|[\\]\\\\]/g, '\\\\$&').replace(/\\d+/g, '\\\\d+') + '$', 'i')
-      : name;
+    // The whole name in any case (CSS can capitalise what the page reads), any digit run ("Cart 0").
+    const matcher = new RegExp('^' + name.replace(/[.*+?^\${}()|[\\]\\\\]/g, '\\\\$&').replace(/\\d+/g, '\\\\d+') + '$', 'i');
     return page.getByRole(recipe.role as never, { name: matcher, exact: typeof matcher === 'string' }).nth(Number(recipe.index ?? 0));
   }
   if (recipe.strategy === 'testid') return page.locator('[data-testid="' + recipe.testId + '"]');
@@ -210,6 +208,7 @@ async function snapshotState(page: import('@playwright/test').Page) {
 
 for (let attempt = 1; attempt <= Number(process.env.GREMLIN_REPEATS || 1); attempt++)
 test(${JSON.stringify(findingId + " " + title)} + ' #' + attempt, async ({ page }) => {
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write']).catch(() => {});
   await page.addInitScript({content: ${JSON.stringify(SETTLE_INIT_SCRIPT)}});
   await page.goto(START_URL, { waitUntil: 'load' });
   await page.waitForTimeout(200);
@@ -308,6 +307,7 @@ ${bundledEvaluator()}
 
 for (let attempt = 1; attempt <= Number(process.env.GREMLIN_REPEATS || 1); attempt++)
 test(${JSON.stringify(findingId + " " + title)} + ' #' + attempt, async ({ page }) => {
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write']).catch(() => {});
   await page.addInitScript({content: ${JSON.stringify(SETTLE_INIT_SCRIPT)}});
   await page.goto(START_URL, { waitUntil: 'load' });
   await page.waitForTimeout(200);
@@ -372,9 +372,8 @@ const loop = ${JSON.stringify(loopActions, null, 2)} as { kind: string; payload:
 function locatorFor(page: import('@playwright/test').Page, recipe: Record<string, unknown>) {
   if (recipe.strategy === 'role') {
     const name = String(recipe.name);
-    const matcher = /\\d/.test(name)
-      ? new RegExp('^' + name.replace(/[.*+?^\${}()|[\\]\\\\]/g, '\\\\$&').replace(/\\d+/g, '\\\\d+') + '$', 'i')
-      : name;
+    // The whole name in any case (CSS can capitalise what the page reads), any digit run ("Cart 0").
+    const matcher = new RegExp('^' + name.replace(/[.*+?^\${}()|[\\]\\\\]/g, '\\\\$&').replace(/\\d+/g, '\\\\d+') + '$', 'i');
     return page.getByRole(recipe.role as never, { name: matcher, exact: typeof matcher === 'string' }).nth(Number(recipe.index ?? 0));
   }
   if (recipe.strategy === 'testid') return page.locator('[data-testid="' + recipe.testId + '"]');

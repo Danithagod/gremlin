@@ -41,3 +41,10 @@ it("replays an accepted invalid form only when the same kind of invalid value go
   // An older signal without field details keeps the plain check.
   expect(script(signal("form.accepts-invalid", "invalid"))).not.toContain("metrics.invalidFields");
 });
+
+it("matches a control's name in any case, and grants the clipboard as a person's browser does", () => {
+  const s = script(signal("control.dead", "dead"));
+  expect(s).toContain("const matcher = new RegExp('^'");
+  expect(s).not.toContain(": name;");
+  expect(s).toContain("grantPermissions(['clipboard-read', 'clipboard-write'])");
+});

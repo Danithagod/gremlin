@@ -33,6 +33,9 @@ export function parseVerification(output: string, attempts: number): VerifyResul
     if (stoppedEarly && !flaky && unexpected === 1 && Number.isInteger(expected) && Number.isInteger(skipped) && expected + unexpected + skipped === attempts) {
       return { attempts, reproduced: expected, output: `replay attempt ${expected + 1} failed; the rest were skipped` };
     }
+    // The runner could not run the script at all (it failed to load, found no test): say why.
+    const first = Array.isArray(errors) ? String(errors[0]?.message ?? "").split("\n")[0]!.trim() : "";
+    if (first) return { attempts: 0, reproduced: 0, output: redact(first).slice(0, 200) };
   } catch { /* a partial reporter stream is inconclusive */ }
   return { attempts: 0, reproduced: 0, output: "Verification interrupted, skipped or incomplete" };
 }
@@ -53,6 +56,12 @@ export async function verifyRepro(specPath: string, attempts = 3, deadlineAt = I
   // New scripts register one test per attempt so a single worker can reuse Chromium.
   // Playwright gives each test a fresh context. Retain support for previous exports.
   const batched = fs.readFileSync(specPath, "utf8").includes("process.env.GREMLIN_REPEATS");
+  // In a project whose package.json says "type": "module", Playwright would load the script as
+  // an ES module, and ES module imports ignore NODE_PATH: @playwright/test is then not found
+  // and nothing replays (seen live, 18 Dec, on a project outside this repo). Marking the
+  // script's own folder CommonJS keeps resolution on NODE_PATH, wherever the project is.
+  const marker = path.join(path.dirname(specPath), "package.json");
+  if (!fs.existsSync(marker)) fs.writeFileSync(marker, '{ "type": "commonjs" }\n');
   // A finding is confirmed only when every attempt reproduces it, so the first failed attempt
   // settles it: stop there instead of waiting out the rest (a failing replay waits on timeouts).
   const args = [cliJs, "test", path.basename(specPath), "--workers=1", "--reporter=json", "--max-failures=1"];

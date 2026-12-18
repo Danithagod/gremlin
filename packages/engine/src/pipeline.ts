@@ -30,7 +30,7 @@ export interface PipelineOptions {
   /** Loops that soak mode repeated, so degradation findings can generate a script */
   soakLoops?: Loop[];
   /** Skip verification to save time (used by --no-verify or tests) */
-  verify: (specPath: string) => Promise<{ attempts: number; reproduced: number }>;
+  verify: (specPath: string) => Promise<{ attempts: number; reproduced: number; output?: string }>;
   emit(event: Record<string, unknown> & { type: string }): void;
   log(message: string): void;
   /** Weight floor below which a cluster skips the model (PRD 12.2) */
@@ -396,7 +396,11 @@ export async function runFindingsPipeline(opts: PipelineOptions): Promise<Findin
                 ? "flaky"
                 : "not-reproduced";
         if (finding.status === "not-reproduced") finding.confidence = Math.max(0, finding.confidence / 2);
-        opts.log(`Verify ${finding.id}: reproduced ${result.reproduced} of ${result.attempts} → ${finding.status}`);
+        opts.log(
+          result.attempts === 0 && result.output
+            ? `Verify ${finding.id}: the replay did not run (${result.output}) → ${finding.status}`
+            : `Verify ${finding.id}: reproduced ${result.reproduced} of ${result.attempts} → ${finding.status}`,
+        );
         opts.emit({ type: "finding.updated", finding: snapshot(finding) });
       }
     });

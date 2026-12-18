@@ -1735,3 +1735,60 @@ B03 is missed when coverage spends the window after the scenarios on header cont
 now counts labels that differ only by a number as one control ("Cart 0", "Cart 1"), and among
 equally tried controls it takes first the ones found on the fewest screens. That puts a
 page's own controls before site chrome.
+
+### 18 Dec (evening): first runs on an app outside this repo (Voice-router)
+
+Gremlin ran from the project's own folders (`router/` for the dashboard, `router/docs/` for the
+docs site), model on, 5 min, destructive actions off. That project has no stored provider
+credentials, so its speech calls used mock providers. What broke in Gremlin, and the changes:
+
+- **Replays never ran outside this repo.** The project's package.json says `"type":
+  "module"`, so Playwright loaded the replay script as an ES module, and ES module imports
+  ignore NODE_PATH, which is how the verifier points the script at Gremlin's own
+  `@playwright/test`. Every finding came out "0 of 0, candidate". Inside this repo it had
+  only worked because resolution walked up into this repo's `node_modules`. The verifier now
+  writes `{ "type": "commonjs" }` beside each script. A replay that cannot run now logs the
+  runner's first error instead of passing silently.
+- **A link's own locator missed it.** CSS capitalised "Rate Limits guide". The label read
+  off the page was "RATE LIMITS GUIDE", and the role locator matched names exactly, so the
+  click timed out and became a confirmed "link not found". Names now match whole and in any
+  case, in the target and in replay scripts.
+- **A working copy button looked dead.** Headless Chromium refuses `clipboard.writeText`
+  unless granted. The app's catch then reset quietly, and the button was reported as giving
+  no feedback. Gremlin's context and its replays now grant clipboard read and write, as a
+  person's browser does after a click.
+- **Plans were tied to a folder, not an app.** The dashboard crashed on load, so its plan
+  had one feature ("Root page load and reload"), and every later run would have followed
+  it. A plan now records its origin. A run against another origin plans afresh without
+  saving over it. A plan is re-made, keeping the answers, when most screens seen in a run
+  (at least three) are outside every planned feature.
+
+What Gremlin found there: the dashboard throws "useConfirm must be used within a
+ConfirmProvider" on every load and renders nothing. `App` calls `useDashboardStore()`, which
+calls `useConfirm()`, above the `<ConfirmProvider>` that App itself renders. The bug is in
+the committed code, and the unit test mocks `ConfirmProvider`, so it never failed. The
+replay reproduces it 3 of 3 once the CommonJS fix is in. On the docs site, besides the two
+false positives above: horizontal scrolling at 360 px and two tap targets under 24 px, both
+confirmed 3 of 3.
+
+Two more from the docs-site re-runs:
+
+- **One over-long field threw away a whole plan.** The stale-plan check fired correctly (the
+  first plan had seen 2 of 20 paths), and the new plan was rejected because its app
+  description was over 400 characters. The plan schema now cuts text and lists at their
+  limits and drops a malformed feature, scenario, question or claim; it rejects only an
+  answer with no description or no feature list. The next run wrote an 8-feature plan
+  covering the site.
+- **Back after a click that did not navigate.** History abuse clicks once more in the page
+  after the navigation, and then expected Back to return to the page it clicked on. After a
+  copy button or a toast, which add no history entry, Back rightly leaves the page, and that
+  was confirmed as "Back skips a screen". The second click now sets the expectation only when
+  it changed the URL.
+
+Precision on the docs site (third run, before the second fix), checked by hand: of 6 findings
+confirmed 3 of 3, the page wider than the window on the Playground (1540 px at 1280, from
+`div.pg-shell`) is real; small mobile tap targets are plausible; overlapping links on one page
+could not be reproduced at rest. Two were model-written properties ("the sidebar always lists
+the current page") checked after a search had filtered the sidebar, and one was the Back
+case above. A 3 of 3 replay shows that a result repeats, not that it is a bug: property checks
+that misread the page still need work, and triage dismissed about 30 others in each run.

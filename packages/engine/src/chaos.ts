@@ -256,8 +256,14 @@ export async function runChaos(opts: ChaosOptions): Promise<ChaosResult> {
         const stepId2 = `chaos_history2_${randomUUID().slice(0, 4)}`;
         const obs2 = await perform(next, stepId2, forward.id);
         record("history-abuse", obs2.signals);
-        expected = forward.id;
-        signalStepId = stepId2;
+        // Only a click that changed the URL added a history entry for Back to undo. After one
+        // that did not (a copy button, a toggle) Back rightly leaves the page: seen live,
+        // 18 Dec, a "Copy" click reported as Back skipping a screen.
+        const urlOf = (s: { payload?: unknown }) => (s.payload as { url?: string } | undefined)?.url ?? "";
+        if (urlOf(await target.observe()) !== urlOf(forward)) {
+          expected = forward.id;
+          signalStepId = stepId2;
+        }
       }
       if (!inTime()) break;
       await target.goBack();

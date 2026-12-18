@@ -116,6 +116,9 @@ export class WebTarget implements Target {
       viewport: { width: 1280, height: 800 },
       acceptDownloads: false,
       serviceWorkers: "block",
+      // A person's browser lets a page write to the clipboard after a click; headless Chromium
+      // refuses unless granted, and a working copy button then looks dead (seen live, 18 Dec).
+      permissions: ["clipboard-read", "clipboard-write"],
       ...(!config.authFile && !config.loginFile ? {
         recordVideo: { dir: path.join(this.opts.storeDir, "video"), size: { width: 1280, height: 800 } },
       } : {}),

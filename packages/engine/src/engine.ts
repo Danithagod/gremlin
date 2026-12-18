@@ -278,7 +278,7 @@ export class Engine {
       if (config.modes.includes("plan") && !this.agent && !stopped()) {
         planRan = true;
         this.emit({ type: "phase.changed", phase: "plan" });
-        const planning = makePlan({ projectRoot, brain: this.brain, graph: this.graph, useFile: useFiles, log: (m, level) => this.log(m, level) });
+        const planning = makePlan({ projectRoot, brain: this.brain, graph: this.graph, useFile: useFiles, url: config.url, log: (m, level) => this.log(m, level) });
         let planned = false;
         void planning.then(() => { planned = true; }, () => { planned = true; });
         const tried = new Map<string, Set<string>>();
