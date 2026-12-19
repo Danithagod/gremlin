@@ -1,4 +1,4 @@
-import type { FindingView, GraphView, ModelCallView, RunSummary } from "./types";
+import type { DesignIssueView, FindingView, GraphView, ModelCallView, RunSummary } from "./types";
 
 async function json<T>(res: Response): Promise<T> {
   if (!res.ok) {
@@ -24,6 +24,8 @@ export const api = {
   run: (id: string) => fetch(`/api/runs/${id}`).then((r) => json<RunSummary>(r)),
   findings: (id: string) => fetch(`/api/runs/${id}/findings`).then((r) => json<{ findings: FindingView[] }>(r)).then((d) => d.findings),
   graph: (id: string) => fetch(`/api/runs/${id}/graph`).then((r) => json<GraphView>(r)),
+  /** A run's design issues as saved (design.json): every page each one was measured on */
+  design: (id: string) => fetch(`/api/runs/${id}/design`).then((r) => json<{ issues: DesignIssueView[] }>(r)).then((d) => d.issues),
   ledger: (id: string) => fetch(`/api/runs/${id}/ledger`).then((r) => json<{ calls: ModelCallView[] }>(r)).then((d) => d.calls),
   startRun: (body: Record<string, unknown>) =>
     post("/api/runs", body).then((r) => json<RunSummary>(r)),
@@ -34,6 +36,13 @@ export const api = {
     post(`/api/findings/${findingId}/replay?runId=${encodeURIComponent(runId)}`).then((r) =>
       json<{ attempts: number; reproduced: number }>(r),
     ),
+  /** A run's learned design system, and whether the project has accepted one (PRD §15.6) */
+  designSystem: (runId: string) =>
+    fetch(`/api/design-system?runId=${encodeURIComponent(runId)}`).then((r) => json<{ runId: string | null; system: unknown | null; accepted: boolean }>(r)),
+  /** Accept a run's learned system into the project: gremlin.design.json and DESIGN.md */
+  acceptDesignSystem: (runId: string) => post("/api/design-system/accept", { runId }).then((r) => json<{ files: string[]; runId: string }>(r)),
+  /** Keep one drift issue's style as an intended variant of the accepted system */
+  acceptVariant: (runId: string, issueId: string) => post("/api/design-system/variant", { runId, issueId }).then((r) => json<{ ok: boolean }>(r)),
   /** Write the static report (a POST: it writes files) and return its artifact URL. */
   report: (runId: string) =>
     post(`/api/runs/${encodeURIComponent(runId)}/report`).then((r) => json<{ htmlPath: string; url: string }>(r)),

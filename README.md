@@ -99,10 +99,11 @@ scenarios, the contract exercise and the design pass, which the 16 Dec runs belo
 | `16-59-48` main path completes forms; writing replays run alone; chaos +3% | 13 / 14 | 47 | B03 |
 | `17-08-48` invalid fields named in the finding | 14 / 14 | 55 | none |
 | `17-13-45` same code | 13 / 14 | 53 | B03 |
+| `09-03-47` (19 Dec) steadier design review; Back checked only after a real navigation | 13 / 14 | 51 | B01: exploration opened only the first product's dialog |
 
 With the model off (`--brain off`, no plan, no scenarios) the same 5 minutes find 8 / 14
 (`17-18-32`): the bugs behind a filled cart and a placed order need the model's scenarios.
-Recall still moves with the plan the model writes. The last three rows are consecutive runs,
+Recall still moves with the plan the model writes. The rows from `16-59-48` to `17-13-45` are consecutive runs,
 not picked; every run between fixes, worse ones included, is in `docs/decisions.md`.
 
 **Design drift (set D, PRD §17.3):** six near-miss drifts, each one component on one page.
@@ -112,10 +113,30 @@ not picked; every run between fixes, worse ones included, is in `docs/decisions.
 | `--bugs d`, model off | 6 / 6 | none judged | 0 |
 | `--bugs off`, model off (clean shop) | n/a | n/a | 0 |
 | `--bugs d`, keyed (31 calls) | 6 / 6 | 6 / 6 | 0 |
+| `--bugs d`, keyed, 19 Dec code (drift judged only with both crops) | 6 / 6 | 6 / 6 | 0 |
 
 Set D and B01–B14 were written by the people who built the detectors and the learner, after
 the thresholds were set: they are regression tests, not held-out measures. What changed and
 why is in `docs/decisions.md` (18 Dec).
+
+### Outside this repo (19 Dec): the Voice-router docs site
+
+An app Gremlin was not tuned on (Danish's own; 20 pages, Vite + React), keyed, 5 minutes, two
+consecutive runs of the same code with the same settings:
+
+| | 18 Dec code (3 runs) | 19 Dec code (`08-48-39`, `08-55-03`) |
+|---|---|---|
+| Measured design issues | 15, 8 of them "high" | 14 and 14, 4 "high" in each |
+| Design facts shared between runs | 48–50% (95% when the same pages happened to be picked) | 100% |
+| Same issue ids, severities and pages in both runs | no | yes |
+| One faint header label on three pages | 3 issues | 1 issue listing the 3 pages |
+| Design-review model calls | 4 | 4 |
+
+Every high-severity issue was checked against its crop by hand: a 2.65:1 subtitle, a 2.37:1
+callout title, 2.18:1 code-block labels and content cut off at 390 px. Functional findings still
+vary between the two runs (3 and 5 confirmed), and two of them are false positives being fixed:
+a property written about the sidebar that a search filters, and a Back check after a copy
+button.
 
 ### Earlier (16 Dec): explore, mission, chaos, soak only
 

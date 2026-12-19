@@ -394,7 +394,15 @@ function RunPanel({
       onExport: finished && !failed ? () => void exportReport(runId) : null,
     };
   }, [totals, rest.findings, summary, outboundCalls, finished, failed, runId]);
-  const design = useRunSelect(runId, (s) => s.design);
+  const live = useRunSelect(runId, (s) => s.design);
+  // Once the run is over, design.json is the full record (an event log from before 19 Dec
+  // does not carry the pages an issue was measured on after it was raised).
+  const saved = useQuery({ queryKey: ["design", runId], queryFn: () => api.design(runId), enabled: finished }).data;
+  const design = useMemo(() => {
+    if (!saved?.length) return live;
+    const byId = new Map(saved.map((d) => [d.id, d]));
+    return [...live.map((d) => byId.get(d.id) ?? d), ...saved.filter((d) => !live.some((x) => x.id === d.id))];
+  }, [live, saved]);
   const plan = useRunSelect(runId, (s) => s.plan);
   const planResult = useRunSelect(runId, (s) => s.planResult);
   const designSystem = useRunSelect(runId, (s) => s.designSystem);

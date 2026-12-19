@@ -362,8 +362,9 @@ export function reduce(s: RunState, evt: Record<string, unknown>): RunState {
       return { ...s, findings: [...others, f] };
     }
     case "design.issue": {
+      // An issue raised earlier comes again when it is measured on another page: update it in place.
       const d = evt.issue as DesignIssueView;
-      return { ...s, design: [...s.design.filter((x) => x.id !== d.id), d] };
+      return { ...s, design: s.design.some((x) => x.id === d.id) ? s.design.map((x) => (x.id === d.id ? d : x)) : [...s.design, d] };
     }
     case "plan.ready":
       return { ...s, plan: evt.plan as PlanView };

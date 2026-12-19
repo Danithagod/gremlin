@@ -114,6 +114,8 @@ export interface DesignIssueView {
   why: string;
   fix: string;
   url: string;
+  /** Every page the same measurements were taken on; `url` is the first */
+  pages?: string[];
   viewports: string[];
   facts: { id: string; kind: string; message: string; value: string; expected: string; basis: "tokens" | "page"; selector: string; sample: string }[];
   crop: string | null;

@@ -1792,3 +1792,50 @@ could not be reproduced at rest. Two were model-written properties ("the sidebar
 the current page") checked after a search had filtered the sidebar, and one was the Back
 case above. A 3 of 3 replay shows that a result repeats, not that it is a bug: property checks
 that misread the page still need work, and triage dismissed about 30 others in each run.
+
+## 19 Dec 2026: design review that repeats
+
+Looking at Gremlin's own design output on the Voice-router docs site (three runs, crops and
+contrast values checked by eye): the measurements were right, the way they became issues was
+not steady. One faint header label on three pages was three issues, so 8 "high" issues were 4
+problems; the model set severity, so the same fact ranked differently between runs; a page that
+never rendered got five opinions; one drift verdict was given without the established
+component's picture; and the pages reviewed depended on visit counts, so two runs reviewed
+different pages and shared about half their design facts. Changes, all inside §15.5–15.6:
+
+- **One issue per measurement, on every page it is on.** A measurement is the same when its
+  kind, selector and value are; measured again elsewhere it joins its issue (`pages` lists
+  them), and only new measurements go to the model. A page with nothing new costs no call.
+  Each measurement belongs to one issue, even when the model cites it twice.
+- **Severity from the numbers.** Contrast under two thirds of what WCAG asks (under 3:1 for
+  body text), content cut off by the window and broken images are high; clipped or spilling
+  text, stretched images, fallback fonts and departures from the project's tokens are medium;
+  1–2 px details are low. The model words an issue; code ranks it.
+- **The model cannot drop a serious measurement by leaving it out.** A high-severity fact it
+  neither cites nor calls intentional stands as its own issue; a fact it calls intentional is
+  not asked about again in that run.
+- **Nothing rendered, nothing reviewed.** No text and no measurements: logged, no model call.
+- **Review pages chosen without visit counts:** the start page, then the first page of each
+  planned feature, then the rest by depth and path.
+- **No drift verdict without both pictures.** A candidate missing either crop stays a listed
+  candidate; a style first seen on a crowded page (8 crops per screen) is cropped on its next.
+- **Token files by content.** `init` suggested token files by name only and missed
+  Voice-router's `src/styles.css` (24 variables on `:root`). Any stylesheet under the usual
+  source folders with six or more variables on `:root` is now suggested. A 0 px radius is kept
+  as a token (square-cornered designs), and circles and pills are no longer counted as corner
+  radii.
+- **Studio:** the Design tab can accept a run's learned system into the project, and mark a
+  drift issue as an intended variant (the routes existed; the buttons did not).
+- **Back after a copy button, again.** The 18 Dec fix covered the second click of the history
+  check; this time the first click was the copy button, picked as a "navigation" because two
+  docs pages share a screen fingerprint in the graph. The check now runs only when that click
+  changed the URL right then. Confirmed on the next docs run (skipped, logged); B09, the
+  planted Back bug, is still found.
+
+Results with these changes: the docs site gave the same 14 measured design issues, severities
+and pages in three consecutive runs (fact overlap 100%; 48–50% between 18 Dec runs that picked
+different pages), with 4 design-review calls each. Buggy-shop keyed: 13 / 14 (`09-03-47`; B01
+missed because exploration opened only the first product's dialog in its 54 s, unrelated to
+these changes: the Aurora Lamp is the third of 13 cards). Design set D keyed: 6 / 6 measured,
+6 / 6 judged drift, 0 unplanted. Still open on the docs site: two model-written properties
+("the sidebar lists the current page") that a search filter breaks.

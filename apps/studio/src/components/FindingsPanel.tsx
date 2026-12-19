@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { DesignIssueView, DesignSystemView, FindingView, PlanResultView, PlanView, SurfaceView } from "@/types";
-import { artifactUrl } from "@/api";
+import { api, artifactUrl } from "@/api";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { GremlinMark } from "@/components/GremlinMark";
@@ -243,6 +243,40 @@ function DesignList({ runId, issues, system }: { runId: string; issues: DesignIs
   );
   const opinions = issues.filter((i) => i.basis === "opinion");
   const [open, setOpen] = useState<string | null>(null);
+  // The learned system on disk for this run, and whether the project already has an accepted one.
+  const [onDisk, setOnDisk] = useState<{ has: boolean; accepted: boolean } | null>(null);
+  const [acceptState, setAcceptState] = useState<{ busy: boolean; note: string | null; error: boolean }>({ busy: false, note: null, error: false });
+  const [variants, setVariants] = useState<Record<string, "busy" | "done" | "error">>({});
+  useEffect(() => {
+    let live = true;
+    api
+      .designSystem(runId)
+      .then((d) => live && setOnDisk({ has: Boolean(d.system) && d.runId === runId, accepted: d.accepted }))
+      .catch(() => live && setOnDisk(null));
+    return () => {
+      live = false;
+    };
+  }, [runId, system?.screens]);
+  const accept = () => {
+    setAcceptState({ busy: true, note: null, error: false });
+    api
+      .acceptDesignSystem(runId)
+      .then((r) => {
+        setAcceptState({ busy: false, note: `Wrote ${r.files.join(" and ")} to the project. Later runs report drift from it.`, error: false });
+        setOnDisk((d) => (d ? { ...d, accepted: true } : d));
+      })
+      .catch((err: Error) => setAcceptState({ busy: false, note: err.message, error: true }));
+  };
+  const keepVariant = (issueId: string) => {
+    setVariants((v) => ({ ...v, [issueId]: "busy" }));
+    api
+      .acceptVariant(runId, issueId)
+      .then(() => {
+        setVariants((v) => ({ ...v, [issueId]: "done" }));
+        setOnDisk((d) => (d ? { ...d, accepted: true } : d));
+      })
+      .catch(() => setVariants((v) => ({ ...v, [issueId]: "error" })));
+  };
   return (
     <>
       <div className="px-1 pt-2.5 pb-2 text-[12px] leading-snug text-muted-foreground sm:pt-3">
@@ -250,6 +284,21 @@ function DesignList({ runId, issues, system }: { runId: string; issues: DesignIs
         {system && (
           <span className="mt-0.5 block">
             Learned from {system.screens} screen{system.screens === 1 ? "" : "s"}: {system.variants} component variant{system.variants === 1 ? "" : "s"}, {system.drift} near-duplicate{system.drift === 1 ? "" : "s"}. DESIGN.md is in the run folder.
+          </span>
+        )}
+        {onDisk?.has && (
+          <span className="mt-2 flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
+            <button
+              type="button"
+              onClick={accept}
+              disabled={acceptState.busy}
+              className="h-8 shrink-0 rounded-[10px] border-[1.5px] border-border bg-card px-3 text-[12.5px] font-semibold text-foreground outline-none transition-colors duration-200 hover:bg-paper focus-visible:ring-2 focus-visible:ring-ring active:translate-y-px disabled:opacity-60"
+            >
+              {acceptState.busy ? "Accepting…" : onDisk.accepted ? "Accept this run's system instead" : "Accept as the design system"}
+            </button>
+            <span className={cn("min-w-0 text-[11.5px] leading-snug", acceptState.error && "text-destructive")}>
+              {acceptState.note ?? (onDisk.accepted ? "The project has an accepted system (gremlin.design.json); runs check against it." : "Writes gremlin.design.json and DESIGN.md; later runs check against them.")}
+            </span>
           </span>
         )}
       </div>
@@ -282,7 +331,7 @@ function DesignList({ runId, issues, system }: { runId: string; issues: DesignIs
                   </span>
                   <span className="line-clamp-2 text-[14.5px] leading-snug font-semibold [overflow-wrap:anywhere]">{d.title}</span>
                   <span className="text-[12px] text-muted-foreground">
-                    {pathOf(d.url)} · {d.facts.length} measurement{d.facts.length === 1 ? "" : "s"}
+                    {pagesLine(d)} · {d.facts.length} measurement{d.facts.length === 1 ? "" : "s"}
                     {d.facts.some((f) => f.basis === "tokens") ? " · against your tokens" : ""}
                   </span>
                 </button>
@@ -323,6 +372,25 @@ function DesignList({ runId, issues, system }: { runId: string; issues: DesignIs
                         {d.fix}
                       </p>
                     )}
+                    {d.compare && (
+                      <span className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
+                        <button
+                          type="button"
+                          onClick={() => keepVariant(d.id)}
+                          disabled={variants[d.id] === "busy" || variants[d.id] === "done"}
+                          className="h-8 shrink-0 rounded-[10px] border-[1.5px] border-border bg-card px-3 text-[12.5px] font-semibold outline-none transition-colors duration-200 hover:bg-paper focus-visible:ring-2 focus-visible:ring-ring active:translate-y-px disabled:opacity-60"
+                        >
+                          {variants[d.id] === "done" ? "Kept as a variant" : variants[d.id] === "busy" ? "Saving…" : "It's an intended variant"}
+                        </button>
+                        <span className={cn("min-w-0 text-[11.5px] leading-snug text-muted-foreground", variants[d.id] === "error" && "text-destructive")}>
+                          {variants[d.id] === "done"
+                            ? "Added to gremlin.design.json: later runs will not flag it."
+                            : variants[d.id] === "error"
+                              ? "Could not save it. Is the run's design system still on disk?"
+                              : "Adds this style to the accepted system."}
+                        </span>
+                      </span>
+                    )}
                   </div>
                 )}
               </div>
@@ -354,6 +422,14 @@ function pathOf(url: string): string {
   } catch {
     return url;
   }
+}
+
+/** Where a design issue was measured: its first page, and how many more share it. */
+function pagesLine(d: DesignIssueView): string {
+  const pages = d.pages?.length ? d.pages : [pathOf(d.url)];
+  if (pages.length === 1) return pages[0]!;
+  if (pages.length <= 3) return pages.join(", ");
+  return `${pages.slice(0, 2).join(", ")} and ${pages.length - 2} more pages`;
 }
 
 function Report({ report, counts }: { report: ReportData; counts: Record<"bugs" | "review" | "cleared", number> }) {

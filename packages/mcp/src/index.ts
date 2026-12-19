@@ -175,6 +175,7 @@ export const schemas = {
           why: z.string(),
           fix: z.string(),
           viewports: z.array(z.string()),
+          pages: z.array(z.string()).describe("Every page the same measurements were taken on (the first is where it was raised)"),
           facts: z.array(z.object({ kind: z.string(), message: z.string(), selector: z.string(), value: z.string(), expected: z.string() })),
           crop: z.string().nullable().describe("Absolute path of a crop with the elements outlined"),
         }),
@@ -735,8 +736,8 @@ export function createMcpServer(opts: McpOptions): McpServer {
     async ({ runId, phone }) => {
       try {
         type Fact = { kind: string; message: string; selector: string; value: string; expected: string; basis: string };
-        type Issue = { id: string; title: string; severity: "high" | "medium" | "low"; why: string; fix: string; viewports: string[]; facts: Fact[]; crop: string | null; shot: string | null };
-        const r = await agentCall<{ url: string; issues: Issue[]; opinions: Issue[]; intentional: { fact: { message: string }; reason: string }[]; factsMeasured: number; usedModel: boolean }>(
+        type Issue = { id: string; title: string; severity: "high" | "medium" | "low"; why: string; fix: string; viewports: string[]; pages?: string[]; facts: Fact[]; crop: string | null; shot: string | null };
+        const r = await agentCall<{ url: string; issues: Issue[]; opinions: Issue[]; intentional: { fact: { message: string }; reason: string }[]; factsMeasured: number; newFacts?: number; usedModel: boolean; nothingRendered?: boolean }>(
           runId,
           { op: "design", phone: phone === true },
         );
@@ -750,18 +751,23 @@ export function createMcpServer(opts: McpOptions): McpServer {
           modelReviewed: r.usedModel,
           screenshot: shot,
           issues: r.issues.map((i) => ({
-            id: i.id, title: i.title, severity: i.severity, why: i.why, fix: i.fix, viewports: i.viewports,
+            id: i.id, title: i.title, severity: i.severity, why: i.why, fix: i.fix, viewports: i.viewports, pages: i.pages ?? [],
             facts: i.facts.map((f) => ({ kind: f.kind, message: f.message, selector: f.selector, value: f.value, expected: f.expected })),
             crop: abs(i.crop),
           })),
           opinions: r.opinions.map((o) => ({ title: o.title, why: o.why })),
           intentional: r.intentional.map((i) => ({ fact: i.fact.message, reason: i.reason })),
         };
-        const lines = data.issues.map((i) => `${i.id} [${i.severity}] ${i.title}${i.fix ? ` — fix: ${i.fix}` : ""}`);
-        const text =
-          `${data.factsMeasured} fact(s) measured on ${data.url}; ${data.issues.length} issue(s), ${data.opinions.length} opinion(s).` +
-          (lines.length ? `\n${lines.join("\n")}` : "") +
-          (data.modelReviewed ? "" : "\nThe model gave no usable answer, so each measured fact is listed as its own issue.");
+        const lines = data.issues.map((i) => `${i.id} [${i.severity}] ${i.title}${i.pages.length > 1 ? ` (also on ${i.pages.slice(1, 4).join(", ")}${i.pages.length > 4 ? ", …" : ""})` : ""}${i.fix ? ` — fix: ${i.fix}` : ""}`);
+        const text = r.nothingRendered
+          ? `Nothing rendered on ${data.url}: no text and nothing to measure, so it was not reviewed. Is the page blank, crashed or still loading?`
+          : `${data.factsMeasured} fact(s) measured on ${data.url}; ${data.issues.length} issue(s), ${data.opinions.length} opinion(s).` +
+            (lines.length ? `\n${lines.join("\n")}` : "") +
+            (r.newFacts === 0 && data.factsMeasured > 0
+              ? "\nEvery measurement here was raised or settled on an earlier screen, so the model was not asked again."
+              : data.modelReviewed
+                ? ""
+                : "\nThe model gave no usable answer, so each measured fact is listed as its own issue.");
         const images: { type: "image"; data: string; mimeType: string }[] = [];
         const MAX_IMAGE = 1_000_000; // per file: the full screenshot can be 1280x2400
         const MAX_TOTAL = 3_000_000; // across all attachments, so many issues cannot blow up the result

@@ -243,6 +243,14 @@ export async function runChaos(opts: ChaosOptions): Promise<ChaosResult> {
       const obs = await perform(navStep.action, stepId, before.id);
       record("history-abuse", obs.signals);
       const forward = await target.observe();
+      const urlOf = (s: { payload?: unknown }) => (s.payload as { url?: string } | undefined)?.url ?? "";
+      // The graph can call a click a navigation when two pages share a screen fingerprint;
+      // what counts is whether this click changed the URL now. A copy button that did not has
+      // no history entry for Back to undo (seen live, 19 Dec, after the second-click fix).
+      if (urlOf(forward) === urlOf(before)) {
+        opts.log(`Chaos: history abuse skipped "${navStep.action.label}": it did not change the URL this time`);
+        continue;
+      }
       // If the screen we landed on offers its own way to move on (a link in the page body,
       // not site navigation), take it and check Back restores the screen we left.
       const forwardActions = await target.actions(forward);
@@ -259,7 +267,6 @@ export async function runChaos(opts: ChaosOptions): Promise<ChaosResult> {
         // Only a click that changed the URL added a history entry for Back to undo. After one
         // that did not (a copy button, a toggle) Back rightly leaves the page: seen live,
         // 18 Dec, a "Copy" click reported as Back skipping a screen.
-        const urlOf = (s: { payload?: unknown }) => (s.payload as { url?: string } | undefined)?.url ?? "";
         if (urlOf(await target.observe()) !== urlOf(forward)) {
           expected = forward.id;
           signalStepId = stepId2;

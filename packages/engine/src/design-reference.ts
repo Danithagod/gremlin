@@ -56,7 +56,39 @@ export function suggestTokenFiles(projectRoot: string): string[] {
       tryFile(rel);
     }
   }
+  // Any other stylesheet that declares a set of variables on :root is a token file by another
+  // name (Voice-router keeps its tokens in src/styles.css, which the names above missed).
+  for (const rel of cssWithRootVariables(projectRoot)) if (!out.includes(rel)) out.push(rel);
   return out.slice(0, 8);
+}
+
+/** Stylesheets under the usual source folders with at least six custom properties on :root, most first. */
+function cssWithRootVariables(projectRoot: string): string[] {
+  const found: { rel: string; vars: number }[] = [];
+  const visit = (dir: string, depth: number) => {
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(path.join(projectRoot, dir), { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const e of entries) {
+      const rel = dir ? `${dir}/${e.name}` : e.name;
+      if (e.isDirectory()) {
+        if (depth < 3 && !e.name.startsWith(".") && !["node_modules", "dist", "build", "out", "coverage"].includes(e.name)) visit(rel, depth + 1);
+      } else if (/\.(css|scss)$/i.test(e.name)) {
+        try {
+          const text = fs.readFileSync(path.join(projectRoot, rel), "utf8").slice(0, 200_000);
+          const vars = [...text.matchAll(/:root\s*\{([^}]*)\}/g)].reduce((n, m) => n + (m[1]!.match(/--[\w-]+\s*:/g)?.length ?? 0), 0);
+          if (vars >= 6) found.push({ rel, vars });
+        } catch {
+          /* unreadable: skip */
+        }
+      }
+    }
+  };
+  for (const dir of ["src", "app", "styles", "assets"]) visit(dir, 1);
+  return found.sort((a, b) => b.vars - a.vars || a.rel.localeCompare(b.rel)).map((f) => f.rel);
 }
 
 export function loadDesignReference(projectRoot: string): DesignReference | null {
@@ -74,7 +106,7 @@ export function loadDesignReference(projectRoot: string): DesignReference | null
       for (const v of values("fontFamily")) if (typeof v === "string") ref.fonts.push(v);
       for (const v of values("radius")) {
         const px = typeof v === "string" ? lengthPx(v) : null;
-        if (px) ref.radii.push(px);
+        if (px !== null) ref.radii.push(px);
       }
       ref.sources.push("gremlin.design.json");
     } catch {
@@ -117,7 +149,7 @@ function lengthPx(value: string): number | null {
   const m = /^(-?[\d.]+)(px|rem)?$/.exec(value.trim());
   if (!m) return null;
   const n = Number(m[1]) * (m[2] === "rem" ? 16 : 1);
-  return Number.isFinite(n) && n > 0 && n < 400 ? Math.round(n * 100) / 100 : null;
+  return Number.isFinite(n) && n >= 0 && n < 400 ? Math.round(n * 100) / 100 : null;
 }
 
 function readCssLike(text: string, ref: DesignReference): void {
@@ -130,7 +162,7 @@ function readCssLike(text: string, ref: DesignReference): void {
     else if (/font|family|sans|serif|mono/.test(name) && !/size|weight|leading|tracking|feature/.test(name)) ref.fonts.push(...familiesIn(value));
     else if (/radius|rounded/.test(name)) {
       const px = lengthPx(value);
-      if (px) ref.radii.push(px);
+      if (px !== null) ref.radii.push(px);
     } else if (/space|spacing|gap|gutter|pad/.test(name)) {
       const px = lengthPx(value);
       if (px) ref.spacing.push(px);
@@ -147,7 +179,7 @@ function readCssLike(text: string, ref: DesignReference): void {
   const radiusBlock = /borderRadius\s*:\s*\{([\s\S]*?)\}/.exec(text)?.[1];
   if (radiusBlock) for (const m of radiusBlock.matchAll(/["']([\d.]+(?:px|rem))["']/g)) {
     const px = lengthPx(m[1]!);
-    if (px) ref.radii.push(px);
+    if (px !== null) ref.radii.push(px);
   }
 }
 
@@ -170,7 +202,7 @@ function readJsonTokens(text: string, ref: DesignReference): void {
     else if (/font|family/.test(key) && !/size|weight/.test(key)) ref.fonts.push(...familiesIn(value));
     else if (/radius/.test(key)) {
       const px = lengthPx(typeof node === "number" ? `${node}px` : value);
-      if (px) ref.radii.push(px);
+      if (px !== null) ref.radii.push(px);
     } else if (/space|spacing|gap/.test(key)) {
       const px = lengthPx(typeof node === "number" ? `${node}px` : value);
       if (px) ref.spacing.push(px);

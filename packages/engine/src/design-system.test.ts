@@ -24,8 +24,14 @@ const PRIMARY: ComponentStyle = { bg: "#2563eb", fg: "#ffffff", border: "none", 
 const SECONDARY: ComponentStyle = { ...PRIMARY, bg: "#ffffff", fg: "#111827", border: "1px #d1d5db" };
 const button = (style: ComponentStyle, text: string): ComponentSample => ({ kind: "button", style, text, selector: "button", box: { x: 10, y: 10, w: 120, h: style.height } });
 
-/** A target that crops nothing (no designCrop) and samples what it is given. */
-const target = { kind: "web", designComponents: async () => ({ url: "", viewport: { width: 1280, height: 800 }, components: [] }) } as unknown as Target;
+/** A target that samples what it is given and writes a stand-in crop for each new style. */
+const target = {
+  kind: "web",
+  designComponents: async () => ({ url: "", viewport: { width: 1280, height: 800 }, components: [] }),
+  designCrop: async (_boxes: unknown, _label: string, out: string) => (fs.mkdirSync(path.dirname(out), { recursive: true }), fs.writeFileSync(out, "png"), true),
+} as unknown as Target;
+/** One that takes no crops at all. */
+const blind = { kind: "web", designComponents: target.designComponents } as unknown as Target;
 
 function brainSaying(verdicts: string[]): Brain & { seen: BrainTask<unknown>[] } {
   const state = emptyBudgetState(100);
@@ -125,6 +131,28 @@ describe("learning across screens", () => {
     await off.add("http://app.test/compact", [button({ ...PRIMARY, height: 36 }, "Filter")]);
     expect(await off.judge(brainSaying([]), new DesignLog(tmp()), { deadlineAt: Date.now() + 5000 })).toEqual([]);
     expect(off.write().drift[0]!.status).toBe("unsure");
+  });
+
+  it("does not ask about a near-duplicate without a picture of both", async () => {
+    const learner = new DesignSystemLearner(blind, { storeRoot: tmp(), baseDir: tmp(), accepted: null });
+    await learner.add("http://app.test/", [button(PRIMARY, "Save")]);
+    await learner.add("http://app.test/a", [button(PRIMARY, "Save")]);
+    await learner.add("http://app.test/b", [button({ ...PRIMARY, height: 37 }, "Go")]);
+    const brain = brainSaying(["drift"]);
+    expect(await learner.judge(brain, new DesignLog(tmp()), { deadlineAt: Date.now() + 5000 })).toEqual([]);
+    expect(brain.seen).toEqual([]);
+    expect(learner.write().drift[0]).toMatchObject({ status: "candidate", reason: expect.stringContaining("Not judged") });
+  });
+
+  it("crops a style on its next page when the page it first appeared on had no room left", async () => {
+    const learner = new DesignSystemLearner(target, { storeRoot: tmp(), baseDir: tmp(), accepted: null });
+    // Nine new styles on one screen: only eight get a crop there.
+    const nine = Array.from({ length: 9 }, (_, i) => button({ ...PRIMARY, radius: i * 3 }, `B${i}`));
+    await learner.add("http://app.test/", nine);
+    const ninth = () => learner.write().variants.find((v) => v.style.radius === 24);
+    expect(ninth()?.crop).toBeUndefined();
+    await learner.add("http://app.test/other", [nine[8]!]);
+    expect(ninth()?.crop).toMatch(/components\/V9\.png$/);
   });
 });
 

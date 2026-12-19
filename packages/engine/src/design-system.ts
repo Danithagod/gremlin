@@ -332,8 +332,9 @@ export class DesignSystemLearner {
       if (entry.examples.length < 3 && !entry.examples.some((e) => e.page === page)) {
         const ex: StyleExample = { page, url, text: c.text, selector: c.selector, box: c.box };
         entry.examples.push(ex);
-        // The first example of a style gets a crop, so it can be shown beside a near-duplicate.
-        if (entry.examples.length === 1 && newHere < 8 && this.crops < (this.opts.maxCrops ?? 60) && this.target.designCrop) {
+        // A style gets a crop on the first page that has room for one, so it can be shown beside a
+        // near-duplicate (a style first seen on a crowded page is cropped on its next one).
+        if (!entry.examples.some((e) => e.crop) && newHere < 8 && this.crops < (this.opts.maxCrops ?? 60) && this.target.designCrop) {
           const rel = path.join("design", "components", `${entry.id}.png`).replace(/\\/g, "/");
           newHere++;
           this.crops++;
@@ -404,8 +405,7 @@ export class DesignSystemLearner {
     for (const c of candidates) {
       if (c.status !== "candidate") continue;
       if (asked >= (opts.max ?? 8) || Date.now() >= opts.deadlineAt) break;
-      asked++;
-      const ex = c.entry.examples[0];
+      const ex = c.entry.examples.find((x) => x.crop) ?? c.entry.examples[0];
       const ref = c.established.examples.find((x) => x.crop) ?? c.established.examples[0];
       const images = [ref?.crop, ex?.crop].flatMap((rel) => {
         if (!rel) return [];
@@ -415,13 +415,20 @@ export class DesignSystemLearner {
           return [];
         }
       });
+      if (images.length !== 2) {
+        // The question is "do these two look like the same thing?": without both pictures the
+        // model would be judging numbers alone (it did, 18 Dec). It stays a listed candidate.
+        c.reason = "Not judged: a picture of one of the two was not taken.";
+        continue;
+      }
+      asked++;
       const res = await brain.run({
         ...componentDriftTask({
           kind: c.entry.kind,
           established: { pages: c.established.pages, count: c.established.count, text: ref?.text ?? "", style: styleLine(c.established.style) },
           candidate: { page: c.entry.pages.join(", "), count: c.entry.count, text: ex?.text ?? "", style: styleLine(c.entry.style) },
           differences: c.diffs.map((d) => d.text),
-          images: images.length === 2 ? images : [],
+          images,
         }),
         deadlineAt: opts.deadlineAt,
       });

@@ -153,7 +153,7 @@ function designHtml(issues: DesignIssue[]): string {
       return `<article class="finding">
         <div class="tag ${tone}"><span class="id">${escapeHtml(i.id)}</span> design · ${escapeHtml(i.severity)}</div>
         <h3>${escapeHtml(i.title)}</h3>
-        <div class="meta">${escapeHtml(page)} · ${escapeHtml(i.viewports.join(", "))}${i.verdict ? ` · reviewed: ${escapeHtml(i.verdict)}` : ""}</div>
+        <div class="meta">${escapeHtml(i.pages && i.pages.length > 1 ? i.pages.join(", ") : page)} · ${escapeHtml(i.viewports.join(", "))}${i.verdict ? ` · reviewed: ${escapeHtml(i.verdict)}` : ""}</div>
         <div class="grid2">
           <div class="box"><h4>Why it matters</h4>${escapeHtml(i.why || "—")}</div>
           <div class="box"><h4>Fix</h4>${escapeHtml(i.fix || "—")}</div>

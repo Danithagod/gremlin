@@ -183,7 +183,14 @@ export function measureDesign(input: MeasureInput): RawDesign {
   }
 
   // Corner radii.
-  const radiusUses = els.map(({ el, cs }) => ({ el, r: px(cs.borderTopLeftRadius) })).filter((u) => u.r > 0 && u.r < 100);
+  // A circle or a pill (radius at least half the short side) is a shape, not a corner radius.
+  const radiusUses = els
+    .map(({ el, cs }) => ({ el, r: px(cs.borderTopLeftRadius) }))
+    .filter((u) => {
+      if (!(u.r > 0 && u.r < 100)) return false;
+      const b = u.el.getBoundingClientRect();
+      return u.r < Math.min(b.width, b.height) / 2 - 0.5;
+    });
   const radii = tally(radiusUses.map((u) => Math.round(u.r)));
   const tokenRadii = input.tokens?.radii ?? [];
   for (const [r, count] of radii) {

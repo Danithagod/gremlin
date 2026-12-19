@@ -418,6 +418,8 @@ export interface DesignIssue {
   why: string;
   fix: string;
   url: string;
+  /** Every page (path) the same measurements were taken on; `url` is the first */
+  pages?: string[];
   /** Viewports it was measured at, e.g. ["1280x800", "390x844"] */
   viewports: string[];
   facts: DesignFact[];

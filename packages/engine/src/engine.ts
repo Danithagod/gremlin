@@ -19,7 +19,7 @@ import { runFindingsPipeline } from "./pipeline.js";
 import { Oracle } from "./oracle.js";
 import { runExercise } from "./exercise.js";
 import { AgentSession } from "./agent-session.js";
-import { DesignLog, canReviewDesign, reviewDesign } from "./design-review.js";
+import { DesignLog, canReviewDesign, pickReviewPages, reviewDesign } from "./design-review.js";
 import { loadDesignReference } from "./design-reference.js";
 import { PROPERTIES_FILE, loadDeclared } from "./declared.js";
 import { DesignSystemLearner, loadAccepted } from "./design-system.js";
@@ -118,23 +118,10 @@ export class Engine {
     });
   }
 
-  /** Visit up to `pages` distinct pages the run reached (start page first) and review each. */
-  private async reviewMainPages(pages: number, deadlineAt: number, stopped: () => boolean): Promise<void> {
-    const seen = new Set<string>();
-    const urls: string[] = [];
-    for (const node of [...this.graph.nodesList()].sort((a, b) => a.depth - b.depth || b.visitCount - a.visitCount)) {
-      let key = node.url;
-      try {
-        const u = new URL(node.url);
-        key = u.pathname.replace(/\/\d+(?=\/|$)/g, "/:n") + u.hash.replace(/\d+/g, "n");
-      } catch {
-        continue;
-      }
-      if (seen.has(key)) continue;
-      seen.add(key);
-      urls.push(node.url);
-    }
-    for (const url of urls.slice(0, pages)) {
+  /** Visit up to `pages` distinct pages the run reached (start page first, then one per planned feature) and review each. */
+  private async reviewMainPages(pages: number, deadlineAt: number, stopped: () => boolean, plan: Plan | null): Promise<void> {
+    const urls = pickReviewPages(this.graph.nodesList(), plan, pages);
+    for (const url of urls) {
       if (stopped() || Date.now() >= deadlineAt || this.brain.budget().used >= this.config.budgets.modelCalls) break;
       try {
         const u = new URL(url);
@@ -144,7 +131,7 @@ export class Engine {
         });
         await this.learner?.sampleIfNew(obs.after);
         const r = await this.reviewDesignNow(urls.indexOf(url) === 0);
-        this.log(`Design: ${u.pathname}${u.hash} has ${r.issues.length} measured issue(s), ${r.opinions.length} opinion(s)`);
+        this.log(r.nothingRendered ? `Design: ${u.pathname}${u.hash} drew nothing to review` : `Design: ${u.pathname}${u.hash} has ${r.issues.length} measured issue(s), ${r.opinions.length} opinion(s)`);
       } catch (err) {
         this.log(`Design review of ${url} failed: ${err instanceof Error ? err.message : String(err)}`, "warn");
       }
@@ -513,7 +500,7 @@ export class Engine {
       }
       if (!this.agent && !config.planOnly && designPages > 0 && canReviewDesign(this.target) && !stopped() && Date.now() < designEnd - 15_000) {
         this.emit({ type: "phase.changed", phase: "design" });
-        await this.reviewMainPages(designPages, designEnd, stopped);
+        await this.reviewMainPages(designPages, designEnd, stopped, plan);
       }
 
       // Findings pipeline: triage, dedupe, reproduce, verify (PRD 12).
