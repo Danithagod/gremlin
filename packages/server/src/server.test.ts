@@ -352,3 +352,29 @@ describe("a session that cannot start", () => {
     await expect(manager.agentCommand(summary.runId, { op: "observe" })).rejects.toMatchObject({ code: "closed" });
   }, 60_000);
 });
+
+describe("checking the plan before a run", () => {
+  it("saves the team's review with the token, drops malformed parts, and 404s without a plan", async () => {
+    const { tmp, baseDir } = fixture();
+    const app = createApp(new RunManager(baseDir), { token: TOKEN, fontDir: path.join(tmp, "no-such-fonts") });
+    const send = (body: unknown, token?: string) =>
+      app.request("http://127.0.0.1/api/plan/review", { ...post(token), body: JSON.stringify(body) });
+
+    expect((await send({ skip: [] }, TOKEN)).status).toBe(404);
+    fs.writeFileSync(path.join(tmp, "project", "gremlin.plan.json"), JSON.stringify({
+      app: "A shop.",
+      features: [{ id: "cart", name: "Cart", pages: ["/cart"], scenarios: [{ title: "Add one", goal: "Add one item", success: "Badge shows 1" }] }],
+      questions: [{ id: "limit", question: "Is there a maximum quantity?", default: "no" }],
+    }));
+    expect((await send({ skip: ["cart/1"] })).status).toBe(403);
+    const res = await send({
+      skip: ["cart/1", 7], added: [{ feature: "cart", title: "Remove the item" }, { feature: 3 }],
+      intended: ["Grey prices"], answers: [{ id: "limit", answer: "ten" }, { id: 5 }], character: "Plain",
+    }, TOKEN);
+    expect(res.status).toBe(200);
+    const { plan } = (await res.json()) as { plan: { features: { scenarios: { title: string; skip?: boolean; byTeam?: boolean }[] }[]; questions: { answer?: string }[]; profile: { intended: string[]; character: string; reviewed: boolean } } };
+    expect(plan.features[0]!.scenarios.map((s) => [s.title, Boolean(s.skip), Boolean(s.byTeam)])).toEqual([["Add one", true, false], ["Remove the item", false, true]]);
+    expect(plan.questions[0]!.answer).toBe("ten");
+    expect(plan.profile).toMatchObject({ intended: ["Grey prices"], character: "Plain", reviewed: true });
+  });
+});

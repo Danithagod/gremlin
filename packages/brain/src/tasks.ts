@@ -160,6 +160,8 @@ export interface TriageInput {
   stepTrail: string[];
   pageSummary: string;
   examples?: { detector: string; title: string; decision: string }[];
+  /** What the team said: answers to the plan's questions, and what they confirmed is intended */
+  teamNotes?: string;
 }
 
 const SEVERITY_RUBRIC = `Severity rubric: critical = page crash, core flow impossible, server errors on a core flow, duplicate records, money or quantities computed wrongly on a core flow. high = uncaught exception with visible breakage, primary control does nothing, unescaped reflection of input, an action that changes the wrong item, a change shown as saved that is not saved. medium = memory or latency drift, broken layout at a common viewport, form accepts invalid data, broken back button. low = minor accessibility, console noise without visible effect, cosmetic clipping.`;
@@ -172,12 +174,16 @@ export function triageTask(input: TriageInput): BrainTask<z.infer<typeof triageS
   const calibration = examples?.length
     ? `Recent reviewer decisions for these detectors (examples only):\n<page>\n${JSON.stringify(examples)}\n</page>\n\n`
     : "";
+  // Only when the team said something: a run without notes asks exactly what it asked before.
+  const notes = input.teamNotes?.trim()
+    ? `What the team said about the app (their answers, and what they confirmed is intended). Something they confirmed is intended is not a bug:\n<page>\n${input.teamNotes.trim().slice(0, 1500)}\n</page>\n\n`
+    : "";
   return {
     name: "triage",
     phase: "triage",
     promptVersion: 6,
     system: `You are a pragmatic QA engineer judging whether signals from an exploratory test are real bugs. Be strict: only call it a bug when a user would notice or data could be corrupted. A visible button that does nothing when it should perform an action IS a real bug; an optional input being empty does not excuse a dead action button, because a working app validates or shows feedback. Only these are NOT bugs: a search or filter control clicked with no filter inputs set, and a submit blocked by native form validation. A click or input taking over 500 ms (perf.slow-interaction) or a main-thread block over 500 ms (perf.long-task) IS a real performance bug, except when the signal says it was measured on a dev server: then it is at most low severity, and the title says "on the dev server". A request blocked by CORS (no Access-Control-Allow-Origin header, status 0) when the app's other requests to the same server work most likely failed on the server: an unhandled server error is sent without CORS headers. Title it by the failing request (for example "Loading preferences fails: GET /api/v1/settings/preferences is blocked, likely a server error"), not as a CORS setting. ${SEVERITY_RUBRIC} Output JSON only.`,
-    user: `${DATA_RULE}\n\n${calibration}What the tester did (oldest first):\n<page>\n${input.stepTrail.join("\n")}\n${input.pageSummary}\n</page>\n\nSignals:\n${input.signals.map((s) => `- [${s.detector}, weight ${s.weight}] ${s.message}`).join("\n")}\n\nDecide: is this a real bug? Reply with JSON: {"isBug":bool,"confidence":0..1,"severity","category","title" (short, sentence case, what a user would see),"expected","actual","dedupeKey" (short stable slug for merging duplicates)}`,
+    user: `${DATA_RULE}\n\n${calibration}${notes}What the tester did (oldest first):\n<page>\n${input.stepTrail.join("\n")}\n${input.pageSummary}\n</page>\n\nSignals:\n${input.signals.map((s) => `- [${s.detector}, weight ${s.weight}] ${s.message}`).join("\n")}\n\nDecide: is this a real bug? Reply with JSON: {"isBug":bool,"confidence":0..1,"severity","category","title" (short, sentence case, what a user would see),"expected","actual","dedupeKey" (short stable slug for merging duplicates)}`,
     schema: triageSchema,
     fallback: () => {
       const offline = /while offline/i.test(input.stepTrail.at(-1) ?? "");

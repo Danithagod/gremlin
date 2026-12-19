@@ -25,6 +25,8 @@ export interface MissionOptions {
   /** How long to let a screen finish loading before taking "stuck" for an answer (default 2.5 s) */
   recheckMs?: number;
   shouldStop: () => boolean;
+  /** The phase step budget is spent: start no new scenario (the one running may finish). */
+  budgetSpent?: () => boolean;
   emit(event: Record<string, unknown> & { type: string }): void;
   log(message: string, level?: "info" | "warn" | "error"): void;
   elapsed(): number;
@@ -103,7 +105,7 @@ async function runJourneys(
   let outOfCalls = "";
 
   for (const [missionIndex, mission] of missions.entries()) {
-    if (opts.shouldStop()) {
+    if (opts.shouldStop() || opts.budgetSpent?.()) {
       stopReason = "stop-requested";
       break;
     }

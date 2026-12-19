@@ -11,6 +11,7 @@ import { pathToFileURL } from "node:url";
 import {
   capSnapshot,
   fingerprint,
+  normalizeUrl,
   PathTemplates,
   redact,
   redactDeep,
@@ -28,10 +29,12 @@ import {
   type DesignFacts,
   type ComponentSamples,
   type ReproScripts,
+  type SkeletonEntry,
 } from "@gremlin/core";
 import { chromium, type Browser, type BrowserContext, type Page } from "playwright";
 import { enumerateActions, skippedActions, type EnumerateOptions } from "./actions.js";
 import { inspectLayout } from "./layout.js";
+import { SelfChange, countNames, readTransient } from "./motion.js";
 import { measureDesign, settleForDesign, drawOverlay, clearOverlay, DEV_TOOLS_SELECTOR } from "./design.js";
 import { sampleComponents } from "./components.js";
 import { decodePng, readInk } from "./pixels.js";
@@ -86,6 +89,19 @@ export class WebTarget implements Target {
   private lastFullSnapshot = "";
   private templates = new PathTemplates();
   private lastFullUrl = "";
+  /** Parts of a page that change while Gremlin does nothing (motion.ts) */
+  private selfChange = new SelfChange();
+  /** canvas, video: seen on some page while observing */
+  private mediaSeen = new Set<string>();
+  private selfChangeLogged = new Set<string>();
+  private lastEntryNames = new Map<string, number>();
+  /** True from an observe until anything acts on the page: a second look then sees only the page itself */
+  private quietSinceObserve = false;
+  /** What each screen was told apart by, so a screen can be matched again once its moving parts are known */
+  private shapes = new Map<string, { route: string; url: string; entries: SkeletonEntry[]; flags: string[]; pathTemplate?: string }>();
+  /** Short-lived signals already seen to persist on a route, raised without a second look */
+  private stableSignals = new Set<string>();
+  private motion: "reduce" | "no-preference" = "reduce";
 
   constructor(opts: WebTargetOptions) {
     this.opts = opts;
@@ -128,6 +144,9 @@ export class WebTarget implements Target {
       } : {}),
       ignoreHTTPSErrors: true,
       ...(config.authFile ? { storageState: config.authFile } : {}),
+      // Carousels, tickers and intro animations hold still, so a screen looks the same twice
+      // (decision, 19 Dec 2026). The design review switches to real motion (ensureMotion).
+      reducedMotion: "reduce",
     });
     await this.context.addInitScript(SETTLE_INIT_SCRIPT);
     // Keep call timings but exclude raw network payloads and unmasked page snapshots.
@@ -263,6 +282,7 @@ export class WebTarget implements Target {
   async observe(): Promise<Surface> {
     const page = this.page!;
     const facts = redactDeep(await collectDomFacts(page));
+    for (const m of facts.media ?? []) this.mediaSeen.add(m);
     let snapshotText: string;
     try {
       snapshotText = await page.locator("body").ariaSnapshot({ timeout: 1000 });
@@ -271,25 +291,36 @@ export class WebTarget implements Target {
     }
     if (facts.elements.some((element) => element.inputType === "password")) this.recording.sensitive = true;
     this.recording.check(snapshotText);
-    this.lastFullSnapshot = redact(snapshotText);
-    this.lastFullUrl = facts.url;
-    const capped = redact(capSnapshot(snapshotText, 6000));
-
+    const fullSnapshot = redact(snapshotText);
     // Learn URL templates from the links on screen, so instances of one page type
     // (/product/:slug) are one surface (PRD 9.2).
     for (const e of facts.elements) if (e.href) this.templates.observe(e.href, facts.url);
+    // A second look at the same address with nothing done in between (a wait, a recheck):
+    // whatever changed, changed on its own.
     const entries = facts.elements
       .filter((e) => !e.inLive && !e.hidden)
       .filter((e) => e.role === "heading" || e.role === "listitem" || !["generic", "option"].includes(e.role))
       .map((e) => ({ role: e.role, name: e.name }));
+    const entryNames = countNames(entries.map((e) => e.name));
+    if (this.quietSinceObserve && facts.url === this.lastFullUrl) {
+      this.learnSelfChange(facts.url, this.lastFullSnapshot, fullSnapshot, [this.lastEntryNames, entryNames]);
+    }
+    this.lastFullSnapshot = fullSnapshot;
+    this.lastFullUrl = facts.url;
+    this.lastEntryNames = entryNames;
+    const capped = redact(capSnapshot(snapshotText, 6000));
+
     const flags = [facts.hasDialog ? "dialog" : "", facts.hasMenu ? "menu" : ""].filter(Boolean);
     const pathTemplate = this.templates.isTemplated(facts.url) ? this.templates.templateOf(facts.url) : undefined;
-    const fp = fingerprint({ url: facts.url, entries, flags, pathTemplate });
+    const shape = { route: this.routeOf(facts.url), url: facts.url, entries, flags, pathTemplate };
+    const fp = this.fingerprintOf(shape);
 
-    let surfaceId = this.byFingerprint.get(fp);
+    let surfaceId = this.byFingerprint.get(fp) ?? this.sameScreen(shape.route, fp);
+    if (surfaceId) this.byFingerprint.set(fp, surfaceId);
     if (!surfaceId) {
-      surfaceId = `s${this.byFingerprint.size + 1}`;
+      surfaceId = `s${this.shapes.size + 1}`;
       this.byFingerprint.set(fp, surfaceId);
+      this.shapes.set(surfaceId, shape);
       this.factsBySurface.set(surfaceId, facts);
       this.opts.writeSurface(surfaceId, capped);
       this.opts.emit({
@@ -302,6 +333,7 @@ export class WebTarget implements Target {
       });
     }
     this.currentSurfaceId = surfaceId;
+    this.quietSinceObserve = true;
     return {
       id: surfaceId,
       fingerprint: fp,
@@ -313,6 +345,56 @@ export class WebTarget implements Target {
         hasMenu: facts.hasMenu,
       } satisfies WebSurfacePayload,
     };
+  }
+
+  /** The address a fingerprint keys on: origin, path or learned template, kept query. */
+  private routeOf(url: string): string {
+    const u = normalizeUrl(url);
+    const template = this.templates.isTemplated(url) ? this.templates.templateOf(url) : undefined;
+    return `${u.origin}${template ?? u.path}${u.query ? `?${u.query}` : ""}`;
+  }
+
+  /** A screen's fingerprint, without the parts of its page that change on their own. */
+  private fingerprintOf(s: { route: string; url: string; entries: SkeletonEntry[]; flags: string[]; pathTemplate?: string }): string {
+    const entries = this.selfChange.has(s.route) ? s.entries.filter((e) => !this.selfChange.changes(s.route, e.name)) : s.entries;
+    return fingerprint({ url: s.url, entries, flags: s.flags, pathTemplate: s.pathTemplate });
+  }
+
+  /** A screen seen before at this route that, once its moving parts are left out, is this one. */
+  private sameScreen(route: string, fp: string): string | undefined {
+    if (!this.selfChange.has(route)) return undefined;
+    for (const [id, shape] of this.shapes) if (shape.route === route && this.fingerprintOf(shape) === fp) return id;
+    return undefined;
+  }
+
+  private learnSelfChange(url: string, before: string, after: string, entries?: [Map<string, number>, Map<string, number>]): void {
+    const route = this.routeOf(url);
+    // The snapshot, and the elements screens are told apart by: the page can change between
+    // reading one and the other, so both are compared.
+    const fresh = [...this.selfChange.learn(route, before, after), ...(entries ? this.selfChange.learnCounts(route, entries[0], entries[1]) : [])];
+    if (!fresh.length || this.selfChangeLogged.has(route)) return;
+    this.selfChangeLogged.add(route);
+    const shown = fresh.slice(0, 3).map((n) => `"${n}"`).join(", ") + (fresh.length > 3 ? ` and ${fresh.length - 3} more` : "");
+    this.log(`${publicUrl(url)} changes on its own (${shown}); those parts no longer tell its screens apart`);
+  }
+
+  /** Something other than a look acted on the page: the next look is not a quiet second look. */
+  private touched(): void {
+    this.quietSinceObserve = false;
+  }
+
+  /** Exploration and replays run with reduced motion; the design review sees real motion. */
+  private async ensureMotion(mode: "reduce" | "no-preference"): Promise<boolean> {
+    if (this.motion === mode || !this.page) return false;
+    this.motion = mode;
+    await this.page.emulateMedia({ reducedMotion: mode }).catch(() => undefined);
+    return true;
+  }
+
+  /** Before the design review measures or shoots: real motion, settled if it just came back. */
+  private async realMotion(): Promise<void> {
+    this.touched();
+    if (await this.ensureMotion("no-preference")) await this.page!.evaluate(settleForDesign, 1500).catch(() => false);
   }
 
   async actions(surface: Surface): Promise<Action[]> {
@@ -335,6 +417,9 @@ export class WebTarget implements Target {
       throw new Error("Action outside this run's allowed scope");
     }
     const beforeSurfaceId = this.currentSurfaceId;
+    const quiet = this.quietSinceObserve;
+    this.touched();
+    await this.ensureMotion("reduce");
     this.detectors.beginStep(stepId);
 
     const stepDir = path.join(this.opts.storeDir, "steps", stepId);
@@ -357,6 +442,9 @@ export class WebTarget implements Target {
       beforeSnapshot = this.lastFullSnapshot;
     }
     const beforeUrl = redact(page.url());
+    // Nothing acted on the page since the last look (the model was choosing this step): what
+    // changed in that time changed on its own.
+    if (quiet && beforeUrl === this.lastFullUrl) this.learnSelfChange(beforeUrl, this.lastFullSnapshot, beforeSnapshot);
     let targetText: string | undefined;
     if (payload.locator && (action.kind === "click" || action.kind === "fill" || action.kind === "select")) {
       try {
@@ -397,11 +485,6 @@ export class WebTarget implements Target {
     const sameText = await page.evaluate(() =>
       (document.body?.innerText ?? "") === (window as unknown as { __gremlinText?: string }).__gremlinText);
 
-    if (state.textLength < 40 && !state.inflight) {
-      this.detectors.push("nav.blank", "navigation", 0.7, "The page has almost no content after settling", {
-        textLength: state.textLength,
-      });
-    }
     if (capped) {
       this.detectors.push("nav.stuck-loading", "navigation", 0.6, "The page never settled; still loading after 5s", {
         inflight: state.inflight,
@@ -444,11 +527,7 @@ export class WebTarget implements Target {
         longTaskTotalMs: state.longTaskTotalMs, ...(dev ? { devServer: dev } : {}),
       });
     }
-    if (afterFacts.overflowX) {
-      this.detectors.push("layout.overflow-x", "layout", 0.5, "The page scrolls sideways; content is wider than the window", {
-        viewport: `${page.viewportSize()?.width}x${page.viewportSize()?.height}`,
-      });
-    }
+    await this.raiseTransient(page, state, capped, afterFacts.overflowX);
     if (afterFacts.brokenImages > 0) {
       this.detectors.push("layout.broken-image", "layout", 0.3, `${afterFacts.brokenImages} image(s) failed to load`, {
         brokenImages: afterFacts.brokenImages,
@@ -457,10 +536,6 @@ export class WebTarget implements Target {
     if (state.layoutShift > 0.1) {
       this.detectors.push("perf.layout-shift", "layout", 0.3, "The layout shifted unexpectedly", { layoutShift: state.layoutShift });
     }
-    const { clipped, overlaps, small } = await page.evaluate(inspectLayout);
-    if (clipped.length) this.detectors.push("layout.clipped-text", "layout", 0.3, "Text is clipped without scrolling or an ellipsis", { clipped });
-    if (overlaps.length) this.detectors.push("layout.overlap", "layout", 0.4, "Interactive controls overlap", { overlaps });
-    if (small.length) this.detectors.push("layout.small-target", "accessibility", 0.2, "Mobile targets are smaller than 24 CSS pixels", { small });
     const failed = this.detectors.failedSubmission;
     if (state.submitCount && failed && sameText) {
       this.detectors.push("form.silent-failure", "form", 0.5, "The form submission failed without visible feedback", failed);
@@ -535,25 +610,6 @@ export class WebTarget implements Target {
       }
     }
 
-    // Loading indicators that persist after settling (B13-style).
-    try {
-      const stuck = await page.evaluate(() => {
-        const candidates = Array.from(document.querySelectorAll('[role="status"], [aria-busy="true"], .spinner, .loading'));
-        return candidates.filter((el) => {
-          const r = el.getBoundingClientRect();
-          const st = getComputedStyle(el);
-          return r.width > 0 && r.height > 0 && st.visibility !== "hidden" && st.display !== "none";
-        }).length;
-      });
-      if (stuck > 0 && !capped) {
-        this.detectors.push("nav.stuck-loading", "navigation", 0.6, "A loading indicator is still on screen after the page settled", {
-          indicators: stuck,
-        });
-      }
-    } catch {
-      /* ignore */
-    }
-
     // Observe first so axe checks the screen the step landed on, and run it before the
     // drain so accessibility signals belong to this step's observation (not just events).
     const after = await this.observe();
@@ -588,6 +644,80 @@ export class WebTarget implements Target {
       writes: this.detectors.writes,
       state: { before: beforeSnapshot, after: this.lastFullSnapshot, beforeUrl, afterUrl: this.lastFullUrl, target: targetText },
     };
+  }
+
+  /**
+   * Signals a page in motion can show for a moment: almost no text while it draws, sideways
+   * overflow or clipped and overlapping controls mid-animation, a loading indicator on its way
+   * out. Each is looked at again once, 800 ms later, and raised only if it is still there (Port,
+   * 19 Dec: an intro loader and a rotating hero). One seen to persist on a route is raised
+   * straight away next time, so a lasting problem costs the wait once.
+   */
+  private async raiseTransient(page: Page, state: SettleState, capped: boolean, overflowX: boolean): Promise<void> {
+    const noLayout = { clipped: [] as string[], overlaps: [] as string[], small: [] as string[] };
+    const read = async () => {
+      const t = await page.evaluate(readTransient).catch(() => null);
+      return {
+        blank: t ? t.textLength < 40 : false,
+        overflowX: t?.overflowX ?? false,
+        indicators: capped ? 0 : t?.indicators ?? 0,
+        layout: await page.evaluate(inspectLayout).catch(() => noLayout),
+      };
+    };
+    const first = { ...(await read()), blank: state.textLength < 40 && !state.inflight, overflowX };
+    const route = this.routeOf(page.url());
+    const key = (name: string, items: string[] = []) => `${route}|${name}|${[...items].sort().join(",")}`;
+    const shown: Array<[string, boolean, string[]]> = [
+      ["nav.blank", first.blank, []],
+      ["layout.overflow-x", first.overflowX, []],
+      ["nav.stuck-loading", first.indicators > 0, []],
+      ["layout.clipped-text", first.layout.clipped.length > 0, first.layout.clipped],
+      ["layout.overlap", first.layout.overlaps.length > 0, first.layout.overlaps],
+      ["layout.small-target", first.layout.small.length > 0, first.layout.small],
+    ];
+    const unsure = shown.some(([name, on, items]) => on && !this.stableSignals.has(key(name, items)));
+    let again = first;
+    if (unsure) {
+      await page.waitForTimeout(800);
+      again = await read();
+    }
+    const both = (a: string[], b: string[]) => a.filter((x) => b.includes(x));
+    const gone: string[] = [];
+    const keep = (name: string, on: boolean, still: boolean, items: string[] = []) => {
+      if (!on) return false;
+      if (!still) {
+        gone.push(name);
+        return false;
+      }
+      this.stableSignals.add(key(name, items));
+      return true;
+    };
+    if (keep("nav.blank", first.blank, again.blank)) {
+      this.detectors.push("nav.blank", "navigation", 0.7, "The page has almost no content after settling", { textLength: state.textLength });
+    }
+    if (keep("layout.overflow-x", first.overflowX, again.overflowX)) {
+      this.detectors.push("layout.overflow-x", "layout", 0.5, "The page scrolls sideways; content is wider than the window", {
+        viewport: `${page.viewportSize()?.width}x${page.viewportSize()?.height}`,
+      });
+    }
+    if (keep("nav.stuck-loading", first.indicators > 0, again.indicators > 0)) {
+      this.detectors.push("nav.stuck-loading", "navigation", 0.6, "A loading indicator is still on screen after the page settled", {
+        indicators: again.indicators,
+      });
+    }
+    const clipped = both(first.layout.clipped, again.layout.clipped);
+    const overlaps = both(first.layout.overlaps, again.layout.overlaps);
+    const small = both(first.layout.small, again.layout.small);
+    if (keep("layout.clipped-text", first.layout.clipped.length > 0, clipped.length > 0, clipped)) {
+      this.detectors.push("layout.clipped-text", "layout", 0.3, "Text is clipped without scrolling or an ellipsis", { clipped });
+    }
+    if (keep("layout.overlap", first.layout.overlaps.length > 0, overlaps.length > 0, overlaps)) {
+      this.detectors.push("layout.overlap", "layout", 0.4, "Interactive controls overlap", { overlaps });
+    }
+    if (keep("layout.small-target", first.layout.small.length > 0, small.length > 0, small)) {
+      this.detectors.push("layout.small-target", "accessibility", 0.2, "Mobile targets are smaller than 24 CSS pixels", { small });
+    }
+    if (gone.length) this.log(`Looked again: ${gone.join(", ")} had cleared 800 ms later, so the page was still moving; not raised`);
   }
 
   /**
@@ -730,6 +860,8 @@ export class WebTarget implements Target {
 
   async reset(): Promise<void> {
     const page = this.page!;
+    this.touched();
+    await this.ensureMotion("reduce");
     await page.goto(this.startUrl, { waitUntil: "load", timeout: 30_000 });
     await this.settle();
     await this.observe();
@@ -760,7 +892,7 @@ export class WebTarget implements Target {
    * font it actually drew each declared font stack with.
    */
   async designFacts(tokens: DesignTokens | null): Promise<DesignFacts> {
-    const page = this.page!;
+    await this.realMotion();
     await this.hideDevTools(true);
     try {
       return await this.measureDesignFacts(tokens);
@@ -772,6 +904,7 @@ export class WebTarget implements Target {
   /** The styles of the components on the current screen (learned design system, PRD §15.6). */
   async designComponents(): Promise<ComponentSamples> {
     const page = this.page!;
+    await this.realMotion();
     try {
       return await page.evaluate(sampleComponents);
     } catch {
@@ -914,6 +1047,7 @@ export class WebTarget implements Target {
   /** A screenshot of the page from the top, at most maxHeight tall, for the design review. */
   async designShot(outFile: string, maxHeight = 2400): Promise<boolean> {
     const page = this.page!;
+    await this.realMotion();
     try {
       fs.mkdirSync(path.dirname(outFile), { recursive: true });
       await this.hideDevTools(true);
@@ -931,6 +1065,7 @@ export class WebTarget implements Target {
   async designCrop(boxes: DesignBox[], label: string, outFile: string): Promise<boolean> {
     const page = this.page!;
     if (!boxes.length) return false;
+    await this.realMotion();
     try {
       fs.mkdirSync(path.dirname(outFile), { recursive: true });
       await this.hideDevTools(true);
@@ -980,12 +1115,19 @@ export class WebTarget implements Target {
     return this.page?.url() ?? "";
   }
 
+  siteFacts(): { movingParts: boolean; media: string[] } {
+    return { movingParts: this.selfChange.any(), media: [...this.mediaSeen].sort() };
+  }
+
   async setViewport(width: number, height: number): Promise<void> {
+    this.touched();
     await this.page!.setViewportSize({ width, height });
     await this.settle();
   }
 
   async goBack(): Promise<boolean> {
+    this.touched();
+    await this.ensureMotion("reduce");
     const res = await this.page!.goBack({ waitUntil: "load", timeout: 15_000 }).catch(() => null);
     await this.settle();
     return Boolean(res);
@@ -993,6 +1135,7 @@ export class WebTarget implements Target {
 
   async setOffline(offline: boolean): Promise<void> {
     const page = this.page!;
+    this.touched();
     if (!this.cdp) this.cdp = await this.context!.newCDPSession(page);
     await this.cdp.send("Network.enable");
     await this.cdp.send("Network.emulateNetworkConditions", {

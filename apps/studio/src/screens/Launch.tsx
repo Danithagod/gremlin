@@ -6,6 +6,7 @@ import { api } from "@/api";
 import type { RunSummary } from "@/types";
 import { Input } from "@/components/ui/input";
 import { GremlinMark } from "@/components/GremlinMark";
+import { PlanCheck } from "@/components/PlanCheck";
 import { Icon } from "@/components/icons";
 import { cn } from "@/lib/utils";
 
@@ -156,12 +157,16 @@ export function Launch({ onStarted, onOpenRun }: { onStarted: (run: RunSummary) 
     }
   };
 
-  const release = async () => {
+  // understand: map and plan only, no testing (the same pass as gremlin_plan with a URL).
+  const release = async (understand = false) => {
     setBusy(true);
     setError(null);
     try {
-      const run = await api.startRun({ url, modes, steps, time: minutes, modelCalls, auth });
-      toast.success("Gremlin released", { description: `Exploring ${appKey(url)}` });
+      // Mission follows the plan (PRD §9.11): plan its scenarios, and walk free journeys only
+      // when no plan could be written.
+      const sent = modes.includes("mission") ? [...modes, "plan"] : modes;
+      const run = await api.startRun(understand ? { url, planOnly: true, time: 2, modelCalls, auth } : { url, modes: sent, steps, time: minutes, modelCalls, auth });
+      toast.success(understand ? "Mapping the app" : "Gremlin released", { description: `${understand ? "No testing, only the plan for" : "Exploring"} ${appKey(url)}` });
       void queryClient.invalidateQueries({ queryKey: ["runs"] });
       onStarted(run);
     } catch (err) {
@@ -284,6 +289,8 @@ export function Launch({ onStarted, onOpenRun }: { onStarted: (run: RunSummary) 
                   </button>
                 </p>
               </div>
+
+              {modelOn && <PlanCheck url={url} busy={busy} onUnderstand={() => void release(true)} />}
 
               {custom && (
                 <div className="flex flex-col gap-3 rounded-[14px] bg-paper p-2.5 sm:p-3">

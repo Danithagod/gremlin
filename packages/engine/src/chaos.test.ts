@@ -1,12 +1,30 @@
 import { describe, expect, it } from "vitest";
 import type { Surface } from "@gremlin/core";
-import { judgeBack } from "./chaos.js";
+import { judgeBack, nextReplayIndex } from "./chaos.js";
 
 const screen = (id: string, url = "http://app.test/"): Surface => ({ id, payload: { url } }) as unknown as Surface;
 const sequence = (...screens: Surface[]) => {
   let i = 0;
   return async () => screens[Math.min(i++, screens.length - 1)]!;
 };
+
+describe("replaying a trail to rebuild state", () => {
+  it("skips ahead when a step lands on a screen the trail reaches later, such as a cart already filled", () => {
+    const trail = [
+      { surfaceId: "home", afterSurfaceId: "cart-empty" },
+      { surfaceId: "cart-empty", afterSurfaceId: "home" },
+      { surfaceId: "home", afterSurfaceId: "product" },
+      { surfaceId: "product", afterSurfaceId: "home" },
+      { surfaceId: "home", afterSurfaceId: "cart-filled" },
+      { surfaceId: "cart-filled", afterSurfaceId: "checkout" },
+    ];
+    expect(nextReplayIndex(trail, 0, "cart-empty")).toBe(1);
+    expect(nextReplayIndex(trail, 0, "cart-filled")).toBe(5);
+    expect(nextReplayIndex(trail, 0, "somewhere-else")).toBe(1);
+    // A click that did nothing: the steps that needed its screen would only time out.
+    expect(nextReplayIndex(trail, 2, "home")).toBe(4);
+  });
+});
 
 describe("judging what Back restored", () => {
   it("accepts the screen we left, at once or once the page settles back into it", async () => {

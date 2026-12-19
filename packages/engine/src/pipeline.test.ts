@@ -1,8 +1,8 @@
 import { expect, it } from "vitest";
-import type { Action } from "@gremlin/core";
+import type { Action, Signal } from "@gremlin/core";
 import { StateGraph } from "./graph.js";
 import { StepLog } from "./steps.js";
-import { reproChain } from "./pipeline.js";
+import { reproChain, stateChain, verifyReserveMs } from "./pipeline.js";
 
 const act = (id: string, kind: Action["kind"], label: string): Action => ({ id, kind, label, risk: "safe", payload: {} });
 const record = (steps: StepLog, stepId: string, surfaceId: string, afterSurfaceId: string, action: Action) =>
@@ -56,4 +56,42 @@ it("does not replay a search that changed the screen before the offending click"
   record(steps, "st_4", "s1", "s1", view);
   const chain = reproChain(steps.get("st_4")!, graph, steps);
   expect(chain.map((s) => s.action.id)).toEqual(["sort", "view"]);
+});
+
+it("holds back more time for replays as the run finds more, between 22% and 45% of the run", () => {
+  const sig = (i: number, weight = 0.8): Signal => ({ id: "x" + i, detector: "net.5xx", category: "network", weight, message: `/api/thing-${"abcdefghijklmnopqrstuvwxyz"[i % 26]}${"abcdefghijklmnopqrstuvwxyz"[Math.floor(i / 26)]} responded 500`, data: null, stepId: "st_" + i, at: 0 });
+  const fiveMinutes = 300_000;
+  expect(verifyReserveMs([], fiveMinutes)).toBe(66_000);
+  // 25 distinct groups: 10 s + 2.5 s each = 72.5 s, more than the 22% floor.
+  expect(verifyReserveMs(Array.from({ length: 25 }, (_, i) => sig(i)), fiveMinutes)).toBe(72_500);
+  // Light signals (below the triage floor) do not count; 80 groups stop at 40%.
+  expect(verifyReserveMs(Array.from({ length: 25 }, (_, i) => sig(i, 0.2)), fiveMinutes)).toBe(66_000);
+  expect(verifyReserveMs(Array.from({ length: 80 }, (_, i) => sig(i)), fiveMinutes)).toBe(120_000);
+});
+
+it("replays the trail that built a screen's state when the run's shorter trail relied on what earlier steps left", () => {
+  // buggy-shop (19 Dec): explore added an item, so coverage reached the filled cart in one click;
+  // replayed after a checkout had emptied the cart, that one click found no coupon button.
+  const graph = new StateGraph();
+  graph.addNode({ id: "s1", fingerprint: "f1", summary: "", payload: {} }, 0, "http://app/");
+  const steps = new StepLog();
+  const add = (stepId: string, surfaceId: string, afterSurfaceId: string, action: Action, writes: { method: string; url: string; status: number }[] = []) =>
+    steps.add({ stepId, surfaceId, afterSurfaceId, action, durationMs: 1, settleMs: 1, interactionMs: null, signals: [], writes });
+  steps.beginTrail();
+  add("st_1", "s1", "s2", act("details", "click", 'Click "View details"'));
+  add("st_2", "s2", "s2", act("add", "click", 'Click "Add to cart"'), [{ method: "POST", url: "/api/cart", status: 201 }]);
+  add("st_3", "s2", "s5", act("cart", "click", 'Click "Cart 1"'));
+  steps.beginTrail();
+  add("cv_1", "s1", "s5", act("cart", "click", 'Click "Cart 1"'));
+  add("cv_2", "s5", "s5", act("coupon", "click", 'Click "Apply coupon"'));
+  // The short replay comes first; the one that rebuilds the cart is kept for when it fails.
+  expect(reproChain(steps.get("cv_2")!, graph, steps).map((s) => s.stepId)).toEqual(["cv_1", "cv_2"]);
+  expect(stateChain(steps.get("cv_2")!, graph, steps)!.map((s) => s.stepId)).toEqual(["st_1", "st_2", "st_3", "cv_2"]);
+  // A trail that wrote what it needed stays as it is.
+  steps.beginTrail();
+  add("cv_3", "s1", "s1", act("add2", "click", 'Click "Add to cart"'), [{ method: "POST", url: "/api/cart", status: 201 }]);
+  add("cv_4", "s1", "s5", act("cart", "click", 'Click "Cart 2"'));
+  add("cv_5", "s5", "s5", act("coupon", "click", 'Click "Apply coupon"'));
+  expect(reproChain(steps.get("cv_5")!, graph, steps).map((s) => s.stepId)).toEqual(["cv_3", "cv_4", "cv_5"]);
+  expect(stateChain(steps.get("cv_5")!, graph, steps)).toBeNull();
 });

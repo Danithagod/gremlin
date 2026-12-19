@@ -2054,3 +2054,109 @@ Not changed: on a page this heavy each step took 4 to 10 s, and closing the cont
 45 s after the budget ended in run 1, most of it saving a 163 MB video of the canvases (the trace
 took about 15 s). The video stays at 1280x800 so clips stay readable; a longer `--time` suits
 apps like this.
+
+## 19 Dec 2026: steadier runs, and checking the plan before a run (agreed with Danish)
+
+Three-run evals on buggy-shop scored 14/11/12 and 11/13/10. The misses were whole flows: in one
+run 20 of 26 scenarios never ran, and three of the six that did were the same cart flow. Danish
+approved five changes: wait out screens that change on their own, reserve time for replays,
+cover every flow once before repeating any, give each phase a step budget worked out from the
+app's pace ("be generous about it"), and let the team check what Gremlin understood before a run.
+
+**1. Screens that change on their own.** Port's rotating hero made home eight screens and made
+Back look broken. Now, when a page changes between two looks with nothing done in between, the
+names that changed are learned for that route and left out of its fingerprint (a look where most
+names changed is still loading and teaches nothing). Steps run with `prefers-reduced-motion:
+reduce` (Playwright `reducedMotion`, checked in its types), and replays use the same; the design
+pass turns it off to judge the real page. Signals a moving page can show for a moment (blank,
+sideways overflow, clipped or overlapping controls, a spinner) are read again 800 ms later and
+raised only if still there. Measured: a test page with a rotating heading keeps one surface id
+over five looks; a flash of blank is not raised, a real wipe is.
+
+**2. Time for replays.** Triage and verification keep 15 s plus 3.5 s per group of signals at or
+above the triage floor, between 22% and 45% of the run; earlier phases end by then, and triage
+takes at most 70% of what is left. Unreplayed findings stay candidates and the log names them.
+Replays wait for the page to settle as the run does instead of fixed pauses: a list that
+re-fetches 900 ms after Back now gives 0 of 3 for a broken Back where the old 500 ms pause gave a
+false 3 of 3.
+
+**3. Every flow once.** The riskiest main path first (deepest on a tie), then one scenario per
+feature in turn, deeper features first, high and medium risk before low; a scenario sharing most
+title words with another of its feature's goes last. The plan prompt also asks that no two
+scenarios of a feature check the same behaviour.
+
+**4. Step budgets.** When explore ends, its time per step (plus the median model latency for
+scenarios) sets each later phase's steps: 1.25 times what its share of the time holds, at least 5.
+A phase ends when its work is done, its steps are spent, or its ceiling (its share plus a few
+points) passes. Logged as `Pace: ... Step budgets: ...`.
+
+**5. Site profile and checking the plan.** The plan gains a profile: facts code measured (hash or
+path routes, screens, moving parts, canvas or video, sign-in, seconds per step) and the model's
+reading (who it is for, what it is meant to be like, up to 4 things that look deliberate). There
+is no list of kinds of site (§6.3 principle 5). The Studio's launch screen shows the plan for the
+address with fixed kinds of input only, never interface the model writes: two short texts,
+a checklist of what is meant to be that way (the model's guesses plus the team's own), a checklist
+of flows per feature with "add a flow", and yes/no or free answers with the default shown. Save
+calls `POST /api/plan/review`; `gremlin_plan` takes the same (`skip`, `add`, `intended`). "Map it
+first" runs the understand-only pass when there is no plan. Runs never wait. Only what the team
+ticks as intended reaches triage, with their answers, as notes: a finding about something they
+confirmed is meant is not counted as a bug (Port's faint numerals, say). Team flows run right
+after the first main path. The Studio's Mission toggle now also sends `plan`, so Studio runs
+follow the plan (the free mission runs only when no plan could be written); before this, Studio
+runs never planned.
+
+**What the first eval of 1 to 4 showed, and what changed.** Step 1 alone scored 13/13/13. With all
+four it scored 10/9/13, for three reasons:
+
+- *State rebuilt too eagerly.* To recover B03 (the coupon on a filled cart), a replay whose screen
+  was first reached by steps that wrote to the server replayed those steps first. That also
+  turned the one-click footer link on the checkout page into eight steps through a cart: slower,
+  flaky as the shared cart changed (1 of 3), and verification ran out before the last findings.
+  Now the short replay runs first, and the rebuilt one only when the short one reproduces nothing;
+  it is kept if it reproduces more. Which lane a finding verifies in follows what its replay
+  writes, not what the run's trail wrote.
+- *Ceilings that overlapped.* With spare time, scenarios could run to 49.5% of the run while the
+  coverage of the screens they reached had to end by 48%: it got 0 s, so the checkout behind the
+  cart a scenario had filled was never reached. A phase that starts late now still gets its own
+  slice (4% for that coverage, 2% for contract exercise); chaos absorbs the difference.
+- *A plan with no checkout.* In one run explore reached the cart only while it was empty, so the
+  plan had no checkout feature and B07 to B09 were lost. The coverage fix above is what reaches it
+  then.
+
+**Second eval, with those three fixes: 10/10/10.** Steadier, but the same four lost every time:
+the coupon (B03), the dialog leak (B04), the invalid email (B07) and Back from the confirmation
+(B09). The time had moved. Coverage and scenarios always ran to their ceilings with the spare
+added (95 s and 149 s, against about 85 s and 126 s in the step 1 runs), so chaos got 30 s instead
+of 36 and stopped before its invalid-form tactic, and soak got 7 to 10 s and finished no loop. The
+reserve at 15 s plus 3.5 s a group held back about 106 s for 26 groups, and verification still
+ran to the last second, because the one-at-a-time lane (replays that write) carried the rebuilt
+state retries (about 15 s each, none of which reproduced anything) ahead of the Back and coupon
+findings. Changed:
+
+- Phases end at their shares again; a step budget can only end one early. The step budgets stay
+  and are logged.
+- The reserve is 10 s plus 2.5 s a group, between 22% and 40%.
+- Rebuilt-state retries run after every first replay has run, one at a time, while time is left.
+
+**Third eval, rebalanced: 8/12/11.** The phases had their time back (chaos about 32 s, soak 16 s
+with the leak found in all three runs, verification done before the end in two). What varied was
+reach: one run never opened the product whose dialog throws (B01) and its chaos spent 20 s on
+three state-rebuilding clicks that each waited out a 5 s timeout against a cart the shared server
+had emptied, so hostile input (B12) never ran. Across the nine runs since the new order, the
+checkout's edges (B07, B08, B09) were credited about half the time, against 3 of 3 with the old
+order, which ran the checkout's scenarios first. The first main path used up its feature's turn,
+so the checkout's riskiest edge waited for round two, and a five-minute run fits three to five
+scenarios. The main path is a journey through the features it depends on, so it no longer uses
+its feature's turn: that feature's riskiest edge comes next, while the state is fresh.
+
+**Fourth eval, with the order change: 12/10/11.** Chaos still ran only two of its tactics in two
+runs. The reason was in its trail replays: to reach the checkout it replayed Cart, Keep shopping,
+View details, Add to cart, Cart, Checkout; the first click already landed on a filled cart (the
+shared server cart was not empty), and the next three clicks waited out a 6.5 s timeout each for
+controls that were not on the page. A trail replay now skips ahead when a step lands on a screen
+a later step starts from (or does nothing), so state the server already holds is not rebuilt.
+
+**Fifth eval: 12/13/13** (worst 12, median 13; 38 of 42 bugs over three runs, against 39 for the
+step 1 runs and 30 to 33 for the runs in between). Chaos ran all six tactics in two runs, soak
+found the leak in all three, and the coupon (B03) was credited once. Still short of the goal of
+13 in the worst run: in run 1 chaos did not reach invalid-form and hostile-number (B07, B02).

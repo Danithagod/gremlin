@@ -49,10 +49,20 @@ const questionSchema = z.object({
   claim: z.object({ page: text(160), claim: text(300, 1) }).optional().catch(undefined),
 });
 
+// The site profile (decision, 19 Dec 2026): who the app is for, what kind of experience it is
+// meant to be, and what on its screens looks deliberate though a checker might flag it. The team
+// confirms or corrects it before the run; only what they confirm excuses a finding.
+const profileSchema = z.object({
+  audience: text(160).optional().default(""),
+  character: text(240).optional().default(""),
+  intentional: list(text(160, 1), 4).optional().default([]),
+});
+
 export const planAppSchema = z.object({
   app: text(400, 1),
   features: list(featureSchema, 8),
   questions: list(questionSchema, 5).optional().default([]),
+  profile: profileSchema.optional().catch(undefined),
 });
 
 export type PlanAppAnswer = z.infer<typeof planAppSchema>;
@@ -72,7 +82,7 @@ export function planAppTask(input: PlanAppInput): BrainTask<PlanAppAnswer> {
   return {
     name: "plan-app",
     phase: "plan",
-    promptVersion: 3,
+    promptVersion: 4,
     // One call per run, made once per project: room for a routed model that reasons at length
     // before it answers (seen live, 18 Dec: 18 551 characters of reasoning ran out 6000 tokens).
     maxTokens: 16000,
@@ -96,12 +106,15 @@ export function planAppTask(input: PlanAppInput): BrainTask<PlanAppAnswer> {
       "Include the main path (kind happy) carried to its end: for a feature that ends in a form or a final action (submit, place, send, save, pay), " +
       "the main path fills every field with valid values and completes it, and its success is what the page shows afterwards, not that the form loaded. " +
       "Then the ones most likely to break (kind edge or hostile): empty or zero values, invalid input, going back after submitting, " +
-      "submitting twice, changing an earlier choice, the same item twice, very long text. Use only controls the map shows. risk is how likely and how bad a failure would be.\n" +
+      "submitting twice, changing an earlier choice, the same item twice, very long text. Use only controls the map shows. risk is how likely and how bad a failure would be. " +
+      "Each scenario of a feature tries something different: no two check the same behaviour.\n" +
       "4. questions (up to 5): rules of the app a tester cannot know from the screens but that decide whether something is a bug " +
       "(a limit, what should happen to totals, who may do what, what must persist). Each with why it matters and a default answer you would assume. " +
-      "When a yes answer means a checkable rule about one page, add claim: {page, claim} with the rule as one plain sentence.\n\n" +
+      "When a yes answer means a checkable rule about one page, add claim: {page, claim} with the rule as one plain sentence.\n" +
+      "5. profile: audience (who uses it, a few words); character (what kind of experience it is meant to be, one sentence in your own words); " +
+      "intentional (up to 4 things on the screens that look deliberate though an automated checker might flag them, such as faint decorative text, constant motion, text cropped on purpose; empty when nothing does).\n\n" +
       'Reply with JSON: {"app":"...","features":[{"id","name","purpose","pages":["/path"],"dependsOn":["id"],"scenarios":[{"title","goal","success","kind":"happy|edge|hostile","risk":"high|medium|low"}]}],' +
-      '"questions":[{"id","question","why","default","claim":{"page","claim"}}]}',
+      '"questions":[{"id","question","why","default","claim":{"page","claim"}}],"profile":{"audience","character","intentional":["..."]}}',
     schema: planAppSchema,
     // PRD §9.11: without the model there is no plan; coverage still runs over the whole app.
     fallback: () => ({ app: "", features: [], questions: [] }),

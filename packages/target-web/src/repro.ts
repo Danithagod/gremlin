@@ -10,7 +10,7 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import type { Signal } from "@gremlin/core";
 import type { Action, FlagCheck, ReproScripts } from "@gremlin/core";
-import { SETTLE_INIT_SCRIPT } from "./settle.js";
+import { SETTLE_INIT_SCRIPT, SETTLE_RULES } from "./settle.js";
 import { inspectLayout } from "./layout.js";
 
 /**
@@ -86,7 +86,33 @@ async function performStep(page: import('@playwright/test').Page, index: number,
     if (payload.zoom) await page.evaluate(z => document.documentElement.style.zoom = String(z), payload.zoom);
   }
   await page.waitForLoadState('load');
-  await page.waitForTimeout(waitMs);
+  // The last step waits as long as the run did; earlier steps cap the wait sooner.
+  await settle(page, waitMs >= 400 ? ${SETTLE_RULES.capMs} : 2500, waitMs);
+}
+
+/**
+ * Wait as the run waited after each step (decision, 19 Dec 2026): no request in flight for
+ * ${SETTLE_RULES.quietRequestsMs} ms and the page unchanged for ${SETTLE_RULES.quietDomMs} ms, at least minMs, at most capMs.
+ * A fixed pause was too short on a slower machine and the replay then saw a half-drawn screen.
+ */
+async function settle(page: import('@playwright/test').Page, capMs = ${SETTLE_RULES.capMs}, minMs = 60) {
+  const t0 = Date.now();
+  await page.waitForTimeout(Math.min(minMs, 60));
+  let quietSince = 0;
+  while (Date.now() - t0 < capMs) {
+    const s = await page.evaluate(() => (window as any).__gremlinSettleState?.() ?? null).catch(() => null);
+    const now = Date.now();
+    if (!s) {
+      // The page is between documents, or has no settle script: a short fixed pause instead.
+      if (now - t0 >= Math.max(minMs, 500)) return;
+      await page.waitForTimeout(50);
+      continue;
+    }
+    if (s.inflight > 0) quietSince = 0;
+    else if (!quietSince) quietSince = now;
+    if (quietSince && now - quietSince >= ${SETTLE_RULES.quietRequestsMs} && s.sinceMutationMs >= ${SETTLE_RULES.quietDomMs} && now - t0 >= minMs) return;
+    await page.waitForTimeout(${SETTLE_RULES.pollMs});
+  }
 }
 `;
 
@@ -175,7 +201,7 @@ export function generateReproScript(args: {
   for (let i = 0; i < 40 && !isDuplicate(); i++) await page.waitForTimeout(50);
   expect(isDuplicate()).toBe(true);`;
       case "nav.back-broken":
-        return `  await page.goBack({ waitUntil: 'load' }).catch(() => null);\n  await page.waitForTimeout(500);\n  const back = await page.evaluate(() => ({ url: location.href, text: document.body.innerText.replace(/\\s+/g, ' ').trim() }));\n  expect(back.url + '|' + back.text, 'going back should not break or change the previous screen').not.toBe(before.url + '|' + before.text);`;
+        return `  await page.goBack({ waitUntil: 'load' }).catch(() => null);\n  await settle(page, ${SETTLE_RULES.capMs}, 500);\n  const back = await page.evaluate(() => ({ url: location.href, text: document.body.innerText.replace(/\\s+/g, ' ').trim() }));\n  expect(back.url + '|' + back.text, 'going back should not break or change the previous screen').not.toBe(before.url + '|' + before.text);`;
       case "nav.blank":
         return `  const text = (await page.locator('body').innerText()).replace(/\\s+/g, ' ').trim();\n  expect(text.length, 'expected an almost-empty page').toBeLessThan(40);`;
       case "form.unescaped-reflection":
@@ -216,7 +242,7 @@ export function generateReproScript(args: {
         return `  const unnamed = await page.evaluate(() => Array.from(document.querySelectorAll('button, a[href], [role="button"], [role="link"]')).filter((el) => { const h = el; const r = h.getBoundingClientRect(); const st = getComputedStyle(h); if (!r.width || !r.height || st.visibility === 'hidden' || st.display === 'none') return false; if ((h.getAttribute('aria-label') || '').trim() || (h.getAttribute('aria-labelledby') || '').trim() || (h.getAttribute('title') || '').trim()) return false; const text = (h.innerText || h.textContent || '').trim(); if (/[\\p{L}\\p{N}]/u.test(text)) return false; if (h.querySelector("img[alt]:not([alt='']), svg title")) return false; return true; }).length);\n  expect(unnamed, 'expected a control with no accessible name').toBeGreaterThan(0);`;
       }
       case "a11y.escape-not-closing":
-        return `  await page.waitForTimeout(600);\n  expect(await page.locator(${JSON.stringify(String(detail.css ?? "body"))}).first().isVisible(), 'expected the panel to stay open after Escape').toBe(true);`;
+        return `  await settle(page, ${SETTLE_RULES.capMs}, 600);\n  expect(await page.locator(${JSON.stringify(String(detail.css ?? "body"))}).first().isVisible(), 'expected the panel to stay open after Escape').toBe(true);`;
       case "layout.broken-image":
         return `  const broken = await page.evaluate(() => Array.from(document.images).filter((im) => im.complete && im.naturalWidth === 0).length);\n  expect(broken, 'expected an image to fail loading').toBeGreaterThan(0);`;
       case "control.dead":
@@ -242,6 +268,9 @@ export function generateReproScript(args: {
 // Re-run with: npx playwright test <this-file>
 import { test, expect } from '@playwright/test';
 
+// The run explored with reduced motion (carousels and intro animations hold still); so does the replay.
+test.use({ reducedMotion: 'reduce' });
+
 const START_URL = ${JSON.stringify(startUrl)};
 
 // The recorded actions, in order.
@@ -260,7 +289,7 @@ test(${JSON.stringify(findingId + " " + title)} + ' #' + attempt, async ({ page 
   await page.context().grantPermissions(['clipboard-read', 'clipboard-write']).catch(() => {});
   await page.addInitScript({content: ${JSON.stringify(SETTLE_INIT_SCRIPT)}});
   await page.goto(START_URL, { waitUntil: 'load' });
-  await page.waitForTimeout(200);
+  await settle(page, ${SETTLE_RULES.capMs}, 200);
 ${leadCode.length ? `\n  // replay the recorded trail up to the problem\n${leadCode}\n` : ""}
   // instrument, then perform the final step once: ${steps[last]?.action.label.replace(/[\r\n\u2028\u2029]/g," ") ?? ""}
   const errors: string[] = [];
@@ -326,6 +355,9 @@ function generatePropertyRepro(args: {
 // @ts-nocheck
 import { test, expect } from '@playwright/test';
 
+// The run explored with reduced motion (carousels and intro animations hold still); so does the replay.
+test.use({ reducedMotion: 'reduce' });
+
 const START_URL = ${JSON.stringify(startUrl)};
 
 // The property that was false, as Gremlin checked it.
@@ -359,7 +391,7 @@ test(${JSON.stringify(findingId + " " + title)} + ' #' + attempt, async ({ page 
   await page.context().grantPermissions(['clipboard-read', 'clipboard-write']).catch(() => {});
   await page.addInitScript({content: ${JSON.stringify(SETTLE_INIT_SCRIPT)}});
   await page.goto(START_URL, { waitUntil: 'load' });
-  await page.waitForTimeout(200);
+  await settle(page, ${SETTLE_RULES.capMs}, 200);
 ${lead.length ? `\n  // replay the recorded trail up to the problem\n${lead}\n` : ""}
   const before = await settledSnapshot(page);
   const beforeUrl = page.url();
@@ -376,7 +408,7 @@ ${lead.length ? `\n  // replay the recorded trail up to the problem\n${lead}\n` 
   await performStep(page, actions.length - 1, 450);
   if (PROPERTY.kind === 'persists') {
     await page.reload({ waitUntil: 'load' });
-    await page.waitForTimeout(300);
+    await settle(page, ${SETTLE_RULES.capMs}, 300);
   }
   // An invariant belongs to one screen: wait for the app to get there (slow requests).
   if (PROPERTY.kind === 'invariant') {
@@ -413,6 +445,9 @@ export function generateSoakRepro(args: {
 // Soak reproduction: replay the loop ${repetitions} times and check that ${metric} keeps growing.
 // Re-run with: npx playwright test <this-file>
 import { test, expect } from '@playwright/test';
+
+// The run explored with reduced motion (carousels and intro animations hold still); so does the replay.
+test.use({ reducedMotion: 'reduce' });
 
 const START_URL = ${JSON.stringify(startUrl)};
 const path = ${JSON.stringify(pathActions, null, 2)} as { kind: string; payload: Record<string, unknown> }[];
@@ -534,7 +569,7 @@ export function agentCheckCode(check: FlagCheck | undefined, expected: string): 
       return "  test.skip(true, 'Unknown check kind');";
   }
   return `  // The agent's expectation: ${expected.replace(/[\r\n\u2028\u2029]/g, " ").slice(0, 200)}
-  await page.waitForTimeout(500);
+  await settle(page, ${SETTLE_RULES.capMs}, 500);
   const holds = ${holds};
   expect(holds, ${q(`expected: ${expected}`.slice(0, 300))}).toBe(false);`;
 }

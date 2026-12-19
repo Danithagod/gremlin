@@ -353,7 +353,7 @@ function RunPanel({
   failed,
   outboundCalls,
   ...rest
-}: Omit<Parameters<typeof FindingsPanel>[0], "report" | "design"> & {
+}: Omit<Parameters<typeof FindingsPanel>[0], "report" | "design" | "plan" | "planResult" | "designSystem"> & {
   runId: string;
   summary: RunSummary | null;
   finished: boolean;

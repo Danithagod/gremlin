@@ -86,6 +86,8 @@ export interface DomFacts {
   forms: FormFact[];
   /** visible text length, used by the nav.blank detector */
   textLength: number;
+  /** What the page draws with besides HTML: canvas, video */
+  media?: string[];
 }
 
 /** Runs in the page. Must be self-contained (no closures from Node). */
@@ -317,6 +319,7 @@ const COLLECTOR = `
     brokenImages: Array.from(document.images).filter((im) => im.complete && im.naturalWidth === 0).length,
     overflowX: document.documentElement.scrollWidth > document.documentElement.clientWidth + 2,
     textLength: (document.body?.innerText || document.body?.textContent || "").replace(/\\s+/g, " ").trim().length,
+    media: ["canvas", "video"].filter((tag) => document.querySelector(tag)),
     elements,
     forms: forms,
   };

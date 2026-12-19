@@ -9,7 +9,7 @@ import { StepLog } from "./steps.js";
 import { loadDeclared } from "./declared.js";
 import {
   PLAN_FILE, WHOLE_APP, answerQuestions, isYes, loadPlan, makePlan, normalisePlan, orderFeatures, featureOf,
-  replan, resolvePlanResult, runCoverage, savePlan, scenarioOrder, screenCoverage, type Plan,
+  replan, resolvePlanResult, reviewPlan, runCoverage, savePlan, sameScenario, scenarioOrder, screenCoverage, teamNotes, type Plan,
 } from "./plan.js";
 
 const dirs: string[] = [];
@@ -97,6 +97,38 @@ describe("the plan file", () => {
     expect(isYes("No")).toBe(false);
     expect(isYes("yeah it should")).toBe(true);
   });
+
+  it("saves the team's check: answers, flows left out, flows added, and what is meant to be that way", () => {
+    const root = tmp();
+    savePlan(root, normalisePlan({ ...MODEL_PLAN, profile: { measured: { routing: "hash", screens: 5, movingParts: true, media: ["canvas"], signIn: false }, audience: "art lovers", character: "a gallery", intentional: ["Faint captions"], intended: [] } }));
+    const first = loadPlan(root).plan!;
+    const left = first.features[0]!.scenarios[0]!.id;
+    const feature = first.features[1]!.id;
+    const r = reviewPlan(root, {
+      answers: [{ id: "coupon", answer: "yes" }],
+      skip: [left],
+      added: [{ feature, title: "Apply a coupon, then remove it" }, { feature: "nowhere", title: "Lost" }],
+      intended: ["Faint captions", "The cursor trail"],
+      character: "An art gallery you scroll through",
+    });
+    expect(r.declared).toHaveLength(1);
+    const plan = loadPlan(root).plan!;
+    expect(plan.features[0]!.scenarios[0]!.skip).toBe(true);
+    const added = plan.features[1]!.scenarios.at(-1)!;
+    expect(added).toMatchObject({ title: "Apply a coupon, then remove it", byTeam: true, kind: "happy", risk: "high" });
+    expect(added.id).toMatch(new RegExp(`^${feature}/\\d+$`));
+    expect(plan.features.flatMap((f) => f.scenarios).some((s) => s.title === "Lost")).toBe(false);
+    expect(plan.profile).toMatchObject({ intended: ["Faint captions", "The cursor trail"], character: "An art gallery you scroll through", audience: "art lovers", reviewed: true });
+    expect(plan.profile!.measured).toMatchObject({ routing: "hash", screens: 5, movingParts: true, media: ["canvas"] });
+    // Ticking a flow back on runs it again; adding the same flow twice keeps one.
+    reviewPlan(root, { skip: [], added: [{ feature, title: "Apply a coupon, then remove it" }] });
+    const again = loadPlan(root).plan!;
+    expect(again.features[0]!.scenarios[0]!.skip).toBeUndefined();
+    expect(again.features[1]!.scenarios.filter((s) => s.byTeam)).toHaveLength(1);
+    expect(teamNotes(again)).toContain("Intended: The cursor trail");
+    expect(teamNotes(again)).toMatch(/Answer: yes/);
+    expect(teamNotes(normalisePlan({ features: [] }))).toBe("");
+  });
 });
 
 describe("making the plan", () => {
@@ -116,6 +148,22 @@ describe("making the plan", () => {
     const second = await makePlan({ projectRoot: root, brain, graph: graph(), useFile: true, log() {} });
     expect(second.reused).toBe(true);
     expect(brain.tasks).toEqual(["plan-app"]);
+  });
+
+  it("writes a site profile from what code measured and what the model read, keeping what the team confirmed", async () => {
+    const root = tmp();
+    const g = new StateGraph();
+    g.addNode({ id: "s1", fingerprint: "a", summary: "Home", payload: {} }, 0, "http://127.0.0.1:4000/#/");
+    g.addNode({ id: "s2", fingerprint: "b", summary: "Work", payload: {} }, 1, "http://127.0.0.1:4000/#/work");
+    const answer = { ...MODEL_PLAN, profile: { audience: "Studios hiring", character: "A portfolio meant to feel like a film", intentional: ["Text that fades in slowly"] } };
+    const made = await makePlan({ projectRoot: root, brain: brainAnswering({ "plan-app": [answer] }), graph: g, useFile: true, facts: { movingParts: true, media: ["canvas"], stepMs: 1250 }, log() {} });
+    expect(made.plan!.profile).toMatchObject({
+      measured: { routing: "hash", screens: 2, movingParts: true, media: ["canvas"], signIn: false, stepMs: 1250 },
+      audience: "Studios hiring", intentional: ["Text that fades in slowly"], intended: [],
+    });
+    reviewPlan(root, { intended: ["Text that fades in slowly"] });
+    const again = await makePlan({ projectRoot: root, brain: brainAnswering({ "plan-app": [answer] }), graph: g, useFile: true, replan: true, log() {} });
+    expect(again.plan!.profile!.intended).toEqual(["Text that fades in slowly"]);
   });
 
   it("does not follow or overwrite a plan made for another app in the same folder", async () => {
@@ -163,7 +211,7 @@ describe("making the plan", () => {
 });
 
 describe("scenario order", () => {
-  it("runs the riskiest, deepest main path first, then the riskiest edge and hostile scenarios, then the other main paths", () => {
+  it("runs the riskiest, deepest main path first, then its feature's riskiest edge, then one scenario per feature in turn, riskier rounds first", () => {
     const sc = (title: string, kind: string, risk: string) => ({ title, goal: title, success: "ok", kind, risk });
     const plan = normalisePlan({
       app: "",
@@ -176,12 +224,43 @@ describe("scenario order", () => {
       ],
     });
     expect(scenarioOrder(plan.features).map((s) => s.title)).toEqual([
-      "Buy", // the deepest main path walks catalog and cart too
-      "Bad email", "Zero quantity", // high risk, deeper first
-      "Back after paying", "Empty search", // medium
-      "Long text", // low
-      "Send", "Add one", "Keep shopping", "Browse", // remaining main paths, riskiest first
+      "Buy", // the deepest main path, a journey through catalog and cart too
+      "Bad email", "Zero quantity", "Empty search", "Send", // round one: every feature once, deeper first
+      "Back after paying", "Add one", // round two
+      "Keep shopping", "Browse", "Long text", // low risk, in turn
     ]);
+  });
+
+  it("puts a scenario that repeats one of its feature's last, so another feature gets the turn", () => {
+    const sc = (title: string, kind: string, risk: string) => ({ title, goal: title, success: "ok", kind, risk });
+    const plan = normalisePlan({
+      app: "",
+      features: [
+        { id: "cart", name: "Cart", pages: ["/cart"], scenarios: [sc("View cart after adding a product", "happy", "high"), sc("Add same item twice and inspect cart", "edge", "high"), sc("Add the same product twice", "edge", "high"), sc("Reload cart after adding an item", "edge", "high")] },
+        { id: "checkout", name: "Checkout", pages: ["/checkout"], dependsOn: ["cart"], scenarios: [sc("Place an order", "happy", "medium"), sc("Invalid email at checkout", "hostile", "high")] },
+      ],
+    });
+    expect(scenarioOrder(plan.features).map((s) => s.title)).toEqual([
+      "View cart after adding a product",
+      "Invalid email at checkout", // round one, deeper feature first
+      "Add same item twice and inspect cart", // the first main path did not use cart's turn
+      "Place an order", "Reload cart after adding an item", // round two
+      "Add the same product twice", // a repeat of the second cart scenario
+    ]);
+    expect(sameScenario({ title: "Add same item twice and inspect cart" }, { title: "Add the same product twice" })).toBe(true);
+    expect(sameScenario({ title: "View cart after adding a product" }, { title: "Reload cart after adding an item" })).toBe(false);
+  });
+
+  it("leaves out unticked scenarios and runs the team's own flows right after the first main path", () => {
+    const sc = (title: string, kind: string, risk: string, extra = {}) => ({ title, goal: title, success: "ok", kind, risk, ...extra });
+    const plan = normalisePlan({
+      app: "",
+      features: [
+        { id: "catalog", name: "Catalog", pages: ["/"], scenarios: [sc("Browse", "happy", "low"), sc("Empty search", "edge", "medium", { skip: true })] },
+        { id: "cart", name: "Cart", pages: ["/cart"], dependsOn: ["catalog"], scenarios: [sc("Add one", "happy", "high"), sc("Apply a coupon", "happy", "high", { byTeam: true })] },
+      ],
+    });
+    expect(scenarioOrder(plan.features).map((s) => s.title)).toEqual(["Add one", "Apply a coupon", "Browse"]);
   });
 });
 

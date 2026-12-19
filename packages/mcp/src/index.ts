@@ -226,6 +226,11 @@ export const schemas = {
       minutes: z.number().min(1).max(15).optional().describe("Time for the understand-only pass (default 2)"),
       answers: z.array(z.object({ id: z.string().max(60), answer: z.string().max(500) })).max(20).optional()
         .describe('Answers to the plan\'s questions, by question id. Answer "yes ..." to make a question\'s claim a declared claim'),
+      skip: z.array(z.string().max(60)).max(64).optional().describe("Scenario ids to leave out of runs (every other scenario runs); the full list each time"),
+      add: z.array(z.object({ feature: z.string().max(60), title: z.string().max(300) })).max(32).optional()
+        .describe("Flows to add to a feature, one sentence each; they run right after the main path"),
+      intended: z.array(z.string().max(160)).max(8).optional()
+        .describe("What looks deliberate in this app though a checker might flag it (from profile.intentional, or your own words); triage does not count it as a bug"),
       replan: z.boolean().optional().describe("Plan again on the next run (keeps the answers)"),
       runId: z.string().optional().describe("Instead: the per-feature results of a run (coverage, scenarios, findings, broken or blocked)"),
     },
@@ -247,6 +252,10 @@ export const schemas = {
       declared: z.array(z.string()).optional(),
       unknown: z.array(z.string()).optional(),
       unplanned: z.array(z.string()).optional(),
+      profile: z.object({
+        measured: z.object({ routing: z.string(), screens: z.number(), movingParts: z.boolean(), media: z.array(z.string()), signIn: z.boolean(), stepMs: z.number().optional() }),
+        audience: z.string(), character: z.string(), intentional: z.array(z.string()), intended: z.array(z.string()), reviewed: z.boolean().optional(),
+      }).optional(),
     },
   },
   gremlin_design_system: {
@@ -898,6 +907,8 @@ export function createMcpServer(opts: McpOptions): McpServer {
         "Then call gremlin_wait and gremlin_plan with no arguments to read it. Answer the questions yourself from the code and the conversation " +
         "(answers: [{id, answer}]); ask the user only what you cannot tell. A yes to a question with a claim adds that claim to the declared claims. " +
         "Runs never wait for answers: open questions use their default. Later runs follow the same plan; replan: true plans again. " +
+        "The plan's profile says what the app seems to be and what looks deliberate (profile.intentional); confirm what is meant with intended, " +
+        "leave scenarios out with skip, add your own flows with add. " +
         "With runId: the run's results per feature (controls tried, scenarios, findings, broken or blocked by an upstream feature).",
       inputSchema: schemas.gremlin_plan.input,
       outputSchema: schemas.gremlin_plan.output,
@@ -907,7 +918,8 @@ export function createMcpServer(opts: McpOptions): McpServer {
       try {
         type Q = { id: string; question: string; why?: string; default: string; answer?: string; claim?: { page: string; claim: string } };
         type Feat = { id: string; name: string; pages?: string[]; dependsOn?: string[]; scenarios: { id: string; title: string; kind: string; ended?: string }[] };
-        type P = { app: string; features: Feat[]; questions: Q[] };
+        type Profile = { measured: { routing: string; screens: number; movingParts: boolean; media: string[]; signIn: boolean; stepMs?: number }; audience: string; character: string; intentional: string[]; intended: string[]; reviewed?: boolean };
+        type P = { app: string; features: Feat[]; questions: Q[]; profile?: Profile };
         const qLines = (qs: Q[]) => qs.map((q) => `\n- [${q.id}] ${q.question}${q.answer ? ` → ${q.answer}` : ` (default: ${q.default})`}${q.claim ? ` [yes declares: ${q.claim.page} ${q.claim.claim}]` : ""}`).join("");
         if (args.runId) {
           type R = { app: string; features: (Feat & { status: string; coverage: { seen: number; tried: number; screens: number }; findings: string[]; blockedBy?: string[] })[]; questions: Q[]; unplanned: string[] };
@@ -928,7 +940,14 @@ export function createMcpServer(opts: McpOptions): McpServer {
         let declared: string[] | undefined;
         let unknown: string[] | undefined;
         let plan: P | null;
-        if (args.answers?.length) {
+        if (args.skip || args.add?.length || args.intended) {
+          const r = await backend.call<{ plan: P; declared: string[]; unknown: string[] }>("POST", "/api/plan/review", {
+            answers: args.answers, skip: args.skip, added: args.add, intended: args.intended,
+          });
+          plan = r.plan;
+          declared = r.declared;
+          unknown = r.unknown;
+        } else if (args.answers?.length) {
           const r = await backend.call<{ plan: P; declared: string[]; unknown: string[] }>("POST", "/api/plan/answers", { answers: args.answers });
           plan = r.plan;
           declared = r.declared;
@@ -944,15 +963,22 @@ export function createMcpServer(opts: McpOptions): McpServer {
           return ok("No plan yet. Call gremlin_plan with the app's local URL first.", { file: "gremlin.plan.json", app: "", features: [], questions: [] });
         }
         const open = plan.questions.filter((q) => !q.answer);
+        const pr = plan.profile;
+        const profileText = pr
+          ? `Profile: ${pr.measured.screens} screen(s), ${pr.measured.routing === "hash" ? "hash routes" : "path routes"}${pr.measured.media.length ? `, draws with ${pr.measured.media.join(" and ")}` : ""}${pr.measured.movingParts ? ", parts change on their own" : ""}${pr.measured.signIn ? ", signs in" : ""}.` +
+            (pr.audience ? ` For: ${pr.audience}.` : "") + (pr.character ? ` ${pr.character}` : "") +
+            (pr.intended.length ? `\nIntended (not counted as bugs): ${pr.intended.join("; ")}` : "") +
+            (pr.intentional.filter((x) => !pr.intended.includes(x)).length ? `\nLooks deliberate, unconfirmed (confirm with intended): ${pr.intentional.filter((x) => !pr.intended.includes(x)).join("; ")}` : "") + "\n"
+          : "";
         const text =
           (args.replan ? "The next run plans again (answers kept). " : "") +
-          (plan.app ? `${plan.app}\n` : "") +
+          (plan.app ? `${plan.app}\n` : "") + profileText +
           `Features in test order: ${plan.features.map((f) => `${f.name} (${(f.pages ?? []).join(", ")}${f.dependsOn?.length ? `; after ${f.dependsOn.join(", ")}` : ""}; ${f.scenarios.length} scenario(s))`).join(" → ") || "none"}` +
           (declared?.length ? `\nDeclared from your answers: ${declared.join(", ")} (see gremlin_declare).` : "") +
           (unknown?.length ? `\nNo such question: ${unknown.join(", ")}.` : "") +
           (open.length ? `\nOpen questions (answer from the code if you can; runs assume the default):${qLines(open)}` : "\nAll questions answered.") +
           (plan.questions.length > open.length ? `\nAnswered:${qLines(plan.questions.filter((q) => q.answer))}` : "");
-        return ok(text, { file: "gremlin.plan.json", app: plan.app, features: plan.features, questions: plan.questions, declared, unknown });
+        return ok(text, { file: "gremlin.plan.json", app: plan.app, features: plan.features, questions: plan.questions, declared, unknown, ...(plan.profile ? { profile: plan.profile } : {}) });
       } catch (err) {
         return fail(err);
       }

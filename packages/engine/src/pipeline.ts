@@ -37,6 +37,8 @@ export interface PipelineOptions {
   triageFloor?: number;
   /** The run's properties, for adjudicating property violations (PRD v2 §10A.7) */
   checker?: PropertyChecker;
+  /** What the team said when they checked the plan; triage reads it (decision, 19 Dec 2026) */
+  teamNotes?: string;
 }
 
 /** Full snapshot of a step from the evidence folder, capped for the model. */
@@ -50,6 +52,18 @@ function stepState(root: string, stepId: string, name: "state.txt" | "state-befo
 }
 
 const SEVERITY_ORDER: Record<Severity, number> = { critical: 0, high: 1, medium: 2, low: 3 };
+
+/**
+ * Time to hold back for triage and replays (decision, 19 Dec 2026): a base plus a few seconds per
+ * group of signals found so far, never less than the last 22% of the run (PRD 9.10) nor more
+ * than 40%. Measured on buggy-shop (19 Dec): 20 replays in 46 to 65 s with three lanes. At 15 s
+ * plus 3.5 s a group, 26 groups held back 106 s and left soak 7 s; groups merge into fewer
+ * findings, so each counts for less.
+ */
+export function verifyReserveMs(signals: Signal[], budgetMs: number): number {
+  const groups = clusterSignals(signals).filter((c) => c.weight >= 0.3).length;
+  return Math.round(Math.min(0.4 * budgetMs, Math.max(0.22 * budgetMs, 10_000 + 2_500 * groups)));
+}
 
 export async function runFindingsPipeline(opts: PipelineOptions): Promise<Finding[]> {
   const { store, brain, graph, steps } = opts;
@@ -70,12 +84,20 @@ export async function runFindingsPipeline(opts: PipelineOptions): Promise<Findin
   const expired = () => Date.now() >= (opts.deadlineAt ?? Infinity);
   const clusters = clusterSignals(allSignals.filter(s => !rules.messages.some(m => s.message.includes(m))));
   opts.log(`Triage: ${allSignals.length} signals in ${clusters.length} clusters`);
+  // Triage stops in time to leave the replays theirs (about 3.5 s per cluster, at most 70% of
+  // what is left); a cluster triaged after that takes the code-only reading.
+  const replayShare = opts.deadlineAt ? Math.min(0.7 * (opts.deadlineAt - Date.now()), 10_000 + 3_500 * clusters.length) : 0;
+  const triageExpired = () => Date.now() >= (opts.deadlineAt ?? Infinity) - replayShare;
 
   const findings: Finding[] = [];
   const seenDedupe = new Map<string, Finding>();
   const devOnly = new Set<string>();
   // Scripts that replay the steps but have nothing to assert: running them proves nothing.
   const unchecked = new Set<string>();
+  /** Findings whose short replay relied on state the run had built: the replay that rebuilds it */
+  const stateReplays = new Map<string, { rel: string; steps: number }>();
+  /** Whether a finding's replay sends writes (any of its steps wrote during the run) */
+  const replayWrites = new Map<string, boolean>();
   const signatures = new Map<string, string>();
 
   type TriageOut = {
@@ -133,6 +155,7 @@ export async function runFindingsPipeline(opts: PipelineOptions): Promise<Findin
       pageSummary,
       examples: history.filter(v => v.detectors?.includes(offending.detector) && v.brainJudgment)
         .slice(-5).map(v => ({detector: offending.detector, title: v.brainJudgment!.title, decision: v.decision})),
+      ...(opts.teamNotes ? { teamNotes: opts.teamNotes } : {}),
     });
     prepared.set(cluster, { offending, offendingStep, trail, task });
   }
@@ -153,7 +176,7 @@ export async function runFindingsPipeline(opts: PipelineOptions): Promise<Findin
       after: stepState(store.root, offending.stepId, "state.txt") ?? "",
       heldBefore: opts.checker?.heldBefore(id) ?? false,
     });
-    const r = expired() ? { value: task.fallback() } : await brain.run(task);
+    const r = triageExpired() ? { value: task.fallback() } : await brain.run(task);
     const v = r.value;
     // A declared claim is the developer's specification: it is never retired. When the
     // model thinks the claim is wrong, the claim and the app still disagree, and the
@@ -224,7 +247,7 @@ export async function runFindingsPipeline(opts: PipelineOptions): Promise<Findin
           continue;
         }
         const cheap = cluster.weight < triageFloor;
-        const result = cheap || expired() ? { value: item.task.fallback() } : await brain.run(item.task);
+        const result = cheap || triageExpired() ? { value: item.task.fallback() } : await brain.run(item.task);
         // PRD v2 12.2: a cluster below the weight floor skips the model and is kept only
         // if the code-only rule judges it actionable; it is never made a bug unjudged.
         if (cheap) result.value.severity = "low";
@@ -330,6 +353,18 @@ export async function runFindingsPipeline(opts: PipelineOptions): Promise<Findin
       finding.repro = { scriptPath: rel, attempts: 0, reproduced: 0 };
       finding.evidence.push({ kind: "script", path: rel });
       if (/^\s*test\.skip\(true,/m.test(spec)) unchecked.add(findingId);
+      replayWrites.set(findingId, chain.some(wrote));
+      // The replay that rebuilds the state the run had built on the way, kept for when the
+      // short one cannot reproduce it (decision, 19 Dec 2026).
+      const rebuilt = exact ? null : stateChain(offendingStep, graph, steps);
+      if (rebuilt) {
+        const stateRel = path.join("findings", findingId, "repro-state.spec.ts");
+        store.writeText(stateRel, opts.scripts.generateReproScript({
+          findingId, title: finding.title, startUrl: opts.startUrl, steps: rebuilt, signal: offending, offendingStepIndex: rebuilt.length - 1,
+        }));
+        // The lane follows the short replay: the rebuilt one runs only after it fails, rarely.
+        stateReplays.set(findingId, { rel: stateRel, steps: rebuilt.length });
+      }
     }
 
     if (finding.repro) finding.repro.check = check;
@@ -372,13 +407,19 @@ export async function runFindingsPipeline(opts: PipelineOptions): Promise<Findin
   // Any write sent counts, whatever it was answered: a submit refused during the run (an empty
   // cart) can succeed in a replay and empty the cart another replay is about to order from
   // (seen live, 18 Dec: two real findings lost that way).
+  // What counts is what the replay runs (decision, 19 Dec 2026): a one-click replay of a footer
+  // link waited behind cart replays because the run had filled a cart on its way there.
   const wroteToServer = (f: Finding) =>
-    f.stepIds.slice(0, 1).some((id) => steps.trailTo(id).some((s) => s.writes.length > 0));
+    replayWrites.get(f.id) ?? f.stepIds.slice(0, 1).some((id) => steps.trailTo(id).some((s) => s.writes.length > 0));
   // Strongest first (PRD 9.10): when time runs out, the findings left unverified are the weakest.
   toVerify.sort((a, b) => SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity] || b.confidence - a.confidence);
   const serial = toVerify.filter(wroteToServer);
   const parallel = toVerify.filter((f) => !wroteToServer(f));
   if (toVerify.length) opts.emit({ type: "phase.changed", phase: "verify" });
+  const tried = new Set<string>();
+  const retries: Finding[] = [];
+  const statusOf = (r: { attempts: number; reproduced: number }): Finding["status"] =>
+    r.attempts !== 3 ? "candidate" : r.reproduced >= r.attempts ? "confirmed" : r.reproduced > 0 ? "flaky" : "not-reproduced";
   const lane = (queue: Finding[], width: number) => {
     let cursor = 0;
     return Array.from({ length: Math.min(width, queue.length) }, async () => {
@@ -386,30 +427,52 @@ export async function runFindingsPipeline(opts: PipelineOptions): Promise<Findin
         const idx = cursor++;
         if (idx >= queue.length || expired() || opts.stopped?.()) return;
         const finding = queue[idx]!;
+        tried.add(finding.id);
         const abs = path.join(store.root, finding.repro!.scriptPath);
         opts.log("Verifying " + finding.id + " in three fresh browser contexts");
         const result = await opts.verify(abs);
-        finding.repro!.attempts = result.attempts;
-        finding.repro!.reproduced = result.reproduced;
-        finding.status =
-          result.attempts !== 3
-            ? "candidate"
-            : result.reproduced >= result.attempts
-              ? "confirmed"
-              : result.reproduced > 0
-                ? "flaky"
-                : "not-reproduced";
-        if (finding.status === "not-reproduced") finding.confidence = Math.max(0, finding.confidence / 2);
+        const status = statusOf(result);
         opts.log(
           result.attempts === 0 && result.output
-            ? `Verify ${finding.id}: the replay did not run (${result.output}) → ${finding.status}`
-            : `Verify ${finding.id}: reproduced ${result.reproduced} of ${result.attempts} → ${finding.status}`,
+            ? `Verify ${finding.id}: the replay did not run (${result.output}) → ${status}`
+            : `Verify ${finding.id}: reproduced ${result.reproduced} of ${result.attempts} → ${status}`,
         );
+        // The short replay may have relied on state the run had built (a filled cart): the
+        // replay that rebuilds it runs once every first replay has had its turn.
+        if (stateReplays.has(finding.id) && (status === "not-reproduced" || status === "candidate")) retries.push(finding);
+        finding.repro!.attempts = result.attempts;
+        finding.repro!.reproduced = result.reproduced;
+        finding.status = status;
+        if (finding.status === "not-reproduced") finding.confidence = Math.max(0, finding.confidence / 2);
         opts.emit({ type: "finding.updated", finding: snapshot(finding) });
       }
     });
   };
   await Promise.all([...lane(serial, 1), ...lane(parallel, 2)]);
+  // Then, one at a time (they write to the server), the replays that rebuild a screen's state.
+  for (const finding of retries) {
+    if (expired() || opts.stopped?.()) break;
+    const state = stateReplays.get(finding.id)!;
+    opts.log(`Verify ${finding.id}: replaying again with the steps that built the screen's state (${state.steps} steps)`);
+    const again = await opts.verify(path.join(store.root, state.rel));
+    const better = statusOf(again);
+    opts.log(`Verify ${finding.id}: with the state rebuilt, reproduced ${again.reproduced} of ${again.attempts} → ${better}`);
+    if (again.reproduced > finding.repro!.reproduced) {
+      finding.repro!.attempts = again.attempts;
+      finding.repro!.reproduced = again.reproduced;
+      finding.status = better;
+      if (finding.status !== "not-reproduced") finding.confidence = Math.min(1, finding.confidence * 2);
+      const old = finding.repro!.scriptPath;
+      finding.repro!.scriptPath = state.rel;
+      for (const e of finding.evidence) if (e.kind === "script" && e.path === old) e.path = state.rel;
+      opts.emit({ type: "finding.updated", finding: snapshot(finding) });
+    }
+  }
+  // Say which were never replayed, so a person or agent can check them by hand.
+  const unverified = toVerify.filter((f) => !tried.has(f.id));
+  if (unverified.length) {
+    opts.log(`Verify: the time ran out before ${unverified.map((f) => f.id).join(", ")}; they stay candidates. Check one with: gremlin replay ${unverified[0]!.id}`);
+  }
 
   // Readable steps for confirmed or flaky findings (PRD 12.7), three at a time.
   const toWrite = findings.filter((f) => f.status === "confirmed" || f.status === "flaky");
@@ -458,6 +521,44 @@ function statusRank(status: Finding["status"]): number {
  * and flaky. Mission/chaos steps keep their recorded trail because it rebuilds state.
  */
 export function reproChain(offendingStep: StepRecord, graph: StateGraph, steps: StepLog): StepRecord[] {
+  return shortestChain(offendingStep, graph, steps);
+}
+
+/**
+ * The replay that rebuilds the state the run had, or null when the short replay already does.
+ * Tried only when the short one does not reproduce: made the first choice, it turned a one-click
+ * footer link on the checkout page into eight steps through a cart (eval, 19 Dec).
+ */
+export function stateChain(offendingStep: StepRecord, graph: StateGraph, steps: StepLog): StepRecord[] | null {
+  const short = shortestChain(offendingStep, graph, steps);
+  const rebuilt = withState(short, offendingStep, steps);
+  return rebuilt.length === short.length && rebuilt.every((s, i) => s.stepId === short[i]!.stepId) ? null : rebuilt;
+}
+
+const wrote = (s: StepRecord) => (s.writes?.length ?? 0) > 0;
+
+/**
+ * A replay rebuilds the state the run had (decision, 19 Dec 2026). A chain that writes nothing to
+ * the server, to a screen first reached by a trail that did (adding to a cart), relied on state an
+ * earlier step had left: coverage reached the filled cart in one click because explore had added
+ * an item, and the replay, run after a checkout had emptied the cart, found no coupon button
+ * (buggy-shop, 19 Dec: B03 lost in three runs of three). Such a chain replays the first trail to
+ * the screen instead, then the inputs the chain made on it, then the offending step.
+ */
+function withState(chain: StepRecord[], offendingStep: StepRecord, steps: StepLog): StepRecord[] {
+  const lead = chain.filter((s) => s.stepId !== offendingStep.stepId);
+  if (lead.some(wrote)) return chain;
+  const first = steps.all().find((s) => s.afterSurfaceId === offendingStep.surfaceId && s.stepId !== offendingStep.stepId);
+  if (!first) return chain;
+  const firstTrail = steps.trailTo(first.stepId);
+  if (!firstTrail.some(wrote)) return chain;
+  const inputs = lead.filter(
+    (s) => s.surfaceId === offendingStep.surfaceId && s.afterSurfaceId === offendingStep.surfaceId && (s.action.kind === "fill" || s.action.kind === "select"),
+  );
+  return [...firstTrail, ...inputs, offendingStep];
+}
+
+function shortestChain(offendingStep: StepRecord, graph: StateGraph, steps: StepLog): StepRecord[] {
   const trail = steps.trailTo(offendingStep.stepId);
   if (!offendingStep.stepId.startsWith("st_")) return trail;
   const path = graph.pathTo(offendingStep.surfaceId);

@@ -283,6 +283,30 @@ export function createApp(manager: RunManager, opts: { studioDir?: string; fontD
       return c.json({ error: err instanceof Error ? err.message : String(err), code: "not-found" }, 404);
     }
   });
+  // The team's check of the plan before a run (decision, 19 Dec 2026): one write of everything
+  // they decided. Malformed parts are dropped, never guessed.
+  app.post("/api/plan/review", async (c) => {
+    const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null;
+    if (!body || typeof body !== "object") return c.json({ error: "Send the review as JSON.", code: "invalid-input" }, 400);
+    const strings = (v: unknown, max: number) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string").slice(0, max) : undefined);
+    const review = {
+      answers: Array.isArray(body.answers)
+        ? body.answers.flatMap((a) => (a && typeof a === "object" && typeof (a as { id?: unknown }).id === "string" && typeof (a as { answer?: unknown }).answer === "string" ? [a as { id: string; answer: string }] : [])).slice(0, 20)
+        : undefined,
+      skip: strings(body.skip, 64),
+      added: Array.isArray(body.added)
+        ? body.added.flatMap((a) => (a && typeof a === "object" && typeof (a as { feature?: unknown }).feature === "string" && typeof (a as { title?: unknown }).title === "string" ? [a as { feature: string; title: string }] : [])).slice(0, 32)
+        : undefined,
+      intended: strings(body.intended, 8),
+      audience: typeof body.audience === "string" ? body.audience : undefined,
+      character: typeof body.character === "string" ? body.character : undefined,
+    };
+    try {
+      return c.json(manager.reviewPlan(review));
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : String(err), code: "not-found" }, 404);
+    }
+  });
   app.post("/api/plan/replan", (c) => c.json({ plan: manager.replan() }));
   app.get("/api/runs/:id/plan", (c) => {
     if (!runIdOf(c)) return noSuchRun(c);

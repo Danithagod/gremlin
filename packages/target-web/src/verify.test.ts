@@ -83,4 +83,44 @@ for (let attempt = 1; attempt <= attempts; attempt++) test('replay #' + attempt,
       fs.rmSync(dir, { recursive: true, force: true });
     }
   }, 120_000);
+
+  it("waits for the page as the run did, so a slow page is not taken for a broken Back", async () => {
+    // A fixed 500 ms pause read the list page while it was still loading its items, and a Back
+    // that works was "reproduced" as broken. The replay now waits for requests and the DOM.
+    const server = http.createServer((req, res) => {
+      if (req.url === "/data") {
+        setTimeout(() => { res.writeHead(200, { "content-type": "application/json" }); res.end('["one","two","three"]'); }, 900);
+        return;
+      }
+      // One page app: Back re-renders the list, which fetches its items again (no page cache).
+      res.writeHead(200, { "content-type": "text/html" });
+      res.end(`<!doctype html><html lang="en"><body><h1>Saved</h1><main id="app"></main><script>
+        function list() {
+          app.innerHTML = '<a href="/item" id="open">Open item</a><p id="list">Loading</p>';
+          document.getElementById('open').onclick = (e) => { e.preventDefault(); history.pushState({}, '', '/item'); item(); };
+          fetch('/data').then((r) => r.json()).then((items) => { const l = document.getElementById('list'); if (l) l.textContent = items.length + ' saved items'; });
+        }
+        function item() { app.innerHTML = '<h2>One item</h2>'; }
+        addEventListener('popstate', () => (location.pathname === '/item' ? item() : list()));
+        location.pathname === '/item' ? item() : list();
+      </script></body></html>`);
+    });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`;
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gremlin-back-"));
+    try {
+      const spec = path.join(dir, "back", "repro.spec.ts");
+      fs.mkdirSync(path.dirname(spec), { recursive: true });
+      fs.writeFileSync(spec, generateReproScript({
+        findingId: "GR-002", title: "Back loses the list", startUrl: url,
+        steps: [{ action: { id: "open", kind: "click", label: 'Click "Open item"', risk: "safe", payload: { locator: { strategy: "role", role: "link", name: "Open item" }, elementRole: "link" } } }],
+        signal: { id: "s1", detector: "nav.back-broken", category: "navigation", weight: 0.5, message: "Back did not restore the list", data: {}, stepId: "st_1", at: 0 },
+        offendingStepIndex: 0,
+      }));
+      expect(await verifyRepro(spec, 3, Date.now() + 90_000)).toMatchObject({ attempts: 3, reproduced: 0 });
+    } finally {
+      server.close();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }, 120_000);
 });

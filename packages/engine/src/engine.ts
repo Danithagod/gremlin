@@ -15,7 +15,8 @@ import { runChaos } from "./chaos.js";
 import { runMission, type MissionResult, type MissionEnd } from "./mission.js";
 import { runSoak } from "./soak.js";
 import { StepLog } from "./steps.js";
-import { runFindingsPipeline } from "./pipeline.js";
+import { runFindingsPipeline, verifyReserveMs } from "./pipeline.js";
+import { measurePace, stepBudgets, stepGate, type PhaseShare } from "./budget.js";
 import { Oracle } from "./oracle.js";
 import { runExercise } from "./exercise.js";
 import { AgentSession } from "./agent-session.js";
@@ -25,7 +26,7 @@ import { tokenContrastAudit } from "./tokens.js";
 import { PROPERTIES_FILE, loadDeclared } from "./declared.js";
 import { DesignSystemLearner, loadAccepted } from "./design-system.js";
 import { attachBriefs } from "./brief.js";
-import { PLAN_FILE, WHOLE_APP, makePlan, orderFeatures, planContext, resolvePlanResult, runCoverage, scenarioOrder, type Plan } from "./plan.js";
+import { PLAN_FILE, WHOLE_APP, makePlan, orderFeatures, planContext, resolvePlanResult, runCoverage, scenarioOrder, teamNotes, type Plan } from "./plan.js";
 
 export interface EngineOptions {
   config: RunConfig;
@@ -161,7 +162,19 @@ export class Engine {
     const { config } = this;
     this.startedAt = Date.now();
     const end = this.startedAt + config.budgets.timeMs;
-    const phaseEnd = (share: number) => this.startedAt + Math.floor(config.budgets.timeMs * share);
+    // Every phase before triage ends in time to leave the replays their share, which grows with
+    // what the run has found (verifyReserveMs; decision, 19 Dec 2026). Read again at each call.
+    let reserveFor = -1;
+    let reserveMs = 0;
+    const reserve = () => {
+      if (config.planOnly) return 0;
+      if (this.signals.length !== reserveFor) {
+        reserveFor = this.signals.length;
+        reserveMs = verifyReserveMs(this.signals, config.budgets.timeMs);
+      }
+      return reserveMs;
+    };
+    const phaseEnd = (share: number) => Math.min(this.startedAt + Math.floor(config.budgets.timeMs * share), end - reserve());
     const stopped = () => this.stopRequested || Date.now() >= end || this.count >= config.budgets.steps;
     const progress = () => this.emit({ type: "budget.updated", budgets: config.budgets });
     this.brain.setDeadline?.(end);
@@ -242,6 +255,7 @@ export class Engine {
         this.log(`Agent session finished (${session.reason}): ${session.steps} step(s)`);
       }
 
+      const exploreAt = Date.now();
       if (config.modes.includes("explore")) {
         this.emit({ type: "phase.changed", phase: "explore" });
         explore = await runExplore({
@@ -274,6 +288,35 @@ export class Engine {
         this.log(`Explore finished: ${explore.steps} steps, ${explore.surfaces} surfaces, ${explore.signals} signals`);
       }
 
+      // Step budgets from this app's pace (budget.ts; decision, 19 Dec 2026): each later phase
+      // ends when its work is done, its steps are spent, or its time share passes, and hands what
+      // it did not use to the next. Room to spare past the share was tried and dropped: in a five
+      // minute run coverage and scenarios always ran to their ceiling, so the spare only moved
+      // time from chaos and soak (eval, 19 Dec: soak got 7 to 10 s and lost the leak, B04).
+      let budgets: Record<string, number> | null = null;
+      const pace = explore && explore.steps > 0 ? measurePace(Date.now() - exploreAt, explore.steps, this.brain.ledger()) : null;
+      if (pace && !config.planOnly && !this.agent) {
+        const phases: PhaseShare[] = [
+          ...(config.modes.includes("plan") ? [
+            { name: "coverage", share: 0.09, model: false },
+            { name: "scenarios", share: 0.15, model: true },
+            { name: "reached", share: 0.04, model: false },
+          ] : []),
+          { name: "exercise", share: 0.06, model: false },
+          ...(config.modes.includes("chaos") ? [{ name: "chaos", share: 0.12, model: false }] : []),
+        ];
+        budgets = stepBudgets(Math.max(0, phaseEnd(config.modes.includes("soak") ? 0.6 : 0.7) - Date.now()), pace, phases);
+        const secs = (ms: number) => `${Number((ms / 1000).toFixed(2))} s`;
+        const list = Object.entries(budgets).map(([name, n]) => `${name} ${n}`).join(", ");
+        this.log(`Pace: a step takes about ${secs(pace.stepMs)} here, ${secs(pace.modelStepMs)} when the model chooses it. Step budgets: ${list}`);
+      }
+      // A phase that starts late, after a scenario finished past its phase's end, still gets its
+      // own slice: coverage of the screens scenarios reached once got 0 s that way and missed the
+      // checkout behind a filled cart (eval, 19 Dec). The phases after it absorb the difference.
+      const slice = (share: number, own: number) =>
+        Math.max(phaseEnd(share), Math.min(Date.now() + config.budgets.timeMs * own, end - reserve()));
+      const gate = (name: string) => stepGate(() => this.count, budgets?.[name]);
+
       // Understand, ask, plan (PRD §9.11): the plan from the project's file or the model, then
       // features in dependency order: coverage of every untried control, then the scenarios.
       const projectRoot = path.dirname(this.store.baseDir);
@@ -285,7 +328,12 @@ export class Engine {
       if (config.modes.includes("plan") && !this.agent && !stopped()) {
         planRan = true;
         this.emit({ type: "phase.changed", phase: "plan" });
-        const planning = makePlan({ projectRoot, brain: this.brain, graph: this.graph, useFile: useFiles, url: config.url, log: (m, level) => this.log(m, level) });
+        const seen = this.target.siteFacts?.();
+        const planning = makePlan({
+          projectRoot, brain: this.brain, graph: this.graph, useFile: useFiles, url: config.url,
+          facts: { ...seen, signIn: Boolean(config.loginFile || config.authFile), ...(pace ? { stepMs: pace.stepMs } : {}) },
+          log: (m, level) => this.log(m, level),
+        });
         let planned = false;
         void planning.then(() => { planned = true; }, () => { planned = true; });
         const tried = new Map<string, Set<string>>();
@@ -319,7 +367,8 @@ export class Engine {
         };
         // While the model plans, the browser is free: coverage tries the whole app until the
         // plan arrives (the plan call took 12 to 38 s live, 18 Dec), so neither waits.
-        if (!config.planOnly) await cover(WHOLE_APP, phaseEnd(0.45), () => stopped() || planned);
+        const coverageSpent = gate("coverage");
+        if (!config.planOnly) await cover(WHOLE_APP, phaseEnd(0.45), () => stopped() || planned || coverageSpent());
         const made = await planning;
         plan = made.plan;
         planReused = made.reused;
@@ -327,10 +376,10 @@ export class Engine {
         if (!config.planOnly) {
           const features = plan ? orderFeatures(plan.features) : [WHOLE_APP];
           // Without a plan there are no scenarios, so coverage may use their time too.
-          const coverEnd = phaseEnd(plan ? 0.27 : 0.45);
+          const coverEnd = plan ? phaseEnd(0.27) : phaseEnd(0.45);
           for (const feature of features) {
-            if (stopped() || Date.now() >= coverEnd) break;
-            await cover(feature, coverEnd, stopped);
+            if (stopped() || coverageSpent() || Date.now() >= coverEnd) break;
+            await cover(feature, coverEnd, () => stopped() || coverageSpent());
           }
           this.log(`Coverage: tried ${covered} control(s) no phase had tried`);
           // Only a few scenarios fit a run: the main path through the deepest feature first,
@@ -345,6 +394,7 @@ export class Engine {
               // The first is the main path through the deepest feature: room for a whole flow.
               missions: scenarios.map((s, i) => ({ goal: `${s.title}: ${s.goal}`, success: s.success, context, ...(i === 0 && s.kind === "happy" ? { maxSteps: 20 } : {}) })),
               shouldStop: () => stopped() || Date.now() >= phaseEnd(0.42),
+              budgetSpent: gate("scenarios"),
               emit: (e) => this.emit(e), log: (m, level) => this.log(m, level),
               elapsed: () => Date.now() - this.startedAt,
               beginTrail: () => this.steps.beginTrail(),
@@ -365,7 +415,8 @@ export class Engine {
             );
             if (reached.size && !stopped()) {
               const before = covered;
-              await cover(WHOLE_APP, phaseEnd(0.46), stopped, reached);
+              const reachedSpent = gate("reached");
+              await cover(WHOLE_APP, slice(0.46, 0.04), () => stopped() || reachedSpent(), reached);
               this.log(`Coverage of ${reached.size} screen(s) the scenarios reached: tried ${covered - before} control(s)`);
             }
           }
@@ -411,8 +462,8 @@ export class Engine {
           graph: this.graph,
           steps: this.steps,
           oracle,
-          deadlineAt: phaseEnd(0.48),
-          shouldStop: () => stopped() || this.count >= Math.ceil(config.budgets.steps * 0.72),
+          deadlineAt: slice(0.48, 0.02),
+          shouldStop: ((spent) => () => stopped() || spent() || this.count >= Math.ceil(config.budgets.steps * 0.72))(gate("exercise")),
           emit: (e) => this.emit(e),
           log: (m) => this.log(m),
           beginTrail: () => this.steps.beginTrail(),
@@ -447,8 +498,8 @@ export class Engine {
           elapsed: () => Date.now() - this.startedAt,
           beginTrail: () => this.steps.beginTrail(),
           // Soak needs its repetitions to see drift (PRD 9.10): chaos leaves it a fixed window.
-          deadlineAt: phaseEnd(config.modes.includes("soak") ? 0.60 : 0.70),
-          shouldStop: () => stopped() || (config.modes.includes("soak") && this.count >= Math.ceil(config.budgets.steps * 0.83)),
+          deadlineAt: config.modes.includes("soak") ? phaseEnd(0.60) : phaseEnd(0.70),
+          shouldStop: ((spent) => () => stopped() || spent() || (config.modes.includes("soak") && this.count >= Math.ceil(config.budgets.steps * 0.83)))(gate("chaos")),
           recordStep: (obs, action, surfaceId) =>
             this.steps.add({
               stepId: obs.stepId,
@@ -489,7 +540,7 @@ export class Engine {
       }
 
       // Properties still being written are checked against the whole trace when they land.
-      await oracle.drain(Math.min(end - 60_000, Date.now() + 20_000));
+      await oracle.drain(Math.min(end - Math.max(60_000, reserve()), Date.now() + 20_000));
       const props = oracle.checker.summary();
       if (declared.claims.length) {
         const outcomes = oracle.declaredOutcomes();
@@ -553,6 +604,7 @@ export class Engine {
           deadlineAt: end,
           verify: (spec) => this.verify(spec, end),
           checker: oracle.checker,
+          teamNotes: teamNotes(plan),
           emit: (e) => this.emit(e),
           log: (m) => this.log(m),
         });

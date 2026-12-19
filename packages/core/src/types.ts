@@ -278,6 +278,8 @@ export interface Target {
   setViewport?(width: number, height: number): Promise<void>;
   /** Where the target is now (for design review and agent sessions) */
   currentUrl?(): string;
+  /** What mapping saw, for the plan's site profile: parts that changed on their own, what pages draw with */
+  siteFacts?(): { movingParts: boolean; media: string[] };
 }
 
 /**

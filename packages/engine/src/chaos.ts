@@ -118,19 +118,30 @@ export async function runChaos(opts: ChaosOptions): Promise<ChaosResult> {
    * and a later submit may have consumed that state), replay the last state-building trail
    * and then follow the graph path to the target surface instead.
    */
+  /**
+   * Replay recorded steps in order. When a step lands on a screen that a later step starts from,
+   * the steps in between are skipped: the server's shared state can already be where the trail
+   * was going (a cart another replay filled), and replaying them only waits out a timeout per
+   * control that is not on the page (eval, 19 Dec: three such clicks took 20 s of chaos's 35).
+   */
+  const replaySteps = async (list: StepRecord[]): Promise<boolean> => {
+    for (let i = 0; i < list.length; i++) {
+      if (!inTime()) return false;
+      const s = list[i]!;
+      const obs = await recordAction(opts, s.action, s.surfaceId);
+      opts.recordStep(obs, s.action, s.surfaceId);
+      i = nextReplayIndex(list, i, obs.after) - 1;
+    }
+    return true;
+  };
+
   const gotoTrail = async (stepId: string, includeLast: boolean): Promise<boolean> => {
     if (!inTime()) return false;
     const trail = steps.trailTo(stepId);
     if (!trail.length) return false;
     opts.beginTrail();
     await target.reset();
-    const list = includeLast ? trail : trail.slice(0, -1);
-    for (const s of list) {
-      if (!inTime()) return false;
-      const obs = await recordAction(opts, s.action, s.surfaceId);
-      opts.recordStep(obs, s.action, s.surfaceId);
-    }
-    return true;
+    return replaySteps(includeLast ? trail : trail.slice(0, -1));
   };
 
   /** Replay the recorded trail that led to a step (minus the step itself) to restore state. */
@@ -143,11 +154,7 @@ export async function runChaos(opts: ChaosOptions): Promise<ChaosResult> {
     if (!builder) return preferredStepId ? gotoViaTrail(preferredStepId) : goto(surfaceId);
     opts.beginTrail();
     await target.reset();
-    for (const s of steps.trailTo(builder.stepId)) {
-      if (!inTime()) return false;
-      const obs = await recordAction(opts, s.action, s.surfaceId);
-      opts.recordStep(obs, s.action, s.surfaceId);
-    }
+    if (!(await replaySteps(steps.trailTo(builder.stepId)))) return false;
     for (const edge of graph.pathTo(surfaceId) ?? []) {
       if (!inTime() || !edge.action) return false;
       const obs = await recordAction(opts, edge.action, edge.from);
@@ -530,4 +537,14 @@ export async function runChaos(opts: ChaosOptions): Promise<ChaosResult> {
 function fieldName(action: { label: string; payload: unknown }): string {
   const name = (action.payload as { field?: { name?: string } } | null)?.field?.name;
   return name || /^Fill "(.*)" with /.exec(action.label)?.[1] || action.label;
+}
+
+/**
+ * Where a trail replay goes on after step i landed on `landed`: the next step, or, when the
+ * step landed somewhere else, the first later step that starts from that screen.
+ */
+export function nextReplayIndex(list: Pick<StepRecord, "surfaceId" | "afterSurfaceId">[], i: number, landed: string): number {
+  if (landed === list[i]?.afterSurfaceId) return i + 1;
+  const ahead = list.findIndex((x, j) => j > i + 1 && x.surfaceId === landed);
+  return ahead > 0 ? ahead : i + 1;
 }

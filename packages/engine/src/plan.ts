@@ -30,6 +30,10 @@ export interface PlanScenario {
   success: string;
   kind: "happy" | "edge" | "hostile";
   risk: "high" | "medium" | "low";
+  /** Unticked when the team checked the plan: not run */
+  skip?: boolean;
+  /** Written by the team when they checked the plan, not by the model: runs right after the main path */
+  byTeam?: boolean;
 }
 
 export interface PlanFeature {
@@ -54,9 +58,39 @@ export interface PlanQuestion {
   declaredId?: string;
 }
 
+/**
+ * The site profile (decision, 19 Dec 2026): facts code read off the app, the model's reading of
+ * what it is, and what the team confirmed. Only what the team confirms as intended excuses a
+ * finding; the model's guesses are offered for them to tick.
+ */
+export interface PlanProfile {
+  /** Read off the app by code while it was mapped */
+  measured: {
+    /** "hash" when the app's routes live after #/ */
+    routing: "hash" | "path";
+    screens: number;
+    /** Parts of some page changed while nothing was done (a carousel, a ticker) */
+    movingParts: boolean;
+    /** canvas, video: what the pages draw with besides HTML */
+    media: string[];
+    signIn: boolean;
+    /** How long a step took while mapping, in ms */
+    stepMs?: number;
+  };
+  audience: string;
+  character: string;
+  /** What the model thinks looks deliberate, for the team to confirm */
+  intentional: string[];
+  /** What the team confirmed or added as intended */
+  intended: string[];
+  /** The team checked the plan in the Studio */
+  reviewed?: boolean;
+}
+
 export interface Plan {
   version: 1;
   app: string;
+  profile?: PlanProfile;
   /** The origin the plan was made for; a run against another origin does not follow it */
   origin?: string;
   features: PlanFeature[];
@@ -67,6 +101,8 @@ export interface Plan {
 
 const MAX_FEATURES = 8;
 const MAX_SCENARIOS = 4;
+/** Flows the team adds per feature when they check the plan, on top of the model's */
+const MAX_TEAM_SCENARIOS = 4;
 const MAX_QUESTIONS = 5;
 
 // ---------------------------------------------------------------------------
@@ -106,15 +142,20 @@ export function normalisePlan(raw: unknown): Plan {
     while (taken.has(id)) id = `${id}-2`;
     taken.add(id);
     const pages = (Array.isArray(o.pages) ? o.pages : []).map((p) => normalisePage(str(p, 160))).filter(Boolean);
-    const scenarios = (Array.isArray(o.scenarios) ? o.scenarios : []).flatMap((s, i): PlanScenario[] => {
+    const read = (Array.isArray(o.scenarios) ? o.scenarios : []).flatMap((s): Omit<PlanScenario, "id">[] => {
       if (!s || typeof s !== "object") return [];
       const x = s as Record<string, unknown>;
-      const goal = str(x.goal, 300);
+      const goal = str(x.goal, 300) || (x.byTeam === true ? str(x.title, 300) : "");
       if (!goal) return [];
       const kind = ["happy", "edge", "hostile"].includes(String(x.kind)) ? (x.kind as PlanScenario["kind"]) : "happy";
       const risk = ["high", "medium", "low"].includes(String(x.risk)) ? (x.risk as PlanScenario["risk"]) : "medium";
-      return [{ id: `${id}/${i + 1}`, title: str(x.title, 120) || goal.slice(0, 80), goal, success: str(x.success, 300) || goal, kind, risk }];
-    }).slice(0, MAX_SCENARIOS);
+      return [{
+        title: str(x.title, 120) || goal.slice(0, 80), goal, success: str(x.success, 300) || goal, kind, risk,
+        ...(x.skip === true ? { skip: true } : {}), ...(x.byTeam === true ? { byTeam: true } : {}),
+      }];
+    });
+    const scenarios = [...read.filter((s) => !s.byTeam).slice(0, MAX_SCENARIOS), ...read.filter((s) => s.byTeam).slice(0, MAX_TEAM_SCENARIOS)]
+      .map((s, i) => ({ id: `${id}/${i + 1}`, ...s }));
     features.push({ id, name: str(o.name, 80) || id, purpose: str(o.purpose, 240), pages: [...new Set(pages)], dependsOn: [], scenarios });
     // dependsOn resolved below, once every id is known
     (features[features.length - 1] as PlanFeature & { rawDeps?: unknown }).rawDeps = o.dependsOn;
@@ -143,14 +184,38 @@ export function normalisePlan(raw: unknown): Plan {
     });
   }
   const origin = str(r.origin, 200);
+  const profile = normaliseProfile(r.profile);
   return {
     version: 1,
     app: str(r.app, 400),
+    ...(profile ? { profile } : {}),
     ...(origin ? { origin } : {}),
     features: features.slice(0, MAX_FEATURES),
     questions: questions.slice(0, 12),
     createdAt: str(r.createdAt, 40) || now,
     updatedAt: str(r.updatedAt, 40) || now,
+  };
+}
+
+function normaliseProfile(raw: unknown): PlanProfile | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const p = raw as Record<string, unknown>;
+  const m = (p.measured && typeof p.measured === "object" ? p.measured : {}) as Record<string, unknown>;
+  const texts = (v: unknown, n: number) => (Array.isArray(v) ? v.map((x) => str(x, 160)).filter(Boolean).slice(0, n) : []);
+  return {
+    measured: {
+      routing: m.routing === "hash" ? "hash" : "path",
+      screens: Number.isFinite(Number(m.screens)) ? Math.max(0, Math.round(Number(m.screens))) : 0,
+      movingParts: m.movingParts === true,
+      media: texts(m.media, 4),
+      signIn: m.signIn === true,
+      ...(Number.isFinite(Number(m.stepMs)) && Number(m.stepMs) > 0 ? { stepMs: Math.round(Number(m.stepMs)) } : {}),
+    },
+    audience: str(p.audience, 160),
+    character: str(p.character, 240),
+    intentional: texts(p.intentional, 4),
+    intended: texts(p.intended, 8),
+    ...(p.reviewed === true ? { reviewed: true } : {}),
   };
 }
 
@@ -203,6 +268,63 @@ export function answerQuestions(projectRoot: string, answers: { id: string; answ
   return { plan, declared, unknown };
 }
 
+/** What the team decided when they checked the plan in the Studio (decision, 19 Dec 2026). */
+export interface PlanReview {
+  answers?: { id: string; answer: string }[];
+  /** Scenario ids to leave out; every other scenario runs */
+  skip?: string[];
+  /** Flows the team adds, one sentence each */
+  added?: { feature: string; title: string }[];
+  /** What the team confirms is intended (from the model's list, or their own words) */
+  intended?: string[];
+  audience?: string;
+  character?: string;
+}
+
+/**
+ * Save the team's check of the plan: answers (a yes to a question with a claim declares it, as
+ * gremlin_plan does), which scenarios run, the flows they added, and what they confirm is
+ * intended. A run follows it from then on; nothing waits for it.
+ */
+export function reviewPlan(projectRoot: string, review: PlanReview): { plan: Plan; declared: string[]; unknown: string[] } {
+  const answered = review.answers?.length ? answerQuestions(projectRoot, review.answers) : { declared: [], unknown: [] };
+  const { plan, errors } = loadPlan(projectRoot);
+  if (!plan) throw new Error(errors[0] ?? `There is no ${PLAN_FILE} yet. Plan first (gremlin_plan with the app's URL).`);
+  const skip = new Set(review.skip ?? []);
+  for (const feature of plan.features) {
+    for (const s of feature.scenarios) {
+      if (skip.has(s.id)) s.skip = true;
+      else delete s.skip;
+    }
+    const added = (review.added ?? []).filter((a) => a.feature === feature.id && a.title.trim());
+    for (const a of added.slice(0, MAX_TEAM_SCENARIOS)) {
+      const title = a.title.trim().slice(0, 120);
+      if (feature.scenarios.some((s) => s.title === title)) continue;
+      feature.scenarios.push({ id: "", title, goal: a.title.trim().slice(0, 300), success: a.title.trim().slice(0, 300), kind: "happy", risk: "high", byTeam: true });
+    }
+  }
+  const profile: PlanProfile = plan.profile ?? { measured: { routing: "path", screens: 0, movingParts: false, media: [], signIn: false }, audience: "", character: "", intentional: [], intended: [] };
+  if (review.intended) profile.intended = review.intended.map((x) => x.trim().slice(0, 160)).filter(Boolean).slice(0, 8);
+  if (review.audience != null) profile.audience = review.audience.trim().slice(0, 160);
+  if (review.character != null) profile.character = review.character.trim().slice(0, 240);
+  profile.reviewed = true;
+  // Through normalisePlan: new flows get ids, limits hold.
+  const saved = normalisePlan({ ...plan, profile });
+  saved.createdAt = plan.createdAt;
+  savePlan(projectRoot, saved);
+  return { plan: saved, declared: answered.declared, unknown: answered.unknown };
+}
+
+/** What the team said, for triage: their answers and what they confirmed is intended. Empty when they said nothing. */
+export function teamNotes(plan: Plan | null): string {
+  if (!plan) return "";
+  const lines = [
+    ...(plan.profile?.intended ?? []).map((x) => `Intended: ${x}`),
+    ...plan.questions.filter((q) => q.answer).map((q) => `${q.question} Answer: ${q.answer}`),
+  ];
+  return lines.join("\n").slice(0, 1500);
+}
+
 /** Plan again on the next run: the features go, the answered questions stay as context. */
 export function replan(projectRoot: string): Plan | null {
   const { plan } = loadPlan(projectRoot);
@@ -237,11 +359,15 @@ export function orderFeatures(features: PlanFeature[]): PlanFeature[] {
 }
 
 /**
- * The order scenarios run in, for a time budget that fits only a few (PRD §9.11 item 4): first
- * the riskiest main path, of the deepest feature on a tie, which walks the features it depends on and leaves the
- * state (a filled cart, a submitted form) that chaos and later scenarios build on; then the
- * edge and hostile scenarios, riskiest first, deeper features first on a tie; then the other
- * main paths.
+ * The order scenarios run in, for a time budget that fits only a few (PRD §9.11 item 4; every
+ * flow once, decision 19 Dec 2026). First the riskiest main path, of the deepest feature on a
+ * tie: it walks the features it depends on and leaves the state (a filled cart, a submitted form)
+ * that chaos and later scenarios build on. Then one scenario per feature in turn, deeper features
+ * first, so every feature has a turn before any has a second: three cart scenarios in a row left
+ * checkout untested in one eval run in three (19 Dec). High and medium risk go round before low.
+ * Within a feature, riskiest first, an edge or hostile scenario before a main path on a tie. A
+ * scenario that repeats one already chosen for its feature ("add the same item twice", "add the
+ * same product twice") goes last.
  */
 export function scenarioOrder(features: PlanFeature[]): PlanScenario[] {
   const byId = new Map(features.map((f) => [f.id, f]));
@@ -255,13 +381,61 @@ export function scenarioOrder(features: PlanFeature[]): PlanScenario[] {
     return d;
   };
   const risk = { high: 0, medium: 1, low: 2 } as const;
-  const all = orderFeatures(features).flatMap((f, order) => f.scenarios.map((s) => ({ s, depth: depth(f), order })));
+  const ordered = orderFeatures(features);
+  const every = ordered.flatMap((f, order) => f.scenarios.filter((s) => !s.skip).map((s) => ({ s, feature: f.id, depth: depth(f), order })));
+  // Flows the team wrote when they checked the plan run right after the main path, in feature order.
+  const team = every.filter((x) => x.s.byTeam);
+  const all = every.filter((x) => !x.s.byTeam);
   // Riskiest first, then deepest: a deep but trivial main path ("keep shopping from the
   // confirmation") must not take the place of placing the order (seen live, 18 Dec).
-  const happy = all.filter((x) => x.s.kind === "happy").sort((a, b) => risk[a.s.risk] - risk[b.s.risk] || b.depth - a.depth || a.order - b.order);
-  const first = happy.shift();
-  const rest = all.filter((x) => x.s.kind !== "happy").sort((a, b) => risk[a.s.risk] - risk[b.s.risk] || b.depth - a.depth || a.order - b.order);
-  return [...(first ? [first] : []), ...rest, ...happy].map((x) => x.s);
+  const first = all.filter((x) => x.s.kind === "happy").sort((a, b) => risk[a.s.risk] - risk[b.s.risk] || b.depth - a.depth || a.order - b.order)[0];
+  const rotation = ordered.map((f, order) => ({ id: f.id, depth: depth(f), order })).sort((a, b) => b.depth - a.depth || a.order - b.order).map((f) => f.id);
+  const queues = new Map(rotation.map((id) => [id, all
+    .filter((x) => x.feature === id && x !== first)
+    .sort((a, b) => risk[a.s.risk] - risk[b.s.risk] || Number(a.s.kind === "happy") - Number(b.s.kind === "happy"))]));
+  const out = first ? [first] : [];
+  const repeats: typeof all = [];
+  // The first main path is a journey through the features it depends on, so it does not use its
+  // feature's turn: that feature's riskiest edge (an invalid email at checkout) runs next, while
+  // the state the journey built is fresh. When it used the turn, a five-minute run reached the
+  // checkout's edges in 1 of 3 runs (eval, 19 Dec).
+  const turns = new Map<string, number>();
+  for (const tier of [[0, 1], [2]]) {
+    for (let round = 1; ; round++) {
+      let took = false;
+      for (const id of rotation) {
+        if ((turns.get(id) ?? 0) >= round) continue;
+        const queue = queues.get(id)!;
+        for (;;) {
+          const i = queue.findIndex((x) => tier.includes(risk[x.s.risk]));
+          if (i < 0) break;
+          const [next] = queue.splice(i, 1);
+          if (out.some((x) => x.feature === id && sameScenario(x.s, next!.s))) {
+            repeats.push(next!);
+            continue;
+          }
+          out.push(next!);
+          turns.set(id, round);
+          took = true;
+          break;
+        }
+      }
+      if (!took && rotation.every((id) => !queues.get(id)!.some((x) => tier.includes(risk[x.s.risk])))) break;
+    }
+  }
+  return [...out.slice(0, 1), ...team, ...out.slice(1), ...repeats].map((x) => x.s);
+}
+
+const STOP_WORDS = new Set(["a", "an", "the", "and", "or", "to", "of", "for", "with", "in", "on", "at", "after", "then", "it", "its", "is", "be"]);
+
+/** Two scenarios that test the same thing: most of the shorter title's words are in the other's. */
+export function sameScenario(a: Pick<PlanScenario, "title">, b: Pick<PlanScenario, "title">): boolean {
+  const words = (s: string) => new Set(s.toLowerCase().replace(/[^a-z0-9 ]+/g, " ").split(/\s+/).filter((w) => w && !STOP_WORDS.has(w)));
+  const x = words(a.title);
+  const y = words(b.title);
+  if (!x.size || !y.size) return false;
+  const shared = [...x].filter((w) => y.has(w)).length;
+  return shared / Math.min(x.size, y.size) >= 0.7;
 }
 
 export function featureMatches(feature: PlanFeature, url: string): boolean {
@@ -277,7 +451,8 @@ export function featureOf(plan: Pick<Plan, "features">, url: string): PlanFeatur
 
 /** What the team said, for the scenarios: answers, or defaults marked as assumed. */
 export function planContext(plan: Plan): string {
-  return plan.questions
+  const intended = plan.profile?.intended.length ? `- Intended, as the team confirmed: ${plan.profile.intended.join("; ")}\n` : "";
+  return intended + plan.questions
     .map((q) => `- ${q.question} ${q.answer ? `Answer: ${q.answer}` : `Assumed (no answer yet): ${q.default}`}`)
     .join("\n")
     .slice(0, 2000);
@@ -320,6 +495,8 @@ export interface MakePlanOptions {
   replan?: boolean;
   /** The URL this run tests: a saved plan for another origin is not followed */
   url?: string;
+  /** What the run saw while mapping, for the site profile */
+  facts?: { movingParts?: boolean; media?: string[]; signIn?: boolean; stepMs?: number };
   log(message: string, level?: "info" | "warn" | "error"): void;
 }
 
@@ -353,7 +530,20 @@ export async function makePlan(opts: MakePlanOptions): Promise<{ plan: Plan | nu
     opts.log(`Plan: no plan was written (${res.ok ? "the model named no features" : res.call.error ?? "model off or failed"}); coverage runs over the whole app`, "warn");
     return { plan: null, reused: false };
   }
-  const plan = normalisePlan({ ...res.value, ...(origin ? { origin } : {}), createdAt: otherApp ? undefined : existing.plan?.createdAt });
+  const kept = otherApp ? undefined : existing.plan?.profile;
+  const plan = normalisePlan({
+    ...res.value,
+    profile: {
+      measured: measuredProfile(opts.graph, opts.facts),
+      audience: res.value.profile?.audience ?? "",
+      character: res.value.profile?.character ?? "",
+      intentional: res.value.profile?.intentional ?? [],
+      // What the team confirmed stays when the app is planned again.
+      intended: kept?.intended ?? [],
+    },
+    ...(origin ? { origin } : {}),
+    createdAt: otherApp ? undefined : existing.plan?.createdAt,
+  });
   // Keep earlier answers (and the claims they created); new questions follow, up to the cap.
   const fresh = plan.questions.filter((q) => !answered.some((a) => a.id === q.id || a.question === q.question));
   plan.questions = [...answered, ...fresh].slice(0, answered.length + MAX_QUESTIONS);
@@ -363,6 +553,19 @@ export async function makePlan(opts: MakePlanOptions): Promise<{ plan: Plan | nu
     `${plan.questions.filter((q) => !q.answer).length} question(s) for the team${opts.useFile ? ` in ${PLAN_FILE}` : ""}.`,
   );
   return { plan, reused: false };
+}
+
+/** Facts code read off the app: how routes look, how many screens, what the run saw while mapping. */
+export function measuredProfile(graph: StateGraph, facts: MakePlanOptions["facts"]): PlanProfile["measured"] {
+  const urls = graph.nodesList().map((n) => n.url).filter((u): u is string => Boolean(u) && /^https?:/.test(u!));
+  return {
+    routing: urls.some((u) => /#!?\//.test(u)) ? "hash" : "path",
+    screens: graph.nodesList().length,
+    movingParts: Boolean(facts?.movingParts),
+    media: facts?.media ?? [],
+    signIn: Boolean(facts?.signIn),
+    ...(facts?.stepMs ? { stepMs: facts.stepMs } : {}),
+  };
 }
 
 function originOf(url: string | undefined): string {

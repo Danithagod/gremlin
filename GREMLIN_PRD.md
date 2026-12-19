@@ -433,6 +433,8 @@ A fingerprint decides whether two observations are "the same screen". Getting th
 
 Hash the three together. Two product pages with different products are then one surface; the same page with a modal open is a different surface. Make the collapsing rules unit-tested, since they will need tuning.
 
+(2026-12-19) **Screens that change on their own.** When a page changes between two looks with nothing done in between (a carousel, a ticker, a rotating hero), the names that changed are learned for that route and left out of its skeleton, so the page stays one surface; a look where most names changed is a page still loading and teaches nothing. The run log says it once per route. Steps run with reduced motion (`prefers-reduced-motion: reduce`, as replays do), and the design pass switches it off to see the real page. A signal that a moving page can show for a moment (almost no text, sideways overflow, clipped or overlapping controls, a loading indicator) is read again 800 ms later and raised only if it is still there; the log says when one had cleared.
+
 ### 9.3 Enumerating actions
 
 From the snapshot and DOM facts, produce candidate actions:
@@ -517,6 +519,10 @@ Three budgets, all visible in the UI: steps, wall-clock time, model calls. When 
 
 (2026-12-18) The last 22% of the time budget belongs to triage and verification: every phase before them, the design pass included, ends by 78% of the time, and a phase that finishes early hands its time on. With plan mode on, the phases end at: explore 18%, coverage 27%, scenarios 42%, coverage of the screens the scenarios reached 46%, contract exercise 48%, chaos 60%, soak 74%, design 78%; when no plan was written (model off), coverage takes the scenarios' time too and ends at 45%. With plan mode off, explore ends at 30%. Verification takes the strongest findings first (severity, then confidence), so the ones cut by time are the weakest. Soak runs the repetitions its drift check needs before the phase deadline rather than stopping one short, and reaches each loop's screen by its URL when that gives the same screen.
 
+(2026-12-19) **Time for replays grows with what was found.** Triage and verification keep 10 s plus 2.5 s for each group of signals at or above the triage floor, never less than the last 22% of the run and never more than 40%; every earlier phase ends by then. Triage takes at most 70% of what is left, so replays keep the rest; a finding not replayed in time stays a candidate and the run log names it with the command to replay it.
+
+(2026-12-19) **Step budgets from the app's pace.** When explore ends, the time a step took there (and, for scenarios, plus the median model latency) sets how many steps each later phase may take: 1.25 times what its share of the time would hold, at least 5. A phase ends when its work is done, its steps are spent, or its time share passes, and hands what it did not use to the next. A phase that starts late because a scenario finished past its phase still gets its own slice, and the phases after it absorb the difference. The run log says the pace and the budgets.
+
 ### 9.11 Understand, ask, plan (decision, 18 Dec 2026)
 
 Exploring blind spends steps on the same buttons and misses controls in plain sight. Gremlin
@@ -535,12 +541,27 @@ feature by feature.
    Scenarios are chosen by what is most likely to break (empty states, going back after
    submitting, double submits, invalid input, changing an earlier choice), never every
    combination. The prompt names no kind of app (§6.3 principle 5).
+   (2026-12-19) The plan also has a **site profile**: facts code measured while mapping
+   (hash or path routes, screens, whether parts change on their own, canvas or video, sign-in,
+   seconds per step) and the model's reading (who it is for, what kind of experience it is
+   meant to be, in its own words, and up to 4 things that look deliberate though a checker
+   might flag them). There is no fixed list of kinds of site.
 2. **Ask.** The plan is saved in the project as `gremlin.plan.json`. The coding agent reads
    the questions through `gremlin_plan` and answers from the code and the conversation; it
    asks the developer only what it cannot answer. A run never waits for an answer:
    unanswered questions take their default. Answering "yes" to a question with a claim adds
    that claim to `gremlin.properties.json` (§10A.5 item 4). Answers go to the model with the
    scenarios, so they shape what counts as success.
+   (2026-12-19) **Check the plan before the run.** The Studio's launch screen shows the plan
+   for the app at that address, built only from fixed kinds of input (checklists, short text,
+   yes or no), never from interface the model writes: correct who it is for and what it is
+   meant to be like; tick what is meant to be that way (from the model's list, or in your own
+   words); untick flows to leave out and add your own (up to 4 per feature, run right after the
+   first main path); answer the questions, defaults shown. Save writes `gremlin.plan.json`
+   through `POST /api/plan/review`; `gremlin_plan` takes the same (`skip`, `add`,
+   `intended`). With no plan yet, "Map it first" runs the understand-only pass. A run never
+   waits for any of it. What the team ticked as intended, and their answers, go to triage: a
+   finding about something they confirmed is intended is not counted as a bug.
 3. **Reuse.** A later run reads `gremlin.plan.json` and makes no `plan-app` call, so the same
    plan drives every run until the agent asks to plan again (`replan`). Pages that are not
    in any feature are listed as not planned.
@@ -555,6 +576,12 @@ feature by feature.
      teach nothing new). Up to 10 controls per screen.
    - **Scenarios**, for every feature in order: each runs through the mission loop (§9.9)
      with its goal and success condition and the answers, up to 12 steps.
+     (2026-12-19) **Every flow once before any repeats.** The riskiest main path runs first
+     (the deepest on a tie), then one scenario per feature in turn, deeper features first (the
+     main path is a journey and does not use its feature's turn, so that feature's riskiest edge
+     comes next),
+     high and medium risk in rounds before low; a scenario that repeats another of its
+     feature's (most title words shared) goes to the end. Unticked scenarios are left out.
    Without a model there is no plan: coverage runs over the whole app as one feature.
 5. **Result.** `plan-result.json` in the run folder, and the report: per feature, controls
    tried of those seen, each scenario's outcome (done, stuck, step cap, not run), its
@@ -829,7 +856,7 @@ Each task is a typed function: a prompt builder, a JSON schema, a validator and 
 1. **Cluster.** Group signals that share a step, or share a detector and a normalized message across steps (the same exception thrown from five screens is one cluster). (v2) Violations of the same property form one cluster, whatever the step. (2026-12-17) `a11y.violation` signals cluster by rule and element (tag, role and first three class names, or text), whichever checker reported them and whatever state the element was in, so one unnamed switch seen on every page is one finding. `button-name`, `link-name` and `html-has-lang` have their own reproduction assertion; (2026-12-19) any other rule (contrast, ARIA) is replayed by axe-core with that rule alone and passes only if axe flags the same element, by the selector recorded with the violation, so an unrelated control never confirms it. A script with nothing to assert is not run.
 2. **Triage.** One Brain call per detector cluster or batch. Clusters whose combined weight is below a floor (start at 0.3) skip the model and become low-severity candidates; they are not marked as bugs without a judgment. (v2) Property clusters go to `adjudicate` instead of `triage` (§10A.7); a `wrong-property` answer drops the cluster and retires the property.
 3. **Deduplicate.** Merge candidates with the same dedupe key. Keep the shortest path as the canonical reproduction.
-4. **Generate the reproduction.** Find the shortest path in the state graph from the start surface to the step that raised the signals. Emit a standalone Playwright test from the recorded locator recipes and values, ending with an assertion that re-checks the signal (for example, "expect no uncaught exception" inverted into a check that one occurs). (v2) For a property finding, the assertion captures the snapshot and evaluates the property with the bundled evaluator (§10A.7).
+4. **Generate the reproduction.** Find the shortest path in the state graph from the start surface to the step that raised the signals. (2026-12-19) When that path writes nothing but the screen was first reached by steps that wrote to the server (adding to a cart), a second script replays those steps first; it is verified only if the short one reproduces nothing, after every first replay has run, and kept if it reproduces more. Replays wait for the page to settle (requests quiet, the DOM quiet) as the run did, instead of fixed pauses, and run with reduced motion as the run does. Emit a standalone Playwright test from the recorded locator recipes and values, ending with an assertion that re-checks the signal (for example, "expect no uncaught exception" inverted into a check that one occurs). (v2) For a property finding, the assertion captures the snapshot and evaluates the property with the bundled evaluator (§10A.7).
 5. **Verify.** Run the script three times, each in a fresh browser context. Three of three reproduced: `confirmed`. One or two: `flaky`. None: `not-reproduced`, and confidence is halved. The attempts run in order and stop at the first that fails (Playwright `--max-failures=1`): after one failure the finding can no longer be confirmed, and a failing replay spends its time waiting on timeouts, so a failure on the first attempt is `not-reproduced` and one after a pass is `flaky` (2026-12-18). Findings are verified strongest first (severity, then confidence), so a run that runs out of time leaves the weakest unverified.
 6. **Rank.** Sort by severity, then status (confirmed first), then confidence.
 7. **Write steps.** One Brain call per confirmed or flaky finding to turn recorded actions into readable steps.

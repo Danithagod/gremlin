@@ -12,7 +12,7 @@ import {
   Engine, defaultBudgets, addIgnoreRules, writeReport, AgentCommandError, type AgentCommand,
   readProjectConfig, writeDesignConfig, loadDesignReference, suggestTokenFiles, type DesignConfig,
   loadDeclared, declareClaim, removeClaim, PROPERTIES_FILE, type DeclaredClaim, type DeclaredFile, type DeclaredOutcome,
-  loadPlan, answerQuestions, replan, PLAN_FILE, type Plan, type PlanResult,
+  loadPlan, answerQuestions, replan, reviewPlan, PLAN_FILE, type Plan, type PlanResult, type PlanReview,
   acceptSystem, acceptVariant, loadAccepted, DESIGN_SYSTEM_FILE, DESIGN_MD, type LearnedSystem,
 } from "@gremlin/engine";
 import { createWebTarget, verifyRepro } from "@gremlin/target-web";
@@ -541,6 +541,11 @@ export class RunManager {
   /** Record answers to the plan's questions; a yes to a question with a claim declares it. */
   answerPlan(answers: { id: string; answer: string }[]): { plan: Plan; declared: string[]; unknown: string[]; file: string } {
     return { ...answerQuestions(this.projectRoot(), answers), file: PLAN_FILE };
+  }
+
+  /** Save the team's check of the plan: answers, scenarios left out, flows added, what is intended. */
+  reviewPlan(review: PlanReview): { plan: Plan; declared: string[]; unknown: string[]; file: string } {
+    return { ...reviewPlan(this.projectRoot(), review), file: PLAN_FILE };
   }
 
   /** Plan again on the next run, keeping the answers. */

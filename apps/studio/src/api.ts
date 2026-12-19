@@ -1,4 +1,4 @@
-import type { DesignIssueView, FindingView, GraphView, ModelCallView, RunSummary } from "./types";
+import type { DesignIssueView, FindingView, GraphView, ModelCallView, PlanReviewBody, PlanView, RunSummary } from "./types";
 
 async function json<T>(res: Response): Promise<T> {
   if (!res.ok) {
@@ -43,6 +43,10 @@ export const api = {
   acceptDesignSystem: (runId: string) => post("/api/design-system/accept", { runId }).then((r) => json<{ files: string[]; runId: string }>(r)),
   /** Keep one drift issue's style as an intended variant of the accepted system */
   acceptVariant: (runId: string, issueId: string) => post("/api/design-system/variant", { runId, issueId }).then((r) => json<{ ok: boolean }>(r)),
+  /** The project's plan (gremlin.plan.json), or null before the first plan */
+  plan: () => fetch("/api/plan").then((r) => json<{ plan: PlanView | null; errors: string[]; file: string }>(r)),
+  /** Save the team's check of the plan; runs follow it, nothing waits for it */
+  reviewPlan: (body: PlanReviewBody) => post("/api/plan/review", body).then((r) => json<{ plan: PlanView; declared: string[]; unknown: string[] }>(r)),
   /** Write the static report (a POST: it writes files) and return its artifact URL. */
   report: (runId: string) =>
     post(`/api/runs/${encodeURIComponent(runId)}/report`).then((r) => json<{ htmlPath: string; url: string }>(r)),

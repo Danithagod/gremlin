@@ -129,15 +129,42 @@ export interface DesignIssueView {
 /** The plan a run wrote or reused (gremlin.plan.json, PRD §9.11) */
 export interface PlanView {
   app: string;
+  /** The origin the plan was made for */
+  origin?: string;
+  /** Facts measured while mapping, the model's reading of the app, and what the team confirmed */
+  profile?: {
+    measured: { routing: "hash" | "path"; screens: number; movingParts: boolean; media: string[]; signIn: boolean; stepMs?: number };
+    audience: string;
+    character: string;
+    intentional: string[];
+    intended: string[];
+    reviewed?: boolean;
+  };
   features: {
     id: string;
     name: string;
     purpose: string;
     pages: string[];
     dependsOn: string[];
-    scenarios: { id: string; title: string; goal: string; success: string; kind: "happy" | "edge" | "hostile"; risk: "high" | "medium" | "low" }[];
+    scenarios: {
+      id: string; title: string; goal: string; success: string; kind: "happy" | "edge" | "hostile"; risk: "high" | "medium" | "low";
+      /** Unticked by the team: not run */
+      skip?: boolean;
+      /** Added by the team */
+      byTeam?: boolean;
+    }[];
   }[];
   questions: { id: string; question: string; why: string; default: string; answer?: string; claim?: { page: string; claim: string } }[];
+}
+
+/** What the team decided when they checked the plan */
+export interface PlanReviewBody {
+  answers: { id: string; answer: string }[];
+  skip: string[];
+  added: { feature: string; title: string }[];
+  intended: string[];
+  audience: string;
+  character: string;
 }
 
 /** What happened to each feature by the end of the run (plan-result.json) */
