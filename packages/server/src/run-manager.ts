@@ -7,7 +7,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { DesignIssue, DesignReference, Finding, RunConfig, RunState, Verdict } from "@gremlin/core";
 import { RunStore, defaultBaseDir, isFinalRunState, isRunId, redactDeep, startedAtOfRunId } from "@gremlin/core";
-import { createBrain, type ModelAdapter } from "@gremlin/brain";
+import { createBrain, modelConfigured, NO_MODEL_HELP, type ModelAdapter } from "@gremlin/brain";
 import {
   Engine, defaultBudgets, addIgnoreRules, writeReport, AgentCommandError, type AgentCommand,
   readProjectConfig, writeDesignConfig, loadDesignReference, suggestTokenFiles, type DesignConfig,
@@ -90,7 +90,7 @@ export class BusyError extends Error {
 /** Thrown by startRun when no model is configured: Gremlin never runs without one. */
 export class NoModelError extends Error {
   constructor() {
-    super("Gremlin needs a model. Set GREMLIN_LLM_API_KEY in the environment or this project's .env, then restart the Gremlin server.");
+    super(`${NO_MODEL_HELP} Then restart the Gremlin server.`);
   }
 }
 
@@ -417,7 +417,7 @@ export class RunManager {
   /** True when a model is configured. Gremlin does not run without one. */
   modelAvailable(): boolean {
     if (this.adapter) return true;
-    return Boolean(process.env.GREMLIN_LLM_API_KEY) && process.env.GREMLIN_BRAIN?.toLowerCase() !== "off";
+    return modelConfigured();
   }
 
   /** Send a command to a running agent session; resolves with its result. */

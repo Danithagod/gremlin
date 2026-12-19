@@ -2160,3 +2160,74 @@ a later step starts from (or does nothing), so state the server already holds is
 step 1 runs and 30 to 33 for the runs in between). Chaos ran all six tactics in two runs, soak
 found the leak in all three, and the coupon (B03) was credited once. Still short of the goal of
 13 in the worst run: in run 1 chaos did not reach invalid-form and hostile-number (B07, B02).
+
+## 20 Dec 2026: model calls through OpenCode's background server (experiment, agreed with Danish)
+
+Danish pictured Gremlin's own model calls going through OpenCode, the way the coding agent's do,
+so one OpenCode login serves both and nothing asks for an API key. Until now they did not: the
+coding agent reached Gremlin over MCP, but Gremlin called Fireworks itself with
+`GREMLIN_LLM_API_KEY`, and the old `opencode` adapter spawned `opencode run` per call (about 11k
+prompt tokens of OpenCode's own, and a cold start each time). Built on the branch
+`experiment/opencode-server`, to keep or discard after Danish tries it.
+
+**What OpenCode 2.6.4 offers (checked live).** One background server per user (`opencode service`),
+its address, process id and password in `~/.local/state/opencode/service.json`, HTTP Basic with
+the user `opencode` (what `opencode api` does). `POST /api/session/{id}/generate` answers from a
+session's context without adding to its history, takes images as `data:` files, returns token
+counts with prompt-cache hits, and runs calls on one session in parallel (four at once, 1 to 2 s
+each). Not usable: the session-less `/api/experimental/generate/text` (it does not see the Nexus
+provider, which comes from a plugin) and `/api/location/reload` (it restarts every loaded location
+and cancels the user's pending prompts).
+
+**How Gremlin uses it.**
+
+- Gremlin writes `<temp>/gremlin-opencode/<config hash>/opencode.json`: a model entry `gremlin`
+  on top of the user's provider (same model id) whose request body carries temperature 0, the
+  seed and JSON mode, and a hidden agent `gremlin-brain` that denies every tool. A model entry's
+  body reaches the provider; an agent's does not (checked with `max_tokens: 3`). Without the deny
+  rule, every tool definition is sent: about 12k prompt tokens, against about 800 with it.
+- OpenCode loads a new folder on first use. A session asked for an agent OpenCode has not loaded
+  yet silently gets the default agent with all its tools, so Gremlin waits until its agent is
+  listed, and refuses a session that comes back with another agent.
+- The generate endpoint takes no output cap. Without one, answers ran long: in the first eval,
+  spec-surface averaged 7k completion tokens against 4 to 5k on the direct path (where the cap is
+  6000), took 10.8 s on average, and 5 of 22 hit the 20 s timeout. The model entry now declares a
+  ladder of caps as variants (the tasks' caps and their doubles, each also with reasoning off);
+  each call goes to the session of the smallest cap that fits, and an answer that used its whole
+  cap is reported as cut off, so the existing retry (twice the cap, reasoning off) applies.
+  Checked live that a variant's body adds to the model entry's body (JSON mode kept).
+- Sessions have fixed ids (`ses_gremlin<hash><variant>`), are opened on first use, archived so
+  they stay out of the user's session list, and reused across runs.
+- Choosing the adapter: `GREMLIN_LLM_API_KEY` set means direct, as before; otherwise a running
+  OpenCode server means `opencode`; otherwise Gremlin refuses to run, with a message naming both.
+  `GREMLIN_BRAIN=opencode` forces it. The Studio, `doctor` and the MCP's no-model error say so.
+
+**What this path gives up.** The response does not say which model the router chose, so the
+ledger reads `nexus-fireworks/auto via OpenCode` instead of `deepseek-v4p1-flash-…` or
+`glm-5p3`; the direct path stays the one that shows open models served each call. Every call
+carries about 800 tokens of OpenCode's own context, mostly from its prompt cache.
+
+**Reading OpenCode's password.** Gremlin reads the local server password from OpenCode's service
+file, as OpenCode's own CLI does. It never prints, logs or returns it (errors carry only an HTTP
+status), and never calls the endpoints that return provider settings, so the provider key stays
+inside OpenCode. The alternative, spawning `opencode api` per call, keeps the password out of
+Gremlin but costs a process start per call. Danish to confirm.
+
+**Evals** (buggy-shop, 3 runs of 5 minutes each, each set from an empty answer cache so every
+first answer is asked live):
+
+| Route | Runs | Worst / median | Bugs over 3 runs |
+|---|---|---|---|
+| OpenCode, no caps | 12, 10, 11 | 10 / 11 | 33 of 42 |
+| OpenCode, with caps | 9, 13, 13 | 9 / 13 | 35 of 42 |
+| Direct, same empty cache (baseline) | 14, 12, 12 | 12 / 12 | 38 of 42 |
+
+Through OpenCode with caps, 7 to 16 answers a run were cut off and retried with reasoning off;
+the slowest tenth of calls took 5.5 to 6.3 s, against about 4 s direct. The 9 was a run whose
+scenarios never reached the checkout's edges (B07, B08, B09). On one spec-surface prompt sent
+six times, direct answered in 6 to 10k tokens (served by deepseek-v4p1-flash); through OpenCode
+at temperature 0 the reasoning reached a 12k cap in 5 of 6 calls (about 9k at temperature 0.6).
+Neither OpenCode's prompt layout nor its headers explain it (both checked on the direct path:
+7 to 8k); what OpenCode adds to the request, or which model it is routed to, cannot be seen.
+Three runs a route are too few to separate them. The direct path stays the one the evals, the
+README numbers and the video use; the OpenCode path is for people who have OpenCode and no key.

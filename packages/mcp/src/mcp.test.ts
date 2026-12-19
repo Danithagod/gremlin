@@ -208,9 +208,11 @@ describe("errors", () => {
   }, 20_000);
 
   it("refuses to run without a model", async () => {
-    const saved = { key: process.env.GREMLIN_LLM_API_KEY, brain: process.env.GREMLIN_BRAIN };
+    const saved = { key: process.env.GREMLIN_LLM_API_KEY, brain: process.env.GREMLIN_BRAIN, state: process.env.XDG_STATE_HOME };
     delete process.env.GREMLIN_LLM_API_KEY;
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gremlin-nomodel-"));
+    // No OpenCode server either: point its state folder somewhere empty.
+    process.env.XDG_STATE_HOME = dir;
     const token = newToken();
     const { url, port, close } = await serveStudio(new RunManager(dir), { port: 4392, token });
     closers.push(close);
@@ -226,6 +228,8 @@ describe("errors", () => {
     } finally {
       if (saved.key !== undefined) process.env.GREMLIN_LLM_API_KEY = saved.key;
       if (saved.brain !== undefined) process.env.GREMLIN_BRAIN = saved.brain;
+      if (saved.state !== undefined) process.env.XDG_STATE_HOME = saved.state;
+      else delete process.env.XDG_STATE_HOME;
     }
   });
 });

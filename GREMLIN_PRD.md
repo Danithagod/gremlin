@@ -240,7 +240,7 @@ Three adapters implement it. The adapter is chosen by `GREMLIN_BRAIN`.
 | Adapter | How it calls the model | When to use |
 |---|---|---|
 | `direct` (preferred) | OpenAI-compatible Chat Completions request to `https://api.fireworks.ai/inference/v1`, model `auto`, with the Nexus key | Default if spike S1 passes |
-| `opencode` (fallback) | Spawns `opencode run -m fireworks-ai/auto --format json "<prompt>"` in an empty scratch directory and parses the output | If S1 fails |
+| `opencode` | Asks OpenCode's background server (OpenCode 2.6+, `opencode service`): `POST /api/session/{id}/generate` on a Gremlin session whose model entry carries temperature 0, a seed and JSON mode, with an agent that has no tools. Without a running server it falls back to spawning `opencode run -m nexus-fireworks/auto --format json "<prompt>"` in an empty scratch directory | No key set and OpenCode running: Gremlin uses the user's own OpenCode login (decisions, 20 Dec 2026) |
 | `off` | No model calls; every task returns its code-only fallback | Tests, paused allowance |
 
 Notes for the builder:
@@ -253,14 +253,20 @@ Notes for the builder:
 
   | Variable | Default |
   |---|---|
-  | `GREMLIN_BRAIN` | `direct` |
+  | `GREMLIN_BRAIN` | `direct` when `GREMLIN_LLM_API_KEY` is set, else `opencode` when OpenCode's background server is running, else none (Gremlin refuses to run; only `eval --brain off` runs code-only) |
   | `GREMLIN_LLM_BASE_URL` | `https://api.fireworks.ai/inference/v1` |
   | `GREMLIN_LLM_MODEL` | `auto` |
   | `GREMLIN_LLM_API_KEY` | none (required for `direct`) |
+  | `GREMLIN_LLM_OPENCODE_MODEL` | `nexus-fireworks/auto` (provider/model as OpenCode names it; must be an open model) |
   | `GREMLIN_VISION` | `on` (set `off` for text only; decided 2026-12-17) |
 
   Because the direct adapter is plain OpenAI-compatible, pointing it at any other provider later is a configuration change. That is the "put in your API key" story for after the hackathon.
-- **The OpenCode adapter. VERIFY (spike S2).** OpenCode's CLI flags, config schema and SDK package differ between major versions. Check `opencode --version` and `opencode run --help` on this machine and follow the matching docs. Use the CLI, not an SDK, because the CLI is the most stable surface. Run it with an agent that has file and shell tools disabled, in an empty directory, so a judgment call can never touch the repo.
+- **The OpenCode adapter. Verified 20 Dec 2026 on OpenCode 2.6.4.** OpenCode keeps one background server per user. Its address, process id and password are in `<state>/opencode/service.json` (`~/.local/state`, or `XDG_STATE_HOME`); requests use HTTP Basic with the user `opencode`, as OpenCode's own `opencode api` command does. Gremlin never prints the password, and never calls the endpoints that return provider settings, so the provider key stays inside OpenCode.
+  - Gremlin writes its own folder, `<temp>/gremlin-opencode/<config hash>/opencode.json`. It adds a model entry `gremlin` on top of the user's provider (same model id; request body `temperature: 0`, `seed`, `response_format: json_object`; one variant per output cap, `c1000` to `c32000`, each also as `c…n` with `reasoning_effort: none`) and a hidden agent `gremlin-brain` that denies every tool. Checked live: a model entry's body reaches the provider and an agent's does not; without the deny rule every tool definition is sent (about 12k prompt tokens, against about 800 with it).
+  - A new folder is a new OpenCode location, loaded on first use; Gremlin waits until its agent is listed before opening a session, because a session asked for an unknown agent silently gets the default agent with all its tools. Gremlin never calls `/api/location/reload`, which restarts every loaded location and cancels the user's pending prompts.
+  - The generate endpoint takes no output cap, so each call goes to the session of the smallest cap variant at or above its task's cap. Sessions have fixed ids (`ses_gremlin<hash><variant>`), are opened on first use, archived so they stay out of the user's session list, and reused across runs. Each answer is `POST /api/session/{id}/generate`, which reads the session's context without adding to its history; screenshots go as `files` with `data:` URLs. Calls on one session may run in parallel.
+  - OpenCode does not report the finish reason; an answer whose output and reasoning tokens reach its cap is treated as cut off, so the usual retry (twice the cap, reasoning off) applies. Through OpenCode, long reasoning tasks run longer than direct: the same spec-surface prompt used 6-10k tokens direct and reached a 12k cap in 5 of 6 calls through OpenCode at temperature 0 (about 9k at 0.6).
+  - What this path cannot report: which model the router chose (the ledger says `<model> via OpenCode`). The session-less `/api/experimental/generate/text` was tried and does not see providers added by plugins, such as Nexus.
 
 ### 7.3 Coding agents to Gremlin
 

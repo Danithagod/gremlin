@@ -28,7 +28,7 @@ Built for the Fireworks Ultra-fast Buildathon (Indie track) on Nexus Auto with o
 | `gremlin eval` against the planted bugs | ✅ (keyed on the verified repro check — see Results) |
 | MCP server (`gremlin mcp`) | ✅ registered in OpenCode; agent can run, read, replay |
 | Mission mode (Brain-proposed journeys) | ✅ built |
-| Brain: `direct`, `opencode`, `off` adapters | ✅ direct adapter verified live with a key; code-only fallback works |
+| Brain: `direct`, `opencode`, `off` adapters | ✅ direct verified live with a key; `opencode` verified live through OpenCode's background server, no key; code-only fallback works |
 | Verdict loop: per-detector precision, triage calibration examples, "ignore similar findings" | ✅ |
 | Understand, ask, plan: features, dependencies, scenarios, questions (`gremlin.plan.json`) | ✅ |
 | Coverage: every safe control on the planned screens tried once | ✅ |
@@ -47,7 +47,15 @@ node apps/cli/dist/index.js studio       # http://127.0.0.1:4318
 node apps/cli/dist/index.js mcp          # MCP server on stdio for coding agents
 ```
 
-Add a model:
+Add a model. With OpenCode 2.6+ running and set to an open model (`nexus-fireworks/auto`), there
+is nothing to add: Gremlin asks OpenCode's background server, through your OpenCode login.
+
+```bash
+opencode service start                   # if it is not running already
+node apps/cli/dist/index.js doctor       # "Through: OpenCode server at http://127.0.0.1:…"
+```
+
+Or call Fireworks directly with a key (this also shows which open model served each call):
 
 ```bash
 export GREMLIN_LLM_API_KEY=fw_...        # never committed, never logged

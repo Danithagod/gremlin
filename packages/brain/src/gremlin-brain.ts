@@ -228,7 +228,10 @@ export class GremlinBrain implements Brain {
           }
         } catch (err) {
           const message = err instanceof Error ? err.message : String(err);
-          call.error = /^HTTP \d{3}/.exec(message)?.[0] ?? "Model request failed";
+          // The ledger keeps an HTTP status, a timeout, or Gremlin's own OpenCode message; never a provider body.
+          const aborted = err instanceof Error && (err.name === "AbortError" || err.name === "TimeoutError");
+          call.error = /^HTTP \d{3}/.exec(message)?.[0]
+            ?? (aborted ? "Model request timed out" : /^OpenCode /.test(message) ? redact(message).slice(0, 160) : "Model request failed");
           call.vision = Boolean(images);
           if (images && /^HTTP 4\d\d/.test(message) && !/429/.test(message)) {
             if (task.imagesRequired) {

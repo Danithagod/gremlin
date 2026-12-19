@@ -374,10 +374,10 @@ export function Launch({ onStarted, onOpenRun }: { onStarted: (run: RunSummary) 
                   <span aria-hidden>·</span>
                   <span
                     className="inline-flex items-center gap-1.5"
-                    title={modelOn ? "The model looks at screens, writes rules and plans journeys." : "Set GREMLIN_LLM_API_KEY and restart the Studio to add the model."}
+                    title={modelOn ? "The model looks at screens, writes rules and plans journeys." : "Start OpenCode (opencode service start) or set GREMLIN_LLM_API_KEY, then restart the Studio."}
                   >
                     <span className={cn("size-1.5 rounded-full", model == null ? "bg-stone/50" : modelOn ? "bg-success" : "bg-warning")} />
-                    {model == null ? "checking model" : modelOn ? "model connected" : "no model, code checks only"}
+                    {model == null ? "checking model" : modelOn ? (model.brain === "opencode" ? "model connected through OpenCode" : "model connected") : "no model, code checks only"}
                   </span>
                   <span aria-hidden>·</span>
                   <span title="Delete, pay and place-order controls are left alone.">destructive controls off</span>

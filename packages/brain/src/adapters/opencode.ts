@@ -1,5 +1,6 @@
 /**
- * The `opencode` adapter (PRD 7.2, spike S2): spawns the OpenCode CLI in an empty scratch
+ * The `opencode` adapter (PRD 7.2). With OpenCode's background server running, Gremlin asks it
+ * directly (./opencode-server.ts). Without it, the fallback below (spike S2) spawns the OpenCode CLI in an empty scratch
  * directory with tools disabled, parses the JSONL event stream, concatenates text parts.
  * Slower and far more expensive per call than `direct` (its system prompt alone is ~11k
  * tokens), so it is the fallback only. The served model is not observable here.
@@ -10,12 +11,18 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { ModelAdapter } from "../gremlin-brain.js";
+import { createOpencodeServerAdapter, findOpencodeService } from "./opencode-server.js";
 
 export function createOpencodeAdapter(env: NodeJS.ProcessEnv = process.env): ModelAdapter | null {
+  const service = findOpencodeService(env);
+  return service ? createOpencodeServerAdapter({ service, env }) : createOpencodeCliAdapter(env);
+}
+
+function createOpencodeCliAdapter(env: NodeJS.ProcessEnv): ModelAdapter {
   const model = env.GREMLIN_LLM_OPENCODE_MODEL || "nexus-fireworks/auto";
 
   return {
-    name: "opencode",
+    name: "opencode-cli",
     vision: false,
     async complete(req) {
       const scratch = mkdtempSync(path.join(tmpdir(), "gremlin-brain-"));

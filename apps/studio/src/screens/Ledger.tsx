@@ -187,14 +187,14 @@ export function Ledger({ runId, running, missing, headerSlot, onBack, onHome }: 
                   <Database className="size-5 text-muted-foreground" /> No model calls in this run
                 </CardTitle>
                 <CardDescription className="max-w-[62ch] leading-relaxed">
-                  No model activity was recorded. For model-assisted runs, set{" "}
-                  <span className="font-mono text-[12px] text-foreground">GREMLIN_LLM_API_KEY</span> and run again to see which open models served
+                  No model activity was recorded. Start OpenCode&apos;s background server, or set{" "}
+                  <span className="font-mono text-[12px] text-foreground">GREMLIN_LLM_API_KEY</span>, and run again to see which open models served
                   each call, how many tokens it took, and how fast it came back.
                 </CardDescription>
               </CardHeader>
               <div className="tape mt-4 flex items-center gap-3 overflow-x-auto rounded-xl border border-foreground/20 px-4 py-3 font-mono text-[12px] text-[#e4ecd4]">
                 <span className="text-primer">$</span>
-                <span>export GREMLIN_LLM_API_KEY=…</span>
+                <span>opencode service start</span>
                 <span className="ml-auto hidden shrink-0 text-white/60 sm:inline">then release the gremlin again</span>
               </div>
               <div className="mt-3 flex flex-wrap items-center gap-2">

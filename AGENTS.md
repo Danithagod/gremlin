@@ -21,8 +21,13 @@ then sections 8 to 21 as you reach each milestone.
 
 - Windows, Git Bash shell. Use `node:path` for every path. Avoid shell-specific commands in
   package scripts.
-- OpenCode v2.5.1. The Nexus provider id here is `nexus-fireworks`, not `fireworks-ai` as the
-  PRD states, and the model id is `nexus-fireworks/auto`. Verified with `opencode models`.
+- OpenCode v2.6.4 (v2.5.1 at kickoff). The Nexus provider id here is `nexus-fireworks`, not
+  `fireworks-ai` as the PRD first stated, and the model id is `nexus-fireworks/auto`. Verified
+  with `opencode models`.
+- OpenCode 2.6 runs a background server: `opencode service start|status|stop`, `opencode serve`,
+  `opencode api <operation | method path>`, and global `--server <url>` / `--standalone`.
+  Verified with `--help` on 20 Dec 2026. Its HTTP API is described at `GET /openapi.json`
+  (fetch it with `MSYS_NO_PATHCONV=1 opencode api GET /openapi.json` in Git Bash).
 - `opencode run` flags: `--model/-m provider/model`, `--format default|json`, `--agent`,
   `--auto`, `--file`. Verified with `opencode run --help`.
 - `opencode mcp add <name> [-- <command...>]`, with `--url`, `--header`, `--env`, `--global`.

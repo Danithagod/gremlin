@@ -13,7 +13,7 @@ import {
   type ModeName,
   type RunConfig,
 } from "@gremlin/core";
-import { createBrain, checkBrainConnection } from "@gremlin/brain";
+import { createBrain, checkBrainConnection, modelConfigured, NO_MODEL_HELP } from "@gremlin/brain";
 import {
   Engine, defaultBudgets, precision, reviews, readProjectConfig, writeDesignConfig, loadDesignReference, suggestTokenFiles,
 } from "@gremlin/engine";
@@ -101,10 +101,8 @@ function parseDuration(text: string): number {
 
 /** Gremlin never runs without a model (decisions, 17 Dec 2026). */
 function requireModel(llmCalls?: unknown): void {
-  const key = Boolean(process.env.GREMLIN_LLM_API_KEY);
-  const off = process.env.GREMLIN_BRAIN?.toLowerCase() === "off";
-  if (!key || off) {
-    console.error("Gremlin needs a model. Put GREMLIN_LLM_API_KEY=... in this project's .env (keep .env out of git) or the environment.");
+  if (!modelConfigured()) {
+    console.error(NO_MODEL_HELP);
     process.exit(2);
   }
   if (llmCalls !== undefined && Number(llmCalls) < 1) {
@@ -337,8 +335,10 @@ program
         '  "Use gremlin to test http://localhost:3000, then fix the confirmed bugs and replay them."',
         "",
         process.env.GREMLIN_LLM_API_KEY
-          ? "Model key: set."
-          : "Model key: not set. Gremlin needs one: put GREMLIN_LLM_API_KEY=... in this project's .env (keep .env out of git).",
+          ? "Model: direct, with GREMLIN_LLM_API_KEY."
+          : modelConfigured()
+            ? "Model: through OpenCode (its background server is running), no key needed."
+            : NO_MODEL_HELP,
         "Watch runs live with: npx gremlin-test studio",
       ].join("\n"),
     );
@@ -619,6 +619,7 @@ program
     const probe = await checkBrainConnection();
     console.log("Brain adapter: " + probe.kind);
     console.log("GREMLIN_LLM_API_KEY: " + (probe.keySet ? "set" : "not set"));
+    if (probe.via) console.log("Through: " + probe.via);
     console.log(probe.ok ? "Brain connection: ok. Served by " + (probe.servedModel ?? "unknown") : probe.error);
     console.log(`Budgets: 250 steps, 5m, 1000 model calls (defaults)`);
   });
