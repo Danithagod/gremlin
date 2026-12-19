@@ -251,7 +251,7 @@ export class RunManager {
       budgets: defaultBudgets({
         steps: input.steps ?? (agent ? 1000 : 250),
         timeMs: input.timeMs ?? (agent ? 30 * 60_000 : 5 * 60_000),
-        modelCalls: Math.max(1, input.modelCalls ?? 400),
+        modelCalls: Math.max(1, input.modelCalls ?? 1000),
       }),
       allowDestructive: input.allowDestructive ?? false,
       allowedOrigins: [startUrl.origin],

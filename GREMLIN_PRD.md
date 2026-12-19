@@ -113,7 +113,7 @@ The video has four required parts, in order: the problem, the walkthrough (inclu
 | No overfitting | No label, product name or flow from either demo app appears in `packages/` (enforced by a test, §20) |
 | Noise | At most 30% of findings shown as "confirmed" are judged "not a bug" on the demo app |
 | Speed | A default run of the demo app finishes in under 6 minutes |
-| Model budget | A default run uses at most 400 model calls. Calls run during exploration, not only at the end |
+| Model budget | A default run may use up to 1000 model calls, the most allowed; time and steps end a run first. Calls run during exploration, not only at the end |
 | Resilience | With the model switched off, a run still completes and produces detector findings (no properties are written, so no property findings) |
 | Real-world check | Runs to completion against two apps that are not the demo app, without crashing |
 | Demo | The live run view is watchable: something visibly happens every second |
@@ -814,7 +814,7 @@ Each task is a typed function: a prompt builder, a JSON schema, a validator and 
 
 ### 11.3 Budget, cache and ledger
 
-- **Budget:** default 400 calls per run (v2; was 150), split by use: for example 120 for `spec-surface`, 120 for `judge-step`, 60 for `adjudicate`, 40 explore and chaos, 30 mission, 30 triage and reporting. `adjudicate` and triage are protected: other uses cannot spend their share. The ledger reports calls per minute alongside tokens per second.
+- **Budget:** default 1000 calls per run, the most allowed (19 Dec; was 400, and 150 before v2), split by use in fixed shares: 22% `spec-surface`, 22% `judge-step`, 11% `adjudicate`, 7% explore, 3% plan, 3% chaos, 8% mission, 11% triage, 8% design, 5% reporting (at 1000: 220, 220, 110, 70, 30, 30, 80, 110, 80, 50). `adjudicate` and triage are protected: other uses cannot spend their share. The ledger reports calls per minute alongside tokens per second.
 - **Cache:** key on task name plus a hash of the normalized input. Store under `.gremlin/cache/`. Re-running against an unchanged app should cost almost nothing.
 - **Batching:** classify all ambiguous actions on a screen in one call; triage several small clusters in one call when they fit.
 - **Ledger:** every call is recorded as a `ModelCall`. The served model comes from the response's `model` field on the direct path. Tokens per second is completion tokens divided by generation time.
@@ -930,7 +930,7 @@ gremlin run <url> [options]      Run against a URL and write a run folder
   --mode <list>                  explore,chaos,soak,mission (default: explore,chaos,soak)
   --steps <n>                    step budget (default 250)
   --time <duration>              time budget (default 5m)
-  --llm-calls <n>                model call budget (default 150)
+  --llm-calls <n>                model call budget (default 1000, at most 1000 from Studio and MCP)
   --auth <file>                  Playwright storage-state file
   --login <file>                 login script to run first
   --allow-origin <origin>        additional allowed origin (repeatable)
@@ -1526,7 +1526,7 @@ Acceptance:
 - B01–B14 recall is at least 12 of 14.
 - On both apps with bugs off: 0 confirmed property findings.
 - A confirmed property finding's `repro.spec.ts` passes on its own with Playwright's test runner, and fails (the property holds) on the app with bugs off.
-- A default run stays under 6 minutes and 400 model calls.
+- A default run stays under 6 minutes and 1000 model calls.
 
 ---
 

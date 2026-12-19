@@ -1964,3 +1964,25 @@ Not changed, for Danish to decide: the scenarios' share of model calls. 8% of 40
 on marketing-os the first scenario (a 20-field form) used all of them and 30 of 32 scenarios
 never ran, while 265 of the run's 400 calls went unused. On buggy-shop the scenario time window
 is what ends them (1 to 5 of 21 to 32 run).
+
+**Model call budget raised to 1000 (Danish, 19 Dec: "increase the models call budget to the
+max").** 1000 is the most Studio's gauge offers, and is now the default for `gremlin run`,
+`gremlin eval`, Studio's presets, the server and `gremlin_run` over MCP (whose cap rises from 500
+to 1000). The shares keep their percentages, so the scenarios get 80 calls instead of 32. Time
+and steps end a run long before 1000 calls: a 10-minute run on marketing-os used about 150.
+
+Run 4 on marketing-os (`12-45-51`, 10 min, after the fixes above): 15 of 33 confirmed, no
+devtools finding, no open-tab finding, and the two blocked requests titled as likely server
+errors. Checked against the source, 14 are real: dead buttons with no handler (API Docs and Get
+Started on the landing page, Save and Share in the workflow editor, Fit to screen in the
+preview, Create Template, the bell, the avatar), Brand Profile's silent save, and three server
+errors: the preferences 500 above, and `POST /generate/analyze-market` and
+`/generate/generate-preview/stream` both failing with slowapi's "parameter `request` must be an
+instance of starlette.requests.Request" (a rate-limited route whose `request` parameter is not
+the HTTP request). One was wrong:
+
+- **React Flow's "Zoom In" was called dead.** Its only effect is a new transform on the
+  viewport's inline style, and settling ignores inline styles on purpose (an animation would
+  never let it end). A second observer now notes inline style changes for the dead-control check
+  alone, counting an element only if its style had been still for a second, so a running
+  animation does not hide a dead button.

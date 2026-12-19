@@ -54,6 +54,8 @@ it("records scoped evidence, detects failed submissions and commits numeric chan
       <button onclick="this.remove()">Hide</button>
       <nav><button class="tab tab-on">General</button><button class="tab">Colors</button><button class="tab">Logos</button></nav>
       <div class="tsqd-parent-container"><button>Offline mode</button></div><button aria-label="Toggle router devtools">R</button>
+      <div id="viewport" style="transform: scale(1)">canvas</div><button onclick="document.getElementById('viewport').style.transform='scale(1.25)'">Zoom in</button>
+      <div id="spinner"></div><script>setInterval(() => { document.getElementById('spinner').style.width = (Date.now() % 50) + 'px'; }, 30);</script>
       </body></html>`);
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -87,6 +89,10 @@ it("records scoped evidence, detects failed submissions and commits numeric chan
       expect(openTab.signals.some((s) => s.detector === "control.dead")).toBe(false);
       const otherTab = await target.perform(actions.find((a) => a.label.includes("Colors"))!, "other-tab");
       expect(otherTab.signals.some((s) => s.detector === "control.dead")).toBe(true);
+      // A click that only moves a transform did something; a running animation beside a dead tab
+      // (the spinner above, restyled every 30 ms) did not hide it.
+      const zoom = await target.perform(actions.find((a) => a.label.includes("Zoom in"))!, "zoom");
+      expect(zoom.signals.some((s) => s.detector === "control.dead")).toBe(false);
       await target.setViewport(1440, 900);
       const reload = actions.find((a) => a.kind === "navigate")!;
       await target.perform(reload, "wide");

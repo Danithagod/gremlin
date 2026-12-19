@@ -100,7 +100,7 @@ export const schemas = {
       modes: z.array(z.enum(MODES)).min(1).optional().describe("Default: explore, chaos, soak"),
       minutes: z.number().int().min(1).max(60).optional().describe("Time budget in minutes (default 5)"),
       steps: z.number().int().min(1).max(2000).optional().describe("Step budget (default 250)"),
-      modelCalls: z.number().int().min(1).max(500).optional().describe("Model call budget (default 400). Gremlin always runs with its model."),
+      modelCalls: z.number().int().min(1).max(1000).optional().describe("Model call budget (default 1000, the most allowed). Gremlin always runs with its model."),
     },
     output: {
       runId: z.string(),

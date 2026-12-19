@@ -43,6 +43,22 @@ export const SETTLE_INIT_SCRIPT = `
   });
   if (document.documentElement) startObserving();
   else document.addEventListener("DOMContentLoaded", startObserving, { once: true });
+  // Inline styles are left out of settling (an animation would never let it end), but a click
+  // whose only effect is a style change did something: React Flow's zoom only moves a transform
+  // (marketing-os, 19 Dec, "Zoom In does nothing"). An element counts as restyled only if its style
+  // had been still for a second, so a running animation does not hide a dead control.
+  const lastStyled = new WeakMap();
+  const styleMo = new MutationObserver((muts) => {
+    const now = Date.now();
+    for (const m of muts) {
+      const before = lastStyled.get(m.target);
+      lastStyled.set(m.target, now);
+      if (before === undefined || now - before > 1000) g.restyled = true;
+    }
+  });
+  const startStyleObserving = () => styleMo.observe(document.documentElement || document, { subtree: true, attributeFilter: ["style", "transform"] });
+  if (document.documentElement) startStyleObserving();
+  else document.addEventListener("DOMContentLoaded", startStyleObserving, { once: true });
 
   try {
     new PerformanceObserver((l) => {
@@ -72,6 +88,7 @@ export const SETTLE_INIT_SCRIPT = `
     g.invalidFields = [];
     g.submitCount = 0;
     g.mutated = false;
+    g.restyled = false;
   };
 
   // A submit event firing while the form is invalid means the app skipped validation.
@@ -112,6 +129,7 @@ export const SETTLE_INIT_SCRIPT = `
     invalidFields: g.invalidFields || [],
     submitCount: g.submitCount || 0,
     mutated: !!g.mutated,
+    restyled: !!g.restyled,
   });
 })();
 `;
@@ -129,6 +147,8 @@ export interface SettleState {
   invalidFields?: { field: string; reason: string }[];
   submitCount?: number;
   mutated?: boolean;
+  /** An inline style changed on an element whose style had been still (not a running animation) */
+  restyled?: boolean;
 }
 
 export const SETTLE_RULES = { quietRequestsMs: 300, quietDomMs: 200, capMs: 5000, pollMs: 100 };

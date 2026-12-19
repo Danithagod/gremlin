@@ -124,7 +124,7 @@ program
   .option("--mode <list>", "comma-separated modes (default explore,plan,chaos,soak). Mission is optional; with a plan its scenarios replace it")
   .option("--steps <n>", "step budget")
   .option("--time <duration>", "time budget, e.g. 90s or 5m")
-  .option("--llm-calls <n>", "model call budget")
+  .option("--llm-calls <n>", "model call budget (default 1000)")
   .option("--auth <file>", "Playwright storage-state file")
   .option("--login <file>", "login script to run first")
   .option("--allow-origin <origin>", "additional allowed origin (repeatable)", (v, prev: string[]) => [...prev, v], [])
@@ -149,7 +149,7 @@ program
     const budgets: Budgets = defaultBudgets({
       steps: Number(pick(opts.steps, fileOpts.steps as number, 250)),
       timeMs: parseDuration(String(pick(opts.time, fileOpts.time as string, "5m"))),
-      modelCalls: Number(pick(opts.llmCalls, fileOpts.llmCalls as number, 400)),
+      modelCalls: Number(pick(opts.llmCalls, fileOpts.llmCalls as number, 1000)),
     });
 
     if (!modes.length) throw new Error("Choose a supported test mode.");
@@ -444,7 +444,7 @@ program
   .option("--mode <list>", "comma-separated modes (default explore,plan,chaos,soak)")
   .option("--steps <n>", "step budget")
   .option("--time <duration>", "time budget")
-  .option("--llm-calls <n>", "model call budget")
+  .option("--llm-calls <n>", "model call budget (default 1000)")
   .option("--headed", "show the browser window")
   .option("--bugs <set>", "planted sets to turn on: b (detector set, default), f, on (both), d (design drift, buggy-shop only) or off")
   .option("--app <name>", "demo app: buggy-shop (default), buggy-ledger or market")
@@ -490,7 +490,7 @@ program
           budgets: defaultBudgets({
             steps: Number(opts.steps ?? 250),
             timeMs: parseDuration(String(opts.time ?? "5m")),
-            modelCalls: Number(opts.llmCalls ?? 400),
+            modelCalls: Number(opts.llmCalls ?? 1000),
           }),
           // The demo app allows "Place order" (PRD 17); this is the one place the safety
           // default is lifted on purpose, and it is called out in the demo.
@@ -620,7 +620,7 @@ program
     console.log("Brain adapter: " + probe.kind);
     console.log("GREMLIN_LLM_API_KEY: " + (probe.keySet ? "set" : "not set"));
     console.log(probe.ok ? "Brain connection: ok. Served by " + (probe.servedModel ?? "unknown") : probe.error);
-    console.log(`Budgets: 250 steps, 5m, 400 model calls (defaults)`);
+    console.log(`Budgets: 250 steps, 5m, 1000 model calls (defaults)`);
   });
 
 program.parseAsync(process.argv).catch((err) => {

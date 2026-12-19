@@ -24,8 +24,8 @@ const MODES: { id: ModeId; label: string; what: string; icon: "map" | "flag" | "
 const ALL_MODES: ModeId[] = ["explore", "mission", "chaos", "soak"];
 
 const PRESETS: { id: string; label: string; minutes: number; steps: number; calls: number; modes: ModeId[]; what: string }[] = [
-  { id: "quick", label: "Quick", minutes: 2, steps: 80, calls: 120, modes: ["explore"], what: "Maps the screens and presses every control." },
-  { id: "full", label: "Full", minutes: 5, steps: 250, calls: 400, modes: ALL_MODES, what: "Explores, walks real journeys, tries hostile input and repeats loops." },
+  { id: "quick", label: "Quick", minutes: 2, steps: 80, calls: 1000, modes: ["explore"], what: "Maps the screens and presses every control." },
+  { id: "full", label: "Full", minutes: 5, steps: 250, calls: 1000, modes: ALL_MODES, what: "Explores, walks real journeys, tries hostile input and repeats loops." },
   { id: "deep", label: "Deep", minutes: 15, steps: 700, calls: 1000, modes: ALL_MODES, what: "The full pass for three times as long, to reach deeper screens." },
 ];
 
@@ -112,7 +112,7 @@ export function Launch({ onStarted, onOpenRun }: { onStarted: (run: RunSummary) 
   const [modes, setModes] = useState<ModeId[]>(ALL_MODES);
   const [steps, setSteps] = useState(250);
   const [minutes, setMinutes] = useState(5);
-  const [modelCalls, setModelCalls] = useState(400);
+  const [modelCalls, setModelCalls] = useState(1000);
   const [auth, setAuth] = useState("");
   const [custom, setCustom] = useState(false);
   const [showGuide, setShowGuide] = useState(false);

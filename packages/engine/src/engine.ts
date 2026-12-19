@@ -644,7 +644,8 @@ export function defaultBudgets(overrides: Partial<Budgets> = {}): Budgets {
   const budgets = {
     steps: 250,
     timeMs: 5 * 60_000,
-    modelCalls: 400,
+    // 1000, the most Studio offers (Danish, 19 Dec): time and steps end a run, not the model.
+    modelCalls: 1000,
     maxDepth: 8,
     perSurfaceActions: 25,
     ...overrides,

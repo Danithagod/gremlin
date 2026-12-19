@@ -527,7 +527,7 @@ export class WebTarget implements Target {
         state.domNodes === before.dom &&
         sameText && !this.detectors.requested &&
         state.inflight === 0 &&
-        !state.mutated;
+        !state.mutated && !state.restyled;
       if (noChange && settleMs < 1200) {
         this.detectors.push("control.dead", "dead-control", 0.3, `Clicking "${action.label.replace(/^Click "|"$/g, "")}" did nothing`, {
           action: action.label,
