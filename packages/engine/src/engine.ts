@@ -232,6 +232,7 @@ export class Engine {
           recordStep: (step) => this.steps.add(step),
           idleMs: Number(process.env.GREMLIN_AGENT_IDLE_MS ?? 10 * 60_000),
           reviewDesign: canReviewDesign(this.target) ? (phone) => this.reviewDesignNow(phone) : null,
+          allowedOrigins: config.allowedOrigins,
         });
         this.log(`Agent session finished (${session.reason}): ${session.steps} step(s)`);
       }

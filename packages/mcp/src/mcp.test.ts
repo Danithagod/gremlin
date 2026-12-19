@@ -330,6 +330,10 @@ describe("an agent session", () => {
 
   it("acts on the agent's choices and refuses unknown actions", async () => {
     expect(errorCode(await call(client, "gremlin_act", { runId, actionId: "nope" }))).toBe("invalid-input");
+    // An address on another origin is refused with a reason, not silently blocked in the browser.
+    const away = await call(client, "gremlin_act", { runId, goto: "https://gremlin-check.invalid/" });
+    expect(errorCode(away)).toBe("not-allowed");
+    expect(away.content[0]?.text).toMatch(/outside this session/);
     const obs = (await call(client, "gremlin_observe", { runId, screenshot: false })).structuredContent as unknown as Obs;
     expect(obs.screenshot).toBeNull();
     const search = obs.actions.find((a) => a.kind === "fill" && /search/i.test(a.label));

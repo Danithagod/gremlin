@@ -997,7 +997,10 @@ export function createMcpServer(opts: McpOptions): McpServer {
         }
         const got = await backend.call<Got>("GET", `/api/design-system${args.runId ? `?runId=${encodeURIComponent(args.runId)}` : ""}`);
         if (!got.system || !got.runDir) {
-          return ok("No learned design system yet. Run Gremlin (gremlin_run or an agent session) first; every screen it reaches is sampled.", {
+          const text = args.runId
+            ? `Run ${args.runId} has no learned design system yet: it is written when the run ends (for an agent session, after gremlin_finish). Every screen the run reaches is sampled.`
+            : "No learned design system yet. Run Gremlin (gremlin_run or an agent session) first; every screen it reaches is sampled.";
+          return ok(text, {
             runId: null, accepted: got.accepted, screens: 0, variants: [], drift: [], designMd: null,
           });
         }

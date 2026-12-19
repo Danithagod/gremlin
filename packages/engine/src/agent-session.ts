@@ -72,6 +72,8 @@ export interface AgentSessionContext {
   idleMs: number;
   /** Design review of the screen as it is now; null when the target cannot measure design */
   reviewDesign: ((phone: boolean) => Promise<unknown>) | null;
+  /** Origins the run may open; goto elsewhere is refused before the browser tries it */
+  allowedOrigins?: string[];
 }
 
 const MAX_ACTIONS = 120;
@@ -186,6 +188,19 @@ export class AgentSession {
           } satisfies AgentObservation;
         }
         case "act": {
+          if (cmd.goto && ctx.allowedOrigins?.length) {
+            // Relative paths resolve against the screen; an address on another origin is refused
+            // here, with a reason, instead of being blocked silently in the browser ("same screen").
+            let origin = "";
+            try {
+              origin = new URL(cmd.goto, urlOf(surface) || ctx.allowedOrigins[0]).origin;
+            } catch {
+              throw new AgentCommandError("invalid-input", `"${cmd.goto}" is not a path or address.`);
+            }
+            if (!ctx.allowedOrigins.includes(origin)) {
+              throw new AgentCommandError("not-allowed", `${origin} is outside this session (it may open ${ctx.allowedOrigins.join(", ")}). Give a path on the app, e.g. /settings.`);
+            }
+          }
           const action = await resolveAction(cmd, await currentActions());
           try {
             return await perform(action);
