@@ -97,7 +97,8 @@ export function measureDesign(input: MeasureInput): RawDesign {
   const all = Array.from(document.body?.querySelectorAll("*") ?? []).slice(0, 4000);
   const els: { el: Element; cs: CSSStyleDeclaration }[] = [];
   for (const el of all) {
-    if (el.closest("[data-gremlin-overlay]")) continue;
+    // Gremlin's own overlay, and framework devtools on a dev server, are not the app's design.
+    if (el.closest("[data-gremlin-overlay], .tsqd-parent-container, .ReactQueryDevtools")) continue;
     // Dev-server tools (Next's indicator and error overlay, Vite's overlay) are not the app.
     if (el.closest(DEV_TOOLS)) continue;
     const cs = getComputedStyle(el);

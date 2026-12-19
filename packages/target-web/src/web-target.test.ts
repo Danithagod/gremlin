@@ -52,6 +52,8 @@ it("records scoped evidence, detects failed submissions and commits numeric chan
       <label>Quantity <input type="number" min="0" value="1" onchange="fetch('/change',{method:'PATCH'})"></label>
       <button onclick="fetch('/save',{method:'POST',body:'one'})">Store</button>
       <button onclick="this.remove()">Hide</button>
+      <nav><button class="tab tab-on">General</button><button class="tab">Colors</button><button class="tab">Logos</button></nav>
+      <div class="tsqd-parent-container"><button>Offline mode</button></div><button aria-label="Toggle router devtools">R</button>
       </body></html>`);
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -64,6 +66,8 @@ it("records scoped evidence, detects failed submissions and commits numeric chan
       await target.open({ url: origin, allowedOrigins: [origin], headed: false, vision: false, allowDestructive: false, perSurfaceActionCap: 20 });
       const actions = await target.actions(await target.observe());
       expect(actions.some((a) => /Delete|File|External/.test(a.label))).toBe(false);
+      // A framework's devtools on a dev server are not the app: their controls are not offered.
+      expect(actions.some((a) => /Offline mode|devtools/i.test(a.label))).toBe(false);
       expect(events.filter((e) => e.type === "action.skipped")).toHaveLength(3);
       const submit = await target.perform(actions.find((a) => a.label.includes("Save"))!, "submit");
       expect(submit.signals.map((s) => s.detector)).toEqual(expect.arrayContaining(["net.4xx", "form.silent-failure"]));
@@ -78,6 +82,11 @@ it("records scoped evidence, detects failed submissions and commits numeric chan
       expect(twice.signals.some((s) => s.detector === "form.duplicate-submit")).toBe(true);
       const hidden = await target.perform(actions.find((a) => a.label.includes("Hide"))!, "hide");
       expect(hidden.signals.some((s) => s.detector === "control.dead")).toBe(false);
+      // The open tab, marked only by its styling, is not dead; a tab beside it that does nothing is.
+      const openTab = await target.perform(actions.find((a) => a.label.includes("General"))!, "open-tab");
+      expect(openTab.signals.some((s) => s.detector === "control.dead")).toBe(false);
+      const otherTab = await target.perform(actions.find((a) => a.label.includes("Colors"))!, "other-tab");
+      expect(otherTab.signals.some((s) => s.detector === "control.dead")).toBe(true);
       await target.setViewport(1440, 900);
       const reload = actions.find((a) => a.kind === "navigate")!;
       await target.perform(reload, "wide");

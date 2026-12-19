@@ -56,8 +56,8 @@ it("signs in before replaying when the run signed in, the same way it did", () =
   };
   expect(scriptsFor({})).toBe(webScripts);
   const login = scriptsFor({ loginFile: "/work/app/login.mjs" }).generateReproScript(input);
-  // The login module runs after the start page opens, then the replay starts from the start page again.
-  expect(login).toMatch(/await page\.goto\(START_URL[^\n]*\n[^\n]*login module[^\n]*\n\s*await \(await import\("file:\/\/\/[^"]*login\.mjs"\)\)\.default\(page\);\n\s*await page\.goto\(START_URL/);
+  // The login module runs once the start page has settled, then the replay starts from the start page again.
+  expect(login).toMatch(/await page\.goto\(START_URL[^\n]*\n[^\n]*redirects[^\n]*\n\s*await page\.waitForLoadState\('networkidle'[^\n]*\n[^\n]*login module[^\n]*\n\s*await \(await import\("file:\/\/\/[^"]*login\.mjs"\)\)\.default\(page\);\n\s*await page\.goto\(START_URL/);
   const auth = scriptsFor({ authFile: "/work/app/auth.json" }).generateSoakRepro({
     findingId: "GR-003", title: "Leak", startUrl: "http://localhost:5173/", pathActions: [], loopActions: [], repetitions: 12, metric: "domNodes", grewPercent: 40,
   });

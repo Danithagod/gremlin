@@ -98,7 +98,7 @@ export function scriptsFor(setup: { loginFile?: string; authFile?: string }): Re
     let out = script;
     if (authFile) out = out.replace(IMPORT_TEST, `${IMPORT_TEST}\n\n// The run's saved sign-in (--auth).\ntest.use({ storageState: ${JSON.stringify(authFile)} });`);
     if (loginFile) {
-      const login = `${OPEN_START}\n  // Sign in with the run's login module (--login), then start where the run started.\n  await (await import(${JSON.stringify(pathToFileURL(loginFile).href)})).default(page);\n  ${OPEN_START}`;
+      const login = `${OPEN_START}\n  // Let the app finish its own redirects first (to its login page, say), as the run did.\n  await page.waitForLoadState('networkidle', { timeout: 5000 }).catch(() => {});\n  // Sign in with the run's login module (--login), then start where the run started.\n  await (await import(${JSON.stringify(pathToFileURL(loginFile).href)})).default(page);\n  ${OPEN_START}`;
       out = out.split(OPEN_START).join(login);
     }
     return out;

@@ -17,6 +17,8 @@ export function inspectLayout(): { clipped: string[]; overlaps: string[]; small:
   const underLayer = (el: Element) => !!layer && !layer.contains(el);
   const selector = 'a[href],button,input,textarea,select,summary,[role="button"],[role="link"],[role="tab"],[role="switch"]';
   for (const el of Array.from(root.querySelectorAll('*')).slice(0, 3000)) {
+    // Framework devtools on a dev server are not the app's layout.
+    if (el.closest(".tsqd-parent-container, .ReactQueryDevtools")) continue;
     const interactive = el.matches(selector);
     if (!interactive && !Array.from(el.childNodes).some((n) => n.nodeType === 3 && n.textContent?.trim())) continue;
     const rect = el.getBoundingClientRect();

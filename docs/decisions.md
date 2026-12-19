@@ -1899,3 +1899,68 @@ still shows English.
   above made `text` miss it too (adjudication caught two properties on buggy-shop's chat
   reading `""`). Both reads now take the inline value or the child text lines, never the
   label or placeholder.
+
+## 19 Dec 2026: checked end to end over MCP, and on a second app of Danish's
+
+**MCP, driven by a script as an agent would** (stdio, the 20 tools, one agent session on
+buggy-shop): 38 of 42 checks passed first time. One was a real gap: `gremlin_act` with a
+`goto` to another origin was not refused. It is now, with a reason ("… is outside this session.
+Give a path on the app, e.g. /settings."). The other three were the check's own mistakes (a
+destructive step tried on an empty cart, a flag sent without its required `check`, the plan
+asked of a session that never plans). A follow-up check passed 17 of 17: "Place order" is not
+offered without `--allow-destructive`, an outside `goto` is refused, a flag with a check is
+replayed and confirmed (GR-001, 3 / 3), and `gremlin_design_system` answers after
+`gremlin_finish` (before it, it now says the system is written when the run ends). No key-like
+string in any of the 106 tool outputs.
+
+**marketing-os** (Danish's app, React + FastAPI, behind a login). Run from a scratch folder so
+nothing is written into its repository; the backend used a copy of its database and no `.env`,
+a throwaway account, and `--login` with a small sign-in module; tokens from its `src/index.css`
+named by hand in the scratch folder's `gremlin.config.json`. What broke, all fixed:
+
+- **No replay signed in.** The run signed in through `--login`, but repro scripts started
+  signed out, landed on the login page and reproduced nothing: 24 findings, 0 confirmed.
+  Scripts now sign in the same way first (the login module, or `--auth`'s storage state).
+- **The app's own redirect raced the login module.** A signed-out visit to `/dashboard` is sent
+  to `/login` by the app while the module navigates there too; Playwright stops one navigation
+  for the other. The run won this race by luck; the replays lost it every time. Both now wait
+  for the start page to go quiet (network idle, at most 5 s) before the module runs.
+- **The token audit flagged white `--text-inverse` on white `--surface-1` (1:1)** and nine more
+  pairs like it, and took React Flow's dot-grid colour for a surface because its name has
+  "background" in it. Inverse text is checked only on inverse surfaces; colours named as
+  patterns, dots, handles, borders, lines and the like are not surfaces. What is left is real:
+  `--text-muted` (#737373) on `--surface-3` (#f0f0f0) is 4.16:1, under AA for body text.
+- **"The model was unavailable", logged for 20 scenarios.** The model was fine: the first
+  scenario (a 20-field brand profile) used the scenarios' whole share of calls (8% of 400 = 32),
+  and every later step was refused for budget. The log now says that, once, and the scenarios
+  left are counted as unrun.
+
+The run after those fixes (10 min, `12-22-04`) confirmed 11 of 32 findings. Read against the
+app's source (read only), they split:
+
+- **Real:** "Create Template", the bell (Notifications) and the "Alex" avatar have no click
+  handler; Save Changes in Brand Profile returns early with no message when the account has no
+  brand (as a fresh sign-up does, since registering answers 500 after creating the user);
+  `GET /api/v1/settings/preferences` answers 500 (the router selects a Pydantic schema as if it
+  were a table), which the browser reports as CORS because a crash response carries no CORS
+  headers; four icon-only buttons with no accessible name.
+- **Not the app:** DOM growth from opening and closing TanStack Query's devtools. In the run
+  before, the devtools' offline switch also produced a "blank screen when reloading offline".
+- **Wrong:** clicking the open "General" tab "does nothing", which is right for an open tab.
+
+Fixed:
+
+- **The item already current in its group is not a dead control.** Known by `aria-current`,
+  `aria-selected`, `aria-pressed`, `data-state`, or, where an app marks it only by styling (as
+  marketing-os does), by being the one button whose classes differ from its matching siblings
+  (at least two). A dead button among siblings styled alike is still reported.
+- **Framework devtools are left alone.** On a dev server, controls inside TanStack Query's or
+  React Query's devtools, or labelled "devtools", are not offered as actions, and the layout,
+  design and accessibility checks skip those panels.
+- **A CORS block on one request is triaged as a likely server failure** and titled by the
+  request, not as a CORS setting (triage prompt v6).
+
+Not changed, for Danish to decide: the scenarios' share of model calls. 8% of 400 is 32 calls;
+on marketing-os the first scenario (a 20-field form) used all of them and 30 of 32 scenarios
+never ran, while 265 of the run's 400 calls went unused. On buggy-shop the scenario time window
+is what ends them (1 to 5 of 21 to 32 run).

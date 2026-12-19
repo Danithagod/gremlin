@@ -182,6 +182,9 @@ export class WebTarget implements Target {
 
     await this.page.goto(config.url, { waitUntil: "load", timeout: 30_000 });
     if (config.loginFile) {
+      // Let the app finish its own redirects first: an app that sends a signed-out visitor to its
+      // login page would otherwise interrupt the module's own navigation (marketing-os, 19 Dec).
+      await this.page.waitForLoadState("networkidle", { timeout: 5_000 }).catch(() => {});
       // Trusted, user-supplied CLI fixture. Never evaluate page-provided scripts
       // or save its output. A fixture can put private data in an exception.
       const filename = path.resolve(config.loginFile);
@@ -503,10 +506,23 @@ export class WebTarget implements Target {
       // control: the browser blocked submission on purpose and showed a validation hint.
       // evaluateAll resolves immediately for a vanished control. Checking :invalid
       // avoids dispatching an additional invalid event into the application.
-      const blockedByValidation = payload.locator && await resolveLocator(page, payload.locator)
-        .evaluateAll(([el]) => Boolean(el && (el as HTMLButtonElement).type === "submit" && (el as HTMLButtonElement).form?.matches(":invalid")));
+      // Nor is the item that is already current in its group (the open tab, the chosen
+      // segment): clicking it rightly changes nothing. Marked by ARIA or data-state, or, in apps
+      // that style it only, by being the one button whose classes differ from matching siblings
+      // (marketing-os, 19 Dec: its open "General" tab was reported dead).
+      const excused = payload.locator && await resolveLocator(page, payload.locator)
+        .evaluateAll(([el], selectable) => {
+          if (!el) return false;
+          if ((el as HTMLButtonElement).type === "submit" && (el as HTMLButtonElement).form?.matches(":invalid")) return true;
+          if (!selectable) return false;
+          const current = el.getAttribute("aria-current");
+          if ((current && current !== "false") || el.getAttribute("aria-selected") === "true" || el.getAttribute("aria-pressed") === "true") return true;
+          if (/^(active|on|open|checked)$/.test(el.getAttribute("data-state") ?? "")) return true;
+          const peers = Array.from(el.parentElement?.children ?? []).filter((p) => p !== el && p.tagName === el.tagName);
+          return peers.length >= 2 && peers.every((p) => p.className === peers[0]!.className) && el.className !== peers[0]!.className;
+        }, clickRole === "button" || clickRole === "tab" || clickRole === "menuitem");
       const noChange =
-        !blockedByValidation &&
+        !excused &&
         page.url() === before.url &&
         state.domNodes === before.dom &&
         sameText && !this.detectors.requested &&
@@ -1039,9 +1055,10 @@ export class WebTarget implements Target {
         await page.addScriptTag({ content: source });
       }
       const violations = (await page.evaluate(async () => {
-        const axe = (window as unknown as { axe?: { run: (ctx: Document, opts: unknown) => Promise<{ violations: unknown[] }> } }).axe;
+        const axe = (window as unknown as { axe?: { run: (ctx: unknown, opts: unknown) => Promise<{ violations: unknown[] }> } }).axe;
         if (!axe) return [];
-        const result = await axe.run(document, { runOnly: { type: "tag", values: ["wcag2a", "wcag2aa"] } });
+        // Framework devtools on a dev server are not the app (an exclude that matches nothing is fine).
+        const result = await axe.run({ exclude: [".tsqd-parent-container", ".ReactQueryDevtools"] }, { runOnly: { type: "tag", values: ["wcag2a", "wcag2aa"] } });
         return result.violations.map((v) => {
           const violation = v as { id: string; impact: string | null; help: string; nodes: { html: string }[] };
           return { id: violation.id, impact: violation.impact, help: violation.help, sample: violation.nodes[0]?.html?.slice(0, 160) ?? "" };

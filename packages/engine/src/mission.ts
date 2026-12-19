@@ -97,6 +97,8 @@ async function runJourneys(
   let steps = 0;
   let missionsRun = 0;
   let stopReason: MissionResult["stopReason"] = "completed";
+  // Set when a step could not ask the model at all: no later scenario could either.
+  let outOfCalls = "";
 
   for (const [missionIndex, mission] of missions.entries()) {
     if (opts.shouldStop()) {
@@ -145,8 +147,15 @@ async function runJourneys(
         // The model was unavailable ("abort") or answered with an id that is not on this
         // screen. Either way the app did nothing wrong: end the journey without a signal.
         ended = "aborted";
+        // Say why: a spent call share is not the model being down (marketing-os, 19 Dec, logged
+        // "The model was unavailable" for 20 scenarios when the scenarios' share was used up).
+        const why = decision.ok ? "" : decision.call.error ?? "";
+        if (choice === "abort" && /^(budget spent|deadline reached|model off)$/.test(why)) outOfCalls = why;
         opts.log(
-          `Mission ${missionIndex + 1}: abandoned — ${choice === "abort" ? decision.value.reason ?? "model unavailable" : `the model chose an unknown action (${choice || "empty"})`}`,
+          `Mission ${missionIndex + 1}: abandoned — ${choice !== "abort" ? `the model chose an unknown action (${choice || "empty"})`
+            : why === "budget spent" ? "the scenarios' share of model calls is spent"
+            : why === "deadline reached" ? "the run's time is up"
+            : decision.value.reason ?? "model unavailable"}`,
           "warn",
         );
         break;
@@ -236,6 +245,11 @@ async function runJourneys(
     missionsRun++;
     outcomes.push({ goal: mission.goal, ended, steps: steps - before.steps, signals: signals.length - before.signals, stepIds });
     if (stopReason === "stop-requested") break;
+    if (outOfCalls) {
+      const left = missions.length - missionIndex - 1;
+      if (left) opts.log(`Scenarios: ${left} left unrun, ${outOfCalls === "budget spent" ? "the scenarios' share of model calls is spent" : outOfCalls === "deadline reached" ? "the run's time is up" : "the model is off"}`, "warn");
+      break;
+    }
   }
 
   return { missions: missionsRun, steps, signals, stopReason, outcomes };

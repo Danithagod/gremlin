@@ -239,8 +239,13 @@ const COLLECTOR = `
     'a[href], button, input, select, textarea, summary, [role="button"], [role="link"], [role="tab"], [role="menuitem"], [role="menuitemradio"], [role="menuitemcheckbox"], [role="option"], [role="checkbox"], [role="radio"], [role="switch"], [role="combobox"], [role="slider"], [contenteditable="true"], h1, h2, h3, h4, h5, h6, li'
   );
   let interactiveCount = 0;
+  // A dev server shows framework devtools (TanStack Query's panel, say): they are not the app,
+  // and using them changes it (the panel's offline switch made a "blank screen" finding on
+  // marketing-os, 19 Dec). Their controls are left alone.
+  const DEV_TOOLS = ".tsqd-parent-container, .ReactQueryDevtools";
   for (const el of interactiveCandidates) {
     if (!visible(el)) continue;
+    if (el.closest(DEV_TOOLS) || /devtools/i.test(el.getAttribute("aria-label") || "")) continue;
     const role = roleOf(el);
     // Native <option>s are chosen through their <select>; ARIA options in a listbox are clicked.
     const isInteractive = INTERACTIVE.has(role) && el.tagName !== "OPTION";
