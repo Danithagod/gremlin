@@ -286,6 +286,28 @@ function DesignList({ runId, issues, system }: { runId: string; issues: DesignIs
             Learned from {system.screens} screen{system.screens === 1 ? "" : "s"}: {system.variants} component variant{system.variants === 1 ? "" : "s"}, {system.drift} near-duplicate{system.drift === 1 ? "" : "s"}. DESIGN.md is in the run folder.
           </span>
         )}
+        {system?.reference && (
+          <span className="mt-0.5 block">
+            Tokens from <span className="font-mono text-[11px]">{system.reference.sources.join(", ")}</span>
+            {system.reference.auto ? ", found in the project (none were set)" : ""}
+          </span>
+        )}
+        {system?.tokenContrast && system.tokenContrast.length > 0 && (
+          <span className="mt-2 block rounded-[10px] bg-paper px-2.5 py-2 text-foreground">
+            <span className="annotation mb-1 block">Token pairs under AA</span>
+            {system.tokenContrast.slice(0, 4).map((t) => (
+              <span key={`${t.text}|${t.surface}`} className="block text-[12px] leading-snug [overflow-wrap:anywhere]">
+                <span className="font-mono text-[11px]">{t.text}</span> on <span className="font-mono text-[11px]">{t.surface}</span>
+                <span className="text-muted-foreground">
+                  {" "}
+                  {t.ratio.toFixed(2)}:1{t.fails === "body" ? ", large text only" : ""}
+                  {t.seenOn.length ? ` · measured on ${t.seenOn.slice(0, 2).join(", ")}${t.seenOn.length > 2 ? ` +${t.seenOn.length - 2}` : ""}` : " · not seen on the pages reviewed"}
+                </span>
+              </span>
+            ))}
+            {system.tokenContrast.length > 4 && <span className="block text-[11.5px] text-muted-foreground">and {system.tokenContrast.length - 4} more in DESIGN.md</span>}
+          </span>
+        )}
         {onDisk?.has && (
           <span className="mt-2 flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
             <button
@@ -334,6 +356,11 @@ function DesignList({ runId, issues, system }: { runId: string; issues: DesignIs
                     {pagesLine(d)} · {d.facts.length} measurement{d.facts.length === 1 ? "" : "s"}
                     {d.facts.some((f) => f.basis === "tokens") ? " · against your tokens" : ""}
                   </span>
+                  {d.token && (
+                    <span className="max-w-full rounded-[6px] bg-paper px-1.5 py-0.5 font-mono text-[11px] [overflow-wrap:anywhere]">
+                      {d.token} · fix the token once
+                    </span>
+                  )}
                 </button>
                 {expanded && (
                   <div className="flex flex-col gap-2.5 px-3 pb-3">

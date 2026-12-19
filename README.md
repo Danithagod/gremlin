@@ -101,6 +101,21 @@ scenarios, the contract exercise and the design pass, which the 16 Dec runs belo
 | `17-13-45` same code | 13 / 14 | 53 | B03 |
 | `09-03-47` (19 Dec) steadier design review; Back checked only after a real navigation | 13 / 14 | 51 | B01: exploration opened only the first product's dialog |
 
+**Three runs in a row (`gremlin eval --repeat 3`, 19 Dec).** One run's recall can be luck, so
+these are the numbers to quote:
+
+| Code | Runs | Worst / median / best | Credited in fewer than 3 runs |
+|---|---|---|---|
+| 19 Dec, tokens and claim conditions | `09-45-37`, `09-50-34`, `09-55-29` | 10 / 11 / 13 | B11 0/3, B02 1/3, B03 1/3, B07 2/3 |
+| + repro and chaos timing fixes | `10-08-42`, `10-13-46`, `10-18-43` | **11 / 12 / 14** | B02, B03, B07, B08, B09 2/3 each |
+
+The first set found two old bugs in Gremlin, both fixed in the second: B11 was detected
+every run but its replay retyped a search that had filtered the list away, and one chaos
+tactic could spend the whole 31 s chaos window. What is left is real variance: a run whose
+54 s of exploration does not reach `/checkout` plans no checkout scenario and misses the three
+order bugs (B07, B08, B09, run `10-13-46`), and the quantity check (B02) is the last chaos
+tactic and does not always fit. Summaries are in `.gremlin/evals/`.
+
 With the model off (`--brain off`, no plan, no scenarios) the same 5 minutes find 8 / 14
 (`17-18-32`): the bugs behind a filled cart and a placed order need the model's scenarios.
 Recall still moves with the plan the model writes. The rows from `16-59-48` to `17-13-45` are consecutive runs,
@@ -134,9 +149,20 @@ consecutive runs of the same code with the same settings:
 
 Every high-severity issue was checked against its crop by hand: a 2.65:1 subtitle, a 2.37:1
 callout title, 2.18:1 code-block labels and content cut off at 390 px. Functional findings still
-vary between the two runs (3 and 5 confirmed), and two of them are false positives being fixed:
-a property written about the sidebar that a search filters, and a Back check after a copy
-button.
+vary between the two runs (3 and 5 confirmed), and two of them were false positives, both fixed
+since: a property written about the sidebar that a search filters, and a Back check after a
+copy button.
+
+**With the project's own tokens (19 Dec, `09-36-56`, `10-24-49`).** No design reference was
+set; the run found `src/styles.css` (24 variables) and used it. Contrast issues are named by
+token pair, one issue across pages: `--text-light on --surface` on /, /getting-started and a
+third page, `--text-light on --bg-hover` on the callouts. Code alone pairs every text token
+with every surface token: four `--text-light` pairs fail AA (2.15–2.89:1), listed in DESIGN.md
+with the pages they were measured on. Text that fails only because it is faded is not blamed
+on its tokens ("the tokens --surface on --text-main pass at 19.8:1; the text is faded by
+opacity"). The sidebar findings are gone; claims about a list are not judged while its search
+has text. One new confirmed finding (3 / 3): after the Multilingual preset the playground sends
+`"language": "auto"` while its Language dropdown still shows English.
 
 ### Earlier (16 Dec): explore, mission, chaos, soak only
 

@@ -221,6 +221,10 @@ export interface LearnedSystem {
   variants: { kind: ComponentKind; name: string; style: ComponentStyle; count: number; pages: string[]; example: string; crop?: string; accepted?: boolean }[];
   drift: { kind: ComponentKind; status: DriftCandidate["status"]; page: string; text: string; style: ComponentStyle; pages: string[]; diffs: string[]; established: { name: string; pages: string[] }; crop?: string; compareCrop?: string; issueId?: string; reason?: string }[];
   oneOffs: { kind: ComponentKind; page: string; text: string; style: ComponentStyle; crop?: string }[];
+  /** The project's token files, and whether Gremlin found them itself (decision, 19 Dec 2026) */
+  reference?: { sources: string[]; auto: boolean; named: number };
+  /** Text tokens on surface tokens under WCAG AA, checked in code; with the pages it was measured on */
+  tokenContrast?: { text: string; textValue: string; surface: string; surfaceValue: string; ratio: number; fails: "body" | "all"; seenOn: string[] }[];
 }
 
 const KIND_ORDER: ComponentKind[] = ["button", "input", "select", "h1", "h2", "h3", "badge", "link"];
@@ -511,8 +515,8 @@ export class DesignSystemLearner {
   }
 
   /** Write design-system.json and DESIGN.md to the run folder, and the latest copy to .gremlin. */
-  write(): LearnedSystem {
-    const system = this.learned();
+  write(extra: Pick<LearnedSystem, "reference" | "tokenContrast"> = {}): LearnedSystem {
+    const system: LearnedSystem = { ...this.learned(), ...(extra.reference ? { reference: extra.reference } : {}), ...(extra.tokenContrast ? { tokenContrast: extra.tokenContrast } : {}) };
     const json = JSON.stringify(system, null, 2) + "\n";
     const md = designMarkdown(system, { cropBase: "" });
     fs.writeFileSync(path.join(this.opts.storeRoot, "design-system.json"), json);
@@ -588,6 +592,16 @@ export function designMarkdown(system: LearnedSystem, opts: { cropBase: string; 
   lines.push(`- Weights: ${vals(system.tokens.fontWeight) || "none"}`);
   lines.push(`- Corner radii: ${vals(system.tokens.radius) || "none"}`);
   lines.push("");
+  if (system.tokenContrast?.length) {
+    lines.push("## Token contrast");
+    lines.push("");
+    lines.push(`Text tokens on surface tokens under WCAG AA (4.5:1 for body text, 3:1 for large text), from ${system.reference?.sources.join(", ") || "the token files"}. Fix the token and every use of it follows.`);
+    lines.push("");
+    for (const t of system.tokenContrast) {
+      lines.push(`- \`${t.text}\` (${t.textValue}) on \`${t.surface}\` (${t.surfaceValue}): ${t.ratio.toFixed(2)}:1, ${t.fails === "all" ? "fails for any text" : "large text only"}${t.seenOn.length ? `; measured on ${t.seenOn.slice(0, 4).join(", ")}` : ""}.`);
+    }
+    lines.push("");
+  }
   lines.push("## Components");
   for (const kind of KIND_ORDER) {
     const vs = system.variants.filter((v) => v.kind === kind);

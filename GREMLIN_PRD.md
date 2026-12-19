@@ -722,6 +722,14 @@ A run produces a finite trace s₀ —a₁→ s₁ —a₂→ … —aₙ→ s�
 | `eventually` | □(aᵢ → ◇≤t post) | After a matching action, the engine re-snapshots up to the deadline (at 250 ms intervals, no new actions); `post` must become true at least once |
 | `persists` | □(aᵢ → post(reload(sᵢ))) | After a matching action, the engine performs one reload as its next step and checks `post` with `old` bound to the state before the action. Scheduled at most once per property per run |
 
+(19 Dec) An `invariant` may carry `pre` as its condition, □(pre → P): it is checked only in
+states where `pre` holds, read from the same state. The model is told to give a claim about a
+full list a condition on the search box or filter that narrows it. Independently, an
+invariant that reads a list is not judged while a search or filter field on the screen has
+text, unless the claim itself reads that field: the list is meant to shrink then (two false
+findings on the Voice-router docs site, "the sidebar lists the current page"). An empty text
+field reads as empty, never as its label.
+
 A property's statistics (checked, held, violated, unknown) are kept and shown in the Studio. A property that has never been checked with a defined result is reported as **vacuous** at the end of the run, so a reader can see which claims the run never exercised.
 
 ### 10A.5 Where properties come from
@@ -904,6 +912,11 @@ Every verdict is appended to `.gremlin/evals/verdicts.jsonl` with the finding's 
 
 (v2) `gremlin eval` reports two sets separately: the detector set B01–B14 and the held-out functional set F01–F12 (§17.2), across both demo apps. The default run has the model on; `gremlin eval --brain off` runs the same eval code-only (eval is the only command allowed to run without a model), and the pair gives functional recall for both and the difference. It also runs each app with its bugs off and reports confirmed property findings there (which should be zero) and the share of properties retired as wrong.
 
+(19 Dec) `gremlin eval --repeat n` (1–10) runs the same eval n times in a row, each against a
+freshly started app, and reports per run and overall the worst, median and best score per set,
+the bugs credited in fewer than n runs (`B01 2/3`), and false alarms on the clean app. The
+summary is written to `.gremlin/evals/`. The README quotes the range, not the best run.
+
 A functional bug counts as found when a confirmed finding of category `functional` has a failing step on the bug's route and a property claim that matches the bug's `match` terms in the manifest. The match terms live only in the manifest and in `packages/engine/src/eval.ts`, never in the tester or its prompts.
 
 ---
@@ -936,7 +949,7 @@ gremlin init [--global]          Add Gremlin to OpenCode as an MCP server (never
   --no-design                    skip the design questions
 gremlin report <runId> [--open]  Export the static HTML report
 gremlin replay <findingId>       Re-run a finding's reproduction script
-gremlin eval                     Run against the demo app and score against planted bugs
+gremlin eval [--repeat n]        Run against the demo app and score against planted bugs
 gremlin doctor                   Check Node, the browser install, the Brain connection and budgets
 gremlin mcp                      Start the MCP server on stdio
 ```
@@ -1074,6 +1087,12 @@ apart, clipped or spilling text, low contrast, broken or stretched images.
 2. **Compare** with the project's design reference when there is one (fonts, colours,
    spacing and radii read from the token files `init` asked for), otherwise with what the
    screen itself mostly uses. Departures are raised only against a clear majority.
+   (19 Dec) With no reference set, the project's own token stylesheet is used: a CSS file
+   under the usual source folders with six or more variables on `:root` (the run says which
+   file). Token names are kept, `var()` aliases resolved. A contrast fact whose text colour
+   (as the CSS sets it) is a token is named by its pair, "`--text-light` on `--surface`",
+   and an off-palette colour by its nearest token within ΔE 12. Departures from tokens Gremlin
+   found itself rank low, as page departures do: nobody chose them as the reference.
 3. **Review** (`packages/brain`, task `design-review`, its own 8% share of the call budget).
    The model sees the screenshot, the facts, the reference and its pictures. Guardrail: an
    issue must cite fact ids; ids that do not exist are dropped, and an issue left with none is
@@ -1082,6 +1101,15 @@ apart, clipped or spilling text, low contrast, broken or stretched images.
    answer each fact stands as its own issue.
 4. **Viewports.** Optionally again at 390×844; the same facts at both sizes are one issue.
 5. **Evidence.** An outlined, labelled crop of the cited elements, and the screenshot.
+6. **Repeatable (19 Dec).** Severity comes from code, from the fact kinds (contrast under
+   two-thirds of the need, offscreen and broken images high; contrast, clipped or spilling
+   text, stretched images, fallback fonts and departures from chosen tokens medium; the rest
+   low); the model words an issue, code ranks it. Each fact belongs to one issue. The same
+   measurements on another page or viewport join the issue already holding them (its
+   `pages` grow) and are not asked about again; a failing token pair is one issue however many
+   elements and pages show it. A high fact the model leaves uncited stands as its own issue.
+   A screen with no text and no facts is not reviewed. Review pages are picked without visit
+   counts: the start page, then the first page of each planned feature, then by depth and path.
 
 Design issues (`DS-001`…) live in `design.json` in the run folder, the Studio's Design tab and
 the report's Design section, apart from findings. In agent sessions the agent calls
@@ -1118,6 +1146,12 @@ reliable when code measures and the model answers a narrow, located question).
    counts in `$extensions.gremlin`), component variants with pages and crops, drift issues
    and candidates. A `DESIGN.md` is generated from it: tokens, each component's variants
    ("Button: primary, secondary"), and do's and don'ts that point at the drift crops.
+   (19 Dec) **Token contrast.** With named tokens, code pairs every text token (text, ink,
+   foreground, muted, …) with every surface token (bg, surface, card, …), and a
+   `X-foreground` token only with its own `X`, as shadcn pairs them; pairs under WCAG AA are
+   listed worst first with the pages a design issue measured them on. A token pair fixed once
+   fixes every screen that uses it. Shown in DESIGN.md, the `design.system` event and the
+   Studio's Design tab.
 5. **Accept.** `gremlin_design_system` with `accept` writes `gremlin.design.json` and
    `DESIGN.md` to the project. When `gremlin.design.json` exists it is part of the design
    reference: its tokens are the reference tokens, and its variants are established from the

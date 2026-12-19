@@ -1839,3 +1839,63 @@ missed because exploration opened only the first product's dialog in its 54 s, u
 these changes: the Aurora Lamp is the third of 13 cards). Design set D keyed: 6 / 6 measured,
 6 / 6 judged drift, 0 unplanted. Still open on the docs site: two model-written properties
 ("the sidebar lists the current page") that a search filter breaks.
+
+## 19 Dec 2026: the project's tokens by name, claim conditions, repeated evals (agreed with Danish)
+
+Proposed after the design-review pass above as G, I and H; Danish approved all three ("proceed
+with all").
+
+- **G: the project's own tokens, by name.** With no design reference set, a run now uses the
+  project's token stylesheet (a CSS file under the usual source folders with six or more
+  variables on `:root`) and says so in the log. Token names are kept and `var()` aliases
+  resolved. A contrast fact is named by its token pair when the text colour as the CSS sets it
+  is a token (`--text-light on --surface`); the screen-read colour is not used for this, since
+  anti-aliased small text drifts ΔE 6–10 from its token. The surface comes from the screen. A
+  failing pair is one issue across elements and pages ("fix the token once"). When the pair as
+  set passes, the text is faded by opacity: the message says so and no token is blamed.
+  Off-palette colours get their nearest token within ΔE 12. Departures from tokens Gremlin
+  found itself rank low, since nobody chose them as the reference. **Token contrast**: code
+  pairs text tokens with surface tokens (a `X-foreground` only with its own `X`, as shadcn
+  names them) and lists pairs under AA, worst first, with the pages a design issue measured
+  them on, in DESIGN.md, the `design.system` event, the Studio's Design tab and
+  `gremlin_design_system`. The learned system is now written after the page reviews so the
+  pairs can name pages.
+- **I: conditions on page claims.** An invariant may carry `pre`, checked in the same state:
+  □(pre → P). The model is told to give claims about a full list a condition on the search
+  box or filter that narrows it. Independently, an invariant that reads a list is not judged
+  while a search or filter field has text, unless the claim reads that field itself. An empty
+  text field now reads as empty; it read as its label before ("Search documentation"), so a
+  condition "the search box is empty" could never hold. Spec prompts are at version 2.
+- **H: `gremlin eval --repeat n`.** The same eval n times (1–10), each against a freshly
+  started app; worst, median and best per set, the bugs credited in fewer than n runs, false
+  alarms on the clean app; a summary in `.gremlin/evals/`. One run's recall can be luck.
+
+What the first `--repeat 3` showed (19 Dec, `09-45-37`, `09-50-34`, `09-55-29`): 11, 13 and 10
+of 14 (median 11). Two causes, neither new today, both fixed:
+
+- **B11 found every run, never reproduced (0/3 each time).** The repro chain replayed earlier
+  fills made on the offending screen, assuming a fill leaves the screen as it is. "Fill Search
+  with lamp" did not: it filtered the catalog to one card (another screen), and the replay then
+  looked for the 13th "View details". Only fills and selects that left the screen unchanged
+  are replayed now.
+- **The chaos window was spent by one tactic.** Back after a navigation (first since 18 Dec, so
+  B09 is not cut) replayed two state-building trails, 14 of chaos's 31 s; invalid forms (B07)
+  and hostile numbers (B02, a quantity of 0) then ran out of time in two runs. The first
+  navigation still always runs; a second only within the tactic's fair share of the time left.
+
+Results after the fixes: buggy-shop `--repeat 3` gave 14, 11 and 12 of 14 (`10-08-42`,
+`10-13-46`, `10-18-43`; worst / median / best 11 / 12 / 14; B11 3/3). `10-13-46` explored for
+54 s without reaching `/checkout`, so its plan had no checkout scenario and the three order
+bugs were never tried; in `10-18-43` the quantity check was cut 2 s short at the end of chaos.
+Design set D: 6 / 6 measured, 6 / 6 judged, 0 unplanted (`10-30-56`; a run at the same time
+as a docs run reached only 68 steps and missed the two drifts on `/checkout`, so it is not
+counted). Docs site (`10-24-49`): faded text is no longer named by its passing tokens, no
+sidebar findings, and one new confirmed property finding that looks real: after the
+Multilingual preset the playground sends `"language": "auto"` while its Language dropdown
+still shows English.
+
+- **Text fields read as what is typed in them.** A textarea's value is a child text line in
+  the snapshot, not inline; the `value` read missed it before, and the empty-field change
+  above made `text` miss it too (adjudication caught two properties on buggy-shop's chat
+  reading `""`). Both reads now take the inline value or the child text lines, never the
+  label or placeholder.

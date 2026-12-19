@@ -186,6 +186,13 @@ export function select(from: AriaNode[], steps: SelectStep[]): AriaNode[] {
   return current;
 }
 
+const TEXT_FIELDS = new Set(["textbox", "searchbox", "spinbutton"]);
+
+/** What is typed in a text field: its inline value, or a textarea's child text lines. */
+export function fieldValue(n: AriaNode): string {
+  return (n.text || n.children.filter((c) => c.role === "text").map((c) => c.text || c.name).join("\n")).trim();
+}
+
 function readNode(node: AriaNode, read: ProbeRead): Scalar | null {
   const targets = read.select ? select([node], read.select) : [node];
   const target = targets[0];
@@ -199,7 +206,9 @@ function readNode(node: AriaNode, read: ProbeRead): Scalar | null {
       break;
     case "text":
     case "value":
-      raw = target.text || (read.from === "text" ? nodeText(target) : "");
+      // A text field reads as what is typed in it: inline for an input, as child text lines for a
+      // textarea; never its label or placeholder, so an empty field reads as empty.
+      raw = TEXT_FIELDS.has(target.role) ? fieldValue(target) : target.text || (read.from === "text" ? nodeText(target) : "");
       break;
     case "attr": {
       const a = read.attr ? target.attrs[read.attr] : undefined;
@@ -552,6 +561,16 @@ export function checkProperty(property: CheckableProperty, input: CheckInput): C
   if (property.kind === "invariant") {
     if (!pathMatches(property.scopePath, input.path)) return { applies: false, result: "unknown", values: [] };
     if (!sameKindOfScreen(property, input.path, after)) return { applies: false, result: "unknown", values: [] };
+    // "pre" on an invariant is its condition ("when the search box is empty"): checked in the
+    // same state, and the claim does not apply where it is not met (decision, 19 Dec 2026).
+    if (property.pre) {
+      const pre = evaluatePred(property.pre, { probes, after });
+      if (pre.result !== true) return { applies: false, result: "unknown", values: pre.values };
+    }
+    // A claim about what a list shows, written without the search box in mind, is not judged
+    // while something is typed in a search or filter: the list is meant to shrink then (seen on
+    // Voice-router: "the sidebar lists the current page", false after typing in its filter).
+    if (readsList(property) && !readsSearch(property) && activeSearch(after)) return { applies: false, result: "unknown", values: [] };
     return { applies: true, ...evaluatePred(property.post, { probes, after }) };
   }
   if (!pathMatches(property.scopePath, input.path)) return { applies: false, result: "unknown", values: [] };
@@ -564,6 +583,27 @@ export function checkProperty(property: CheckableProperty, input: CheckInput): C
     if (pre.result !== true) return { applies: false, result: "unknown", values: pre.values };
   }
   return { applies: true, ...evaluatePred(property.post, { probes, after, before, target: input.target }) };
+}
+
+const SEARCHY = /search|filter|find/i;
+
+/** A text search or filter on the screen with something typed in it, if there is one. */
+export function activeSearch(root: AriaNode): AriaNode | null {
+  for (const n of descendants(root)) {
+    const searchy = n.role === "searchbox" || ((n.role === "textbox" || n.role === "combobox") && SEARCHY.test(n.name));
+    if (searchy && fieldValue(n)) return n;
+  }
+  return null;
+}
+
+/** Whether any probe the property reads selects a search or filter field. */
+function readsSearch(property: CheckableProperty): boolean {
+  return property.probes.some((p) => p.select.some((s) => s.role === "searchbox" || SEARCHY.test(s.name ?? "") || SEARCHY.test(s.nameMatches ?? "")));
+}
+
+/** Whether the property reads a list (a probe with many matches). */
+function readsList(property: CheckableProperty): boolean {
+  return property.probes.some((p) => p.many);
 }
 
 /**

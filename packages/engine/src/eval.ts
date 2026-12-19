@@ -236,3 +236,75 @@ export function formatDesignEval(rows: DesignEvalRow[], unexpected: DriftEntry[]
   for (const d of unexpected) lines.push(`  ${d.status.padEnd(7)} ${d.kind.padEnd(7)} ${d.pages.join(", ").padEnd(18)} "${d.text.slice(0, 30)}" ${d.diffs.join("; ").slice(0, 80)}`);
   return lines.join("\n");
 }
+
+/** One scored set in one eval run: the planted bugs it had and the ones credited (decision, 19 Dec 2026). */
+export interface RepeatSet {
+  /** "detector (b)", "functional", "design drift (d)", or "false alarms" on the clean app (total 0) */
+  name: string;
+  total: number;
+  hits: string[];
+}
+
+export interface RepeatRun {
+  sets: RepeatSet[];
+  durationMs: number;
+  modelCalls: number;
+  folder: string;
+}
+
+export interface RepeatSummary {
+  name: string;
+  total: number;
+  scores: number[];
+  worst: number;
+  median: number;
+  best: number;
+  /** Times each planted bug was credited, out of the number of runs */
+  perId: { id: string; hits: number }[];
+}
+
+/**
+ * Worst, median and best over repeated eval runs, and how often each bug was credited: one
+ * run's recall can be luck; the spread says what to expect. On the clean app the score is the
+ * number of false alarms, so "worst" is the highest.
+ */
+export function summarizeRepeats(runs: RepeatRun[], ids: Record<string, string[]> = {}): RepeatSummary[] {
+  const names = [...new Set(runs.flatMap((r) => r.sets.map((s) => s.name)))];
+  return names.map((name) => {
+    const sets = runs.map((r) => r.sets.find((s) => s.name === name)).filter((s): s is RepeatSet => Boolean(s));
+    const scores = sets.map((s) => s.hits.length);
+    const sorted = [...scores].sort((a, b) => a - b);
+    const mid = sorted.length / 2;
+    const median = sorted.length % 2 ? sorted[Math.floor(mid)]! : (sorted[mid - 1]! + sorted[mid]!) / 2;
+    const total = sets[0]?.total ?? 0;
+    const lowerIsBetter = total === 0;
+    const all = [...new Set([...(ids[name] ?? []), ...sets.flatMap((s) => s.hits)])];
+    return {
+      name,
+      total,
+      scores,
+      worst: lowerIsBetter ? sorted[sorted.length - 1]! : sorted[0]!,
+      median,
+      best: lowerIsBetter ? sorted[0]! : sorted[sorted.length - 1]!,
+      perId: all.map((id) => ({ id, hits: sets.filter((s) => s.hits.includes(id)).length })),
+    };
+  });
+}
+
+export function formatRepeats(runs: RepeatRun[], summary: RepeatSummary[]): string {
+  const n = runs.length;
+  const out = [`\nRepeated eval: ${n} runs`];
+  runs.forEach((r, i) => {
+    const sets = r.sets.map((s) => (s.total ? `${s.name} ${s.hits.length}/${s.total}` : `${s.name} ${s.hits.length}`)).join(", ");
+    out.push(`  run ${i + 1}: ${sets}; ${(r.durationMs / 60000).toFixed(1)} min, ${r.modelCalls} model calls  ${r.folder}`);
+  });
+  for (const s of summary) {
+    const of = s.total ? `/${s.total}` : "";
+    out.push(`\n${s.name}: worst ${s.worst}${of}, median ${s.median}${of}, best ${s.best}${of}`);
+    if (s.total) {
+      const missed = s.perId.filter((p) => p.hits < n);
+      out.push(missed.length ? `  credited in fewer than ${n} runs: ${missed.map((p) => `${p.id} ${p.hits}/${n}`).join(", ")}` : `  every bug credited in all ${n} runs`);
+    }
+  }
+  return out.join("\n");
+}

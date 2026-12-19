@@ -32,7 +32,7 @@ Pred = {"op":"eq"|"ne"|"lt"|"le"|"gt"|"ge","args":[Expr,Expr],"tol":0.01}
      | {"op":"all"|"any","list":ListExpr,"cmp":"eq"|"ne"|"lt"|"le"|"gt"|"ge"|"includes"|"within","value":Expr}   ("includes": element contains value; "within": element is contained in value)
      | {"op":"sorted","list":ListExpr,"order":"asc"|"desc"} | {"op":"and"|"or","args":[Pred,...]} | {"op":"not","args":[Pred]} | {"op":"implies","args":[Pred,Pred]}
 Property = {"claim":"one plain sentence","kind":"invariant"|"contract"|"persists"|"eventually","trigger":{"actionLabel":"Click \\"Save\\""},"pre":Pred,"post":Pred}
-  invariant: true in every state of this screen (same URL path). No trigger, no old().
+  invariant: true in every state of this screen (same URL path). No trigger, no old(). "pre" (optional) is its condition: the claim is checked only in states where "pre" holds.
   contract: after the trigger action on this screen, "post" holds; old() reads the state before the action; "pre" (optional) must hold before it.
   persists: like a contract, but "post" is checked after the page is reloaded: use it for changes that must be saved.
   eventually: like a contract, but "post" only has to become true within a few seconds.
@@ -112,7 +112,7 @@ export function specSurfaceTask(input: SpecSurfaceInput): BrainTask<SpecSurfaceO
   return {
     name: "spec-surface",
     phase: "spec",
-    promptVersion: 1,
+    promptVersion: 2,
     // Reasoning models spend 2-3k tokens thinking before a 1-2k answer (docs/spikes.md).
     maxTokens: 6000,
     system:
@@ -135,7 +135,8 @@ ${input.known?.length ? `Claims already written for this screen (do not repeat t
 - Prefer claims about numbers, totals, counts, membership, filtering, ordering and the effect of each action that adds, removes, edits, filters, sorts or changes a quantity. Write a contract for each such control.
 - Use "persists" for changes the app should save, so they survive a reload.
 - Do not write claims about styling, wording, or whether an element exists.
-- Each claim must be true for every correct state of this screen, not just the one shown (for example, say "the count equals the number of rows", not "there are 4 rows").${/:\w+/.test(input.path) ? `\n- The path ${input.path} is a page type with many instances (one per item): every claim must hold on all of them, so never mention this item's name, price or other values as constants.` : ""}
+- Each claim must be true for every correct state of this screen, not just the one shown (for example, say "the count equals the number of rows", not "there are 4 rows").
+- When a search box, filter or tab on the screen narrows or changes what a list shows, a claim about the full list holds only while it is clear: read that control in a probe ({"name":"searchText","select":[{"role":"searchbox"}],"read":{"from":"value"}}) and put the condition in "pre" ({"op":"eq","args":[{"read":"searchText"},{"const":""}]}).${/:\w+/.test(input.path) ? `\n- The path ${input.path} is a page type with many instances (one per item): every claim must hold on all of them, so never mention this item's name, price or other values as constants.` : ""}
 - Use tol 0.01 when comparing money.
 - If nothing on the screen can be checked, return {"probes":[],"properties":[]}.${repair}
 
@@ -218,7 +219,7 @@ export function declaredClaimsTask(input: DeclaredClaimsInput): BrainTask<Declar
   return {
     name: "declared-claims",
     phase: "spec",
-    promptVersion: 1,
+    promptVersion: 2,
     maxTokens: 6000,
     system:
       "You turn a developer's own claims about their web app into checkable properties. The claims are the specification: do not judge whether they are true, and do not add claims of your own. For each claim, either express it exactly in the property language using values on this screen, or say this screen is not where it can be checked. Code evaluates what you write after every action a tester takes. Output JSON only.",

@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import type { DesignFacts, Target } from "@gremlin/core";
+import type { DesignFacts, DesignReference, Target } from "@gremlin/core";
 import type { Brain, BrainTask, BrainResult } from "@gremlin/brain";
 import { loadDesignReference, suggestTokenFiles, toHex, writeDesignConfig } from "./design-reference.js";
 import { DesignLog, factSeverity, pickReviewPages, reviewDesign, severityOf } from "./design-review.js";
@@ -49,6 +49,33 @@ describe("design reference", () => {
     const ref = loadDesignReference(dir)!;
     expect(ref.radii).toEqual([0, 4]);
     expect(ref.spacing).toEqual([8]);
+  });
+
+  it("uses the project's own token stylesheet when none is set, with token names and aliases resolved", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gremlin-design-"));
+    fs.mkdirSync(path.join(dir, "src"));
+    fs.writeFileSync(
+      path.join(dir, "src", "styles.css"),
+      `:root{--bg:#ECE8DD;--surface:#FFFFFF;--text-main:#0A0A0A;--text-light:#9A988E;--border:var(--text-main);--font-body:'Inter',system-ui;--radius:0px}\n.dark{--bg:#111111}`,
+    );
+    // A plain stylesheet with colours but no token block is not a token file.
+    fs.writeFileSync(path.join(dir, "src", "index.css"), `body{color:#333333;background:#fafafa}`);
+    expect(loadDesignReference(dir)).toBeNull();
+    const ref = loadDesignReference(dir, { auto: true })!;
+    expect(ref.auto).toBe(true);
+    expect(ref.sources).toEqual(["src/styles.css"]);
+    expect(ref.colors).not.toContain("#333333");
+    expect(ref.named).toEqual(expect.arrayContaining([
+      { name: "--bg", value: "#ece8dd", kind: "color" },
+      { name: "--border", value: "#0a0a0a", kind: "color" },
+      { name: "--font-body", value: "inter", kind: "font" },
+      { name: "--radius", value: "0px", kind: "radius" },
+    ]));
+    // The first declaration wins: :root, not the dark-mode override.
+    expect(ref.named!.filter((t) => t.name === "--bg")).toHaveLength(1);
+    // Chosen tokens win over found ones.
+    writeDesignConfig(dir, { notes: "8px grid" });
+    expect(loadDesignReference(dir, { auto: true })!.auto).toBeUndefined();
   });
 
   it("converts colour notations", () => {
@@ -118,7 +145,7 @@ describe("design review across pages (19 Dec)", () => {
     system: { fonts: fonts ? [{ family: "Inter", rendered: "Inter", count: 40 }] : [], sizes: [], colors: [], radii: [], spacingGrid: 8 },
     facts,
   });
-  const setup = (pages: DesignFacts[], answers: unknown[]) => {
+  const setup = (pages: DesignFacts[], answers: unknown[], reference: DesignReference | null = null) => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gremlin-pages-"));
     const queue = [...pages];
     const target = {
@@ -134,7 +161,7 @@ describe("design review across pages (19 Dec)", () => {
       },
     } as unknown as Brain;
     const log = new DesignLog(dir);
-    const review = () => reviewDesign({ target, brain, log, storeRoot: dir, reference: null, emit: () => {} });
+    const review = () => reviewDesign({ target, brain, log, storeRoot: dir, reference, emit: () => {} });
     return { log, asked, review };
   };
 
@@ -189,6 +216,27 @@ describe("design review across pages (19 Dec)", () => {
     );
     await review();
     expect(log.issues.map((i) => [i.title, i.facts.map((f) => f.id)])).toEqual([["Muted text fails contrast", ["F1", "F2"]]]);
+  });
+
+  it("makes one issue of a failing token pair across elements and pages, and names it", async () => {
+    const { log, asked, review } = setup(
+      [
+        page("http://app.test/", [fact("F1", { css: { fg: "#9a988e", bg: "#ffffff" } })]),
+        page("http://app.test/docs", [fact("F1", { selector: "aside strong", value: "2.41:1", message: "#9f9da4 text on #ffffff has contrast 2.41:1; it needs 4.5:1", css: { fg: "#9a988e", bg: "#ffffff" } })]),
+      ],
+      [{ issues: [{ title: "Muted labels fail contrast", factIds: ["F1"] }], intentional: [], opinions: [] }],
+      { sources: ["src/styles.css"], fonts: [], colors: [], spacing: [], radii: [], images: [], notes: "", auto: true,
+        named: [{ name: "--surface", value: "#ffffff", kind: "color" }, { name: "--text-light", value: "#9a988e", kind: "color" }] },
+    );
+    await review();
+    await review();
+    expect(asked).toHaveLength(1);
+    const [issue] = log.issues;
+    expect(log.issues).toHaveLength(1);
+    expect(issue!.token).toBe("--text-light on --surface");
+    expect(issue!.pages).toEqual(["/", "/docs"]);
+    expect(issue!.facts.map((f) => f.selector)).toEqual(["div.brand > span", "aside strong"]);
+    expect(issue!.severity).toBe("high");
   });
 
   it("does not review a screen that drew nothing", async () => {

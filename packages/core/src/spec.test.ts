@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { parseAriaSnapshot, nodeText } from "./aria.js";
 import { predSchema, propertyDraftSchema } from "./spec-schema.js";
 import {
+  activeSearch,
   checkProperty,
   compare,
   evaluatePred,
@@ -178,6 +179,62 @@ describe("properties", () => {
     const inv = { ...base, kind: "invariant" as const, post: subtotalRule };
     expect(checkProperty(inv, { after: bad, path: "/invoice" })).toMatchObject({ applies: true, result: false });
     expect(checkProperty(inv, { after: bad, path: "/elsewhere" }).applies).toBe(false);
+  });
+
+  // A docs sidebar with a filter box (the Voice-router case, 19 Dec): "the sidebar lists the
+  // current page" is false once a search narrows the list, and that is not a bug.
+  const docs = (typed: string, links: string[]) =>
+    parseAriaSnapshot(
+      [
+        "- complementary:",
+        `  - searchbox "Search documentation"${typed ? `: ${typed}` : ""}`,
+        "  - navigation:",
+        ...links.map((l) => `    - link "${l}"`),
+        "- main:",
+        '  - heading "Go" [level=1]',
+      ].join("\n"),
+    );
+  const sidebar: Probe = { name: "sidebar", select: [{ role: "navigation" }, { role: "link" }], many: true, read: { from: "name" } };
+  const current: Probe = { name: "current", select: [{ role: "heading", nth: 0 }], read: { from: "name" } };
+  const search: Probe = { name: "searchText", select: [{ role: "searchbox" }], read: { from: "value" } };
+  const listsCurrent: Pred = { op: "contains", args: [{ read: "sidebar" }, { read: "current" }] };
+
+  it("do not judge a claim about a list while a search narrows it", () => {
+    const inv = { scopePath: "/sdk/go", kind: "invariant" as const, probes: [sidebar, current], post: listsCurrent };
+    expect(checkProperty(inv, { after: docs("", ["Overview", "Go"]), path: "/sdk/go" })).toMatchObject({ applies: true, result: true });
+    expect(checkProperty(inv, { after: docs("", ["Overview"]), path: "/sdk/go" })).toMatchObject({ applies: true, result: false });
+    expect(checkProperty(inv, { after: docs("Scaffold", ["Next.js"]), path: "/sdk/go" }).applies).toBe(false);
+    expect(activeSearch(docs("Scaffold", []))?.name).toBe("Search documentation");
+    expect(activeSearch(docs("", []))).toBeNull();
+  });
+
+  it("check an invariant only where its condition holds, and judge one that reads the search box", () => {
+    const empty: Pred = { op: "eq", args: [{ read: "searchText" }, { const: "" }] };
+    const inv = { scopePath: "/sdk/go", kind: "invariant" as const, probes: [sidebar, current, search], pre: empty, post: listsCurrent };
+    expect(checkProperty(inv, { after: docs("", ["Overview"]), path: "/sdk/go" })).toMatchObject({ applies: true, result: false });
+    expect(checkProperty(inv, { after: docs("Scaffold", ["Next.js"]), path: "/sdk/go" }).applies).toBe(false);
+    // A claim about the search results themselves reads the box, so it is judged while searching.
+    const matches: Pred = { op: "all", list: { read: "sidebar" }, cmp: "includes", value: { read: "searchText" } };
+    const results = { scopePath: "/sdk/go", kind: "invariant" as const, probes: [sidebar, search], post: matches };
+    expect(checkProperty(results, { after: docs("Next", ["Next.js", "Express"]), path: "/sdk/go" })).toMatchObject({ applies: true, result: false });
+  });
+
+  it("read a text field as what is typed in it: inline, as a textarea's child text, never its label", () => {
+    // How the snapshot draws them (buggy-shop's chat, 19 Dec): a textarea's value is a child line.
+    const form = parseAriaSnapshot(
+      [
+        '- textbox "Message":',
+        "  - /placeholder: Ask about an order",
+        "  - text: Do you ship to Canada?",
+        '- textbox "Email": ada@example.com',
+        '- textbox "Name"',
+      ].join("\n"),
+    );
+    const read = (name: string, from: "text" | "value") => resolveProbe(form, { name: "v", select: [{ role: "textbox", name }], read: { from } });
+    expect(read("Message", "value")).toBe("Do you ship to Canada?");
+    expect(read("Message", "text")).toBe("Do you ship to Canada?");
+    expect(read("Email", "value")).toBe("ada@example.com");
+    expect(read("Name", "text")).toBe("");
   });
 
   it("check contracts with old() values, the trigger and the precondition", () => {

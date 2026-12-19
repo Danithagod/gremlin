@@ -21,14 +21,19 @@ import path from "node:path";
 import type { DesignFact, DesignFacts, DesignIssue, DesignReference, Target } from "@gremlin/core";
 import { designReviewTask, type Brain } from "@gremlin/brain";
 import { featureMatches, type PlanFeature } from "./plan.js";
+import { nameFacts } from "./tokens.js";
 
 export const PHONE = { width: 390, height: 844 };
 
 type Severity = DesignIssue["severity"];
 const RANK: Record<Severity, number> = { low: 0, medium: 1, high: 2 };
 
-/** A measurement's identity across pages and sizes: the same element, measured the same way. */
-export function factKey(f: Pick<DesignFact, "kind" | "selector" | "value">): string {
+/**
+ * A measurement's identity across pages and sizes: the same element, measured the same way.
+ * Contrast that fails on one token pair is one problem wherever it shows (fix the token once).
+ */
+export function factKey(f: Pick<DesignFact, "kind" | "selector" | "value" | "token">): string {
+  if (f.kind === "contrast" && f.token) return `contrast|${f.token}`;
   return `${f.kind}|${f.selector}|${f.value}`;
 }
 
@@ -41,7 +46,7 @@ function firstNumber(s: string): number {
  * How serious one measurement is, from its numbers alone, so the same facts rank the same in
  * every run: the model words an issue, code ranks it.
  */
-export function factSeverity(f: DesignFact): Severity {
+export function factSeverity(f: DesignFact, autoTokens = false): Severity {
   switch (f.kind) {
     case "contrast": {
       // Under two thirds of what WCAG asks (under 3:1 for body text) is unreadable to many people.
@@ -62,18 +67,36 @@ export function factSeverity(f: DesignFact): Severity {
     case "font-outlier":
     case "color-outlier":
     case "radius-outlier":
-      // Against the project's own tokens it is a departure from the declared system.
-      return f.basis === "tokens" ? "medium" : "low";
+      // Against tokens the project chose it is a departure from the declared system; against
+      // token files Gremlin found by itself, the file may not be the whole system.
+      return f.basis === "tokens" && !autoTokens ? "medium" : "low";
     default:
       return "low";
   }
 }
 
 /** An issue is as serious as its most serious measurement. */
-export function severityOf(facts: DesignFact[]): Severity {
+export function severityOf(facts: DesignFact[], autoTokens = false): Severity {
   let best: Severity = "low";
-  for (const f of facts) if (RANK[factSeverity(f)] > RANK[best]) best = factSeverity(f);
+  for (const f of facts) if (RANK[factSeverity(f, autoTokens)] > RANK[best]) best = factSeverity(f, autoTokens);
   return best;
+}
+
+/** Pages where a measured issue showed this text token on this surface token. */
+export function pagesOfTokenPair(issues: DesignIssue[], text: string, surface: string): string[] {
+  const pages = new Set<string>();
+  for (const i of issues) {
+    const m = /^(.+) on (.+)$/.exec(i.token ?? "");
+    if (!m || !m[1]!.split(" / ").includes(text) || !m[2]!.split(" / ").includes(surface)) continue;
+    for (const p of i.pages ?? [pathOf(i.url)]) pages.add(p);
+  }
+  return [...pages];
+}
+
+/** The token every measurement in an issue shares, if they share one. */
+function sharedToken(facts: DesignFact[]): string | undefined {
+  const t = facts[0]?.token;
+  return t && facts.every((f) => f.token === t) ? t : undefined;
 }
 
 export class DesignLog {
@@ -107,6 +130,18 @@ export class DesignLog {
   holding(fact: DesignFact): DesignIssue | undefined {
     const k = factKey(fact);
     return this.issues.find((i) => i.basis === "measured" && i.facts.some((f) => factKey(f) === k));
+  }
+
+  /**
+   * Keep another element of the same problem as evidence (a second label in the failing token
+   * pair, on this page or another): up to six, each listed once.
+   */
+  attach(issue: DesignIssue, fact: DesignFact): void {
+    if (issue.facts.length >= 6 || issue.facts.some((f) => f.selector === fact.selector)) return;
+    const ids = new Set(issue.facts.map((f) => f.id));
+    let id = fact.id;
+    for (let n = 2; ids.has(id); n++) id = `${fact.id}.${n}`;
+    issue.facts.push({ ...fact, id });
   }
 
   /** Note that an issue's measurement was taken again on another page (a URL or a path) or at another size. */
@@ -249,6 +284,8 @@ async function reviewAtCurrentSize(opts: ReviewOptions): Promise<{ url: string; 
     : null;
   const facts: DesignFacts = await target.designFacts!(tokens);
   const vp = `${facts.viewport.width}x${facts.viewport.height}`;
+  const autoTokens = Boolean(reference?.auto);
+  nameFacts(facts.facts, reference?.named);
   if (!facts.facts.length && !facts.system.fonts.length) {
     // No text was drawn and nothing measured: a crash, a blank route, a page still loading.
     // The model would only describe an empty field (seen on Voice-router, 18 Dec).
@@ -263,6 +300,7 @@ async function reviewAtCurrentSize(opts: ReviewOptions): Promise<{ url: string; 
     const held = log.holding(f);
     if (held) {
       log.seenAgain(held, facts.url, vp);
+      log.attach(held, f);
       if (!touched.includes(held)) touched.push(held);
     } else if (!log.isIntended(f)) {
       fresh.push(f);
@@ -303,24 +341,35 @@ async function reviewAtCurrentSize(opts: ReviewOptions): Promise<{ url: string; 
   const raws = [
     ...review.issues,
     ...fresh
-      .filter((f) => !cites.has(f.id) && !settled.has(f.id) && factSeverity(f) === "high")
+      .filter((f) => !cites.has(f.id) && !settled.has(f.id) && factSeverity(f, autoTokens) === "high")
       .map((f) => ({ title: f.message.slice(0, 150), factIds: [f.id], why: `Measured: ${f.value}; it needs ${f.expected}.`, fix: `Use ${f.expected}.` })),
   ];
 
   for (const raw of raws) {
-    // Each measurement belongs to one issue: one the model cites twice stays with the first.
-    const cited = [...new Set(raw.factIds)].map((id) => byId.get(id)).filter((f): f is DesignFact => Boolean(f) && !log.holding(f!));
+    // Each measurement belongs to one issue: one the model cites twice stays with the first,
+    // and another element of a problem already raised (the same failing token pair) joins it.
+    const all = [...new Set(raw.factIds)].map((id) => byId.get(id)).filter((f): f is DesignFact => Boolean(f));
+    const cited: DesignFact[] = [];
+    for (const f of all) {
+      const held = log.holding(f);
+      if (!held) cited.push(f);
+      else if (!touched.includes(held) || held.facts.every((x) => x.selector !== f.selector)) {
+        log.attach(held, f);
+        if (!touched.includes(held)) touched.push(held);
+      }
+    }
     if (!cited.length) continue; // An issue with no real measurement behind it is not an issue.
     const boxes = cited.flatMap((f) => f.boxes).slice(0, 6);
     const issue = log.add({
       title: raw.title,
-      severity: severityOf(cited),
+      severity: severityOf(cited, autoTokens),
       basis: "measured",
       why: raw.why,
       fix: raw.fix,
       url: facts.url,
       viewports: [vp],
       facts: cited,
+      ...(sharedToken(cited) ? { token: sharedToken(cited) } : {}),
       crop: null,
       shot: haveShot ? shotRel : null,
     });

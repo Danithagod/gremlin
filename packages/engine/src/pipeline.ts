@@ -480,10 +480,14 @@ export function reproChain(offendingStep: StepRecord, graph: StateGraph, steps: 
   // trail, or state-dependent findings (e.g. a price filter that only blocks when a value
   // is set) would be verified without the state that produced them.
   const leadIds = new Set(lead.map((e) => e.action!.id));
+  // Only inputs that left the screen as it was: a search that filtered the list led to another
+  // screen, and replaying it puts the offending control out of reach (B11, 19 Dec: "lamp" left
+  // one card, then the replay clicked the 13th "View details").
   const inputs = trail.filter(
     (s) =>
       s.stepId !== offendingStep.stepId &&
       s.surfaceId === offendingStep.surfaceId &&
+      s.afterSurfaceId === offendingStep.surfaceId &&
       (s.action.kind === "fill" || s.action.kind === "select") &&
       !leadIds.has(s.action.id),
   );

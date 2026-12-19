@@ -449,6 +449,7 @@ program
   .option("--bugs <set>", "planted sets to turn on: b (detector set, default), f, on (both), d (design drift, buggy-shop only) or off")
   .option("--app <name>", "demo app: buggy-shop (default), buggy-ledger or market")
   .option("--brain <mode>", "on (default) or off: eval alone may run code-only, to measure what the model adds (§3.3)")
+  .option("--repeat <n>", "run the eval n times in a row (1-10) and report worst, median and best")
   .action(async (opts: Record<string, unknown>) => {
     // Eval is the one command that may run without a model: the model-off number in the
     // README and the video comes from it (decision, 17 Dec 2026). Runs and agent sessions
@@ -457,7 +458,9 @@ program
     if (!["on", "off"].includes(brainMode)) throw new Error("--brain must be on or off");
     if (brainMode === "on") requireModel(opts.llmCalls);
     if (brainMode === "off") console.log("Model off: code-only eval, detectors only (no properties are written).");
-    const { loadBugs, scoreFindings, formatEval, startShop, loadFunctional, scoreFunctional, formatFunctional, loadDesignBugs, scoreDesign, formatDesignEval } = await import("@gremlin/engine");
+    const { loadBugs, scoreFindings, formatEval, startShop, loadFunctional, scoreFunctional, formatFunctional, loadDesignBugs, scoreDesign, formatDesignEval, summarizeRepeats, formatRepeats } = await import("@gremlin/engine");
+    const repeat = Number(opts.repeat ?? 1);
+    if (!Number.isInteger(repeat) || repeat < 1 || repeat > 10) throw new Error("--repeat must be a whole number from 1 to 10");
     const app = String(opts.app ?? "buggy-shop");
     if (!["buggy-shop", "buggy-ledger", "market"].includes(app)) throw new Error("--app must be buggy-shop, buggy-ledger or market");
     // market has a single sealed set: its bug switch takes on or off only.
@@ -470,91 +473,124 @@ program
       .map((m) => m.trim())
       .filter((m): m is ModeName => VALID_MODES.includes(m as ModeName));
     if (!modes.length) throw new Error("Choose supported modes.");
-    const shop = await startShop(4399, bugSet as "b" | "f" | "on" | "off" | "d", app);
-    console.log(`${app} started at ${shop.url} (bugs: ${bugSet})`);
-    try {
-      const config: RunConfig = {
-        url: shop.url,
-        modes,
-        budgets: defaultBudgets({
-          steps: Number(opts.steps ?? 250),
-          timeMs: parseDuration(String(opts.time ?? "5m")),
-          modelCalls: Number(opts.llmCalls ?? 400),
-        }),
-        // The demo app allows "Place order" (PRD 17); this is the one place the safety
-        // default is lifted on purpose, and it is called out in the demo.
-        allowDestructive: true,
-        allowedOrigins: [new URL(shop.url).origin],
-        headed: Boolean(opts.headed),
-        vision: process.env.GREMLIN_VISION !== "off",
-        // Eval scores functional bugs against a known list; design review is measured on its own.
-        designPages: 0,
-        // A claim declared for a planted bug would hand the answer to the run.
-        declaredProperties: false,
-        // Likewise the project's plan and accepted design: the eval plans from scratch.
-        projectFiles: false,
-      };
-      const cwd = process.cwd();
-      const baseDir = defaultBaseDir(cwd);
-      const store = RunStore.newRun(baseDir);
-      fs.mkdirSync(path.join(baseDir, "cache"), { recursive: true });
-      const brain = createBrain({
-        totalCalls: config.budgets.modelCalls,
-        cacheDir: path.join(baseDir, "cache"),
-        env: brainMode === "off" ? { ...process.env, GREMLIN_BRAIN: "off" } : process.env,
-      });
-      const engine = new Engine({
-        config,
-        store,
-        brain,
-        verify: (spec, end) => verifyRepro(spec, 3, end),
-        target: (emit) =>
-          createWebTarget({
-            storeDir: store.root,
-            writeSurface: (id: string, text: string) => store.writeText(path.join("surfaces", `${id}.txt`), text),
-            emit,
+    const runs: import("@gremlin/engine").RepeatRun[] = [];
+    const ids: Record<string, string[]> = {};
+    const cwd = process.cwd();
+    const baseDir = defaultBaseDir(cwd);
+    for (let round = 1; round <= repeat; round++) {
+      if (repeat > 1) console.log(`\n=== Eval run ${round} of ${repeat} ===`);
+      // A fresh app each run, so no run inherits the last one's orders or cart.
+      const shop = await startShop(4399, bugSet as "b" | "f" | "on" | "off" | "d", app);
+      console.log(`${app} started at ${shop.url} (bugs: ${bugSet})`);
+      try {
+        const sets: import("@gremlin/engine").RepeatSet[] = [];
+        const config: RunConfig = {
+          url: shop.url,
+          modes,
+          budgets: defaultBudgets({
+            steps: Number(opts.steps ?? 250),
+            timeMs: parseDuration(String(opts.time ?? "5m")),
+            modelCalls: Number(opts.llmCalls ?? 400),
           }),
-        onEvent: (event) => {
-          if (event.type === "log") console.log(redact(String(event.message)));
-        },
-      });
-      const result = await engine.run();
-      const functional = scoreFunctional(loadFunctional(app), result.findings);
-      if (bugSet === "f" || bugSet === "on") console.log(formatFunctional(app, functional.rows, functional.confirmed));
-      if (bugSet === "off") console.log(`\nClean app: ${functional.confirmed} confirmed property finding(s) (target 0)`);
-      // Design drift (set d), and its false-positive baseline on the clean shop (off).
-      const systemFile = path.join(store.root, "design-system.json");
-      if (app === "buggy-shop" && (bugSet === "d" || bugSet === "off") && fs.existsSync(systemFile)) {
-        const system = JSON.parse(fs.readFileSync(systemFile, "utf8"));
-        const scored = scoreDesign(bugSet === "d" ? loadDesignBugs() : [], system.drift ?? []);
-        console.log(formatDesignEval(scored.rows, scored.unexpected, brainMode === "on"));
+          // The demo app allows "Place order" (PRD 17); this is the one place the safety
+          // default is lifted on purpose, and it is called out in the demo.
+          allowDestructive: true,
+          allowedOrigins: [new URL(shop.url).origin],
+          headed: Boolean(opts.headed),
+          vision: process.env.GREMLIN_VISION !== "off",
+          // Eval scores functional bugs against a known list; design review is measured on its own.
+          designPages: 0,
+          // A claim declared for a planted bug would hand the answer to the run.
+          declaredProperties: false,
+          // Likewise the project's plan and accepted design: the eval plans from scratch.
+          projectFiles: false,
+        };
+        const store = RunStore.newRun(baseDir);
+        fs.mkdirSync(path.join(baseDir, "cache"), { recursive: true });
+        const brain = createBrain({
+          totalCalls: config.budgets.modelCalls,
+          cacheDir: path.join(baseDir, "cache"),
+          env: brainMode === "off" ? { ...process.env, GREMLIN_BRAIN: "off" } : process.env,
+        });
+        const engine = new Engine({
+          config,
+          store,
+          brain,
+          verify: (spec, end) => verifyRepro(spec, 3, end),
+          target: (emit) =>
+            createWebTarget({
+              storeDir: store.root,
+              writeSurface: (id: string, text: string) => store.writeText(path.join("surfaces", `${id}.txt`), text),
+              emit,
+            }),
+          onEvent: (event) => {
+            if (event.type === "log") console.log(redact(String(event.message)));
+          },
+        });
+        const result = await engine.run();
+        const functional = scoreFunctional(loadFunctional(app), result.findings);
+        if (bugSet === "f" || bugSet === "on") {
+          console.log(formatFunctional(app, functional.rows, functional.confirmed));
+          ids.functional = functional.rows.map((r) => r.bug.id);
+          sets.push({ name: "functional", total: functional.rows.length, hits: functional.rows.filter((r) => r.found).map((r) => r.bug.id) });
+        }
+        if (bugSet === "off") {
+          console.log(`\nClean app: ${functional.confirmed} confirmed property finding(s) (target 0)`);
+          sets.push({ name: "false alarms", total: 0, hits: result.findings.filter((f) => f.status === "confirmed").map((f) => f.id) });
+        }
+        // Design drift (set d), and its false-positive baseline on the clean shop (off).
+        const systemFile = path.join(store.root, "design-system.json");
+        if (app === "buggy-shop" && (bugSet === "d" || bugSet === "off") && fs.existsSync(systemFile)) {
+          const system = JSON.parse(fs.readFileSync(systemFile, "utf8"));
+          const scored = scoreDesign(bugSet === "d" ? loadDesignBugs() : [], system.drift ?? []);
+          console.log(formatDesignEval(scored.rows, scored.unexpected, brainMode === "on"));
+          if (bugSet === "d") {
+            ids["design drift (d)"] = scored.rows.map((r) => r.bug.id);
+            sets.push({ name: "design drift (d)", total: scored.rows.length, hits: scored.rows.filter((r) => r.judged).map((r) => r.bug.id) });
+            sets.push({ name: "unplanted drift", total: 0, hits: scored.unexpected.map((d) => `${d.kind} "${d.text}"`) });
+          }
+        }
+        const bugs = app === "buggy-shop" && (bugSet === "b" || bugSet === "on") ? loadBugs() : [];
+        const { rows, unexpected } = scoreFindings(bugs, result.findings);
+        const found = rows.filter((r) => r.found).length;
+        if (bugs.length) {
+          ids["detector (b)"] = bugs.map((b) => b.id);
+          sets.push({ name: "detector (b)", total: bugs.length, hits: rows.filter((r) => r.found).map((r) => r.bug.id) });
+        }
+        if (bugs.length) console.log(
+          formatEval({
+            recall: found / bugs.length,
+            found,
+            total: bugs.length,
+            rows,
+            unexpected,
+            durationMs: result.durationMs,
+            modelCalls: brain.budget().used,
+            steps: result.steps,
+          }),
+        );
+        if (!bugs.length) {
+          console.log(`\nRun: ${(result.durationMs / 60000).toFixed(1)} min, ${result.steps} steps, ${brain.budget().used} model calls\nFindings:`);
+          for (const f of result.findings) console.log(`  ${f.id}  ${f.status.padEnd(14)} ${f.category.padEnd(11)} ${f.title.slice(0, 80)}`);
+        }
+        const stats = precision(reviews(baseDir, new URL(shop.url).origin));
+        console.log(stats.precision == null ? "No binary verdicts yet for this app." :
+          "Reviewed precision: " + Math.round(stats.precision * 100) + "% across " + stats.reviewed + " verdicts");
+        for (const [name, score] of Object.entries(stats.byDetector)) console.log(name, Math.round((score ?? 0)*100) + "%");
+        console.log(`\nRun folder: ${store.root}`);
+        runs.push({ sets, durationMs: result.durationMs, modelCalls: brain.budget().used, folder: store.root });
+      } finally {
+        shop.stop();
       }
-      const bugs = app === "buggy-shop" && (bugSet === "b" || bugSet === "on") ? loadBugs() : [];
-      const { rows, unexpected } = scoreFindings(bugs, result.findings);
-      const found = rows.filter((r) => r.found).length;
-      if (bugs.length) console.log(
-        formatEval({
-          recall: found / bugs.length,
-          found,
-          total: bugs.length,
-          rows,
-          unexpected,
-          durationMs: result.durationMs,
-          modelCalls: brain.budget().used,
-          steps: result.steps,
-        }),
-      );
-      if (!bugs.length) {
-        console.log(`\nRun: ${(result.durationMs / 60000).toFixed(1)} min, ${result.steps} steps, ${brain.budget().used} model calls\nFindings:`);
-        for (const f of result.findings) console.log(`  ${f.id}  ${f.status.padEnd(14)} ${f.category.padEnd(11)} ${f.title.slice(0, 80)}`);
-      }
-      const stats = precision(reviews(baseDir, new URL(shop.url).origin));
-      console.log(stats.precision == null ? "No binary verdicts yet for this app." :
-        "Reviewed precision: " + Math.round(stats.precision * 100) + "% across " + stats.reviewed + " verdicts");
-      for (const [name, score] of Object.entries(stats.byDetector)) console.log(name, Math.round((score ?? 0)*100) + "%");
-      console.log(`\nRun folder: ${store.root}`);
-    } finally {
-      shop.stop();
+    }
+    if (repeat > 1) {
+      const summary = summarizeRepeats(runs, ids);
+      console.log(formatRepeats(runs, summary));
+      const dir = path.join(baseDir, "evals");
+      fs.mkdirSync(dir, { recursive: true });
+      const file = path.join(dir, `${new Date().toISOString().replace(/[:.]/g, "-")}-${app}-${bugSet}-x${repeat}.json`);
+      fs.writeFileSync(file, JSON.stringify({ app, bugs: bugSet, brain: brainMode, modes, repeat, runs, summary }, null, 2));
+      console.log(`\nSummary: ${file}`);
     }
   });
 

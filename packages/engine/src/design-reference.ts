@@ -62,6 +62,27 @@ export function suggestTokenFiles(projectRoot: string): string[] {
   return out.slice(0, 8);
 }
 
+/** How many custom properties a stylesheet declares on :root. */
+function rootVariableCount(text: string): number {
+  return [...text.matchAll(/:root\s*\{([^}]*)\}/g)].reduce((n, m) => n + (m[1]!.match(/--[\w-]+\s*:/g)?.length ?? 0), 0);
+}
+
+/**
+ * Token files to use when the project set none (decision, 19 Dec 2026): what init would
+ * suggest, keeping a stylesheet only when it really declares tokens (six or more variables on
+ * :root), so a plain index.css does not turn every colour in it into a "token".
+ */
+export function autoTokenFiles(projectRoot: string): string[] {
+  return suggestTokenFiles(projectRoot).filter((rel) => {
+    if (!/\.(css|scss)$/i.test(rel)) return true;
+    try {
+      return rootVariableCount(fs.readFileSync(path.join(projectRoot, rel), "utf8").slice(0, 200_000)) >= 6;
+    } catch {
+      return false;
+    }
+  });
+}
+
 /** Stylesheets under the usual source folders with at least six custom properties on :root, most first. */
 function cssWithRootVariables(projectRoot: string): string[] {
   const found: { rel: string; vars: number }[] = [];
@@ -78,8 +99,7 @@ function cssWithRootVariables(projectRoot: string): string[] {
         if (depth < 3 && !e.name.startsWith(".") && !["node_modules", "dist", "build", "out", "coverage"].includes(e.name)) visit(rel, depth + 1);
       } else if (/\.(css|scss)$/i.test(e.name)) {
         try {
-          const text = fs.readFileSync(path.join(projectRoot, rel), "utf8").slice(0, 200_000);
-          const vars = [...text.matchAll(/:root\s*\{([^}]*)\}/g)].reduce((n, m) => n + (m[1]!.match(/--[\w-]+\s*:/g)?.length ?? 0), 0);
+          const vars = rootVariableCount(fs.readFileSync(path.join(projectRoot, rel), "utf8").slice(0, 200_000));
           if (vars >= 6) found.push({ rel, vars });
         } catch {
           /* unreadable: skip */
@@ -91,13 +111,24 @@ function cssWithRootVariables(projectRoot: string): string[] {
   return found.sort((a, b) => b.vars - a.vars || a.rel.localeCompare(b.rel)).map((f) => f.rel);
 }
 
-export function loadDesignReference(projectRoot: string): DesignReference | null {
+/**
+ * The project's design reference. With `auto` and nothing set, the token files the project
+ * evidently has (autoTokenFiles) stand in, marked `auto` so reports can say where they came from.
+ */
+export function loadDesignReference(projectRoot: string, opts: { auto?: boolean } = {}): DesignReference | null {
   const design = readProjectConfig(projectRoot).design ?? {};
   // An accepted learned system (gremlin_design_system accept, PRD §15.6) is a reference too.
   const accepted = path.join(projectRoot, "gremlin.design.json");
   const hasAccepted = fs.existsSync(accepted);
-  if (!hasAccepted && !design.tokens?.length && !design.references?.length && !design.notes) return null;
-  const ref: DesignReference = { sources: [], fonts: [], colors: [], spacing: [], radii: [], images: [], notes: design.notes ?? "" };
+  let files = [...(design.tokens ?? []), ...(design.references ?? [])];
+  let auto = false;
+  if (!hasAccepted && !files.length && !design.notes) {
+    if (!opts.auto) return null;
+    files = autoTokenFiles(projectRoot);
+    if (!files.length) return null;
+    auto = true;
+  }
+  const ref: DesignReference = { sources: [], fonts: [], colors: [], spacing: [], radii: [], images: [], notes: design.notes ?? "", named: [] };
   if (hasAccepted) {
     try {
       const sys = JSON.parse(fs.readFileSync(accepted, "utf8")) as { tokens?: Record<string, Record<string, { $value?: unknown }>> };
@@ -113,7 +144,7 @@ export function loadDesignReference(projectRoot: string): DesignReference | null
       /* unreadable: the configured files still count */
     }
   }
-  for (const rel of [...(design.tokens ?? []), ...(design.references ?? [])]) {
+  for (const rel of files) {
     const file = path.resolve(projectRoot, rel);
     if (!fs.existsSync(file) || !fs.statSync(file).isFile()) continue;
     ref.sources.push(rel);
@@ -132,6 +163,12 @@ export function loadDesignReference(projectRoot: string): DesignReference | null
   ref.colors = unique(ref.colors).slice(0, 80);
   ref.spacing = unique(ref.spacing).sort((a, b) => a - b).slice(0, 40);
   ref.radii = unique(ref.radii).sort((a, b) => a - b).slice(0, 20);
+  const seen = new Set<string>();
+  ref.named = ref.named!.filter((t) => !seen.has(t.name) && seen.add(t.name)).slice(0, 160);
+  if (auto) {
+    if (!ref.colors.length && !ref.fonts.length) return null;
+    ref.auto = true;
+  }
   return ref;
 }
 
@@ -154,18 +191,41 @@ function lengthPx(value: string): number | null {
 
 function readCssLike(text: string, ref: DesignReference): void {
   // CSS custom properties, Tailwind v4 @theme, and `--name: value` lines in a taste canvas.
+  // The first declaration of a name wins (:root before dark-mode overrides); an alias
+  // (`--border: var(--ink)`) takes the value it points at.
+  const raw = new Map<string, string>();
   for (const m of text.matchAll(/--([\w-]+)\s*:\s*([^;}\n]+)/g)) {
     const name = m[1]!.toLowerCase();
-    const value = m[2]!.trim();
+    if (!raw.has(name)) raw.set(name, m[2]!.trim());
+  }
+  const resolve = (value: string, hops = 0): string => {
+    const alias = /^var\(\s*--([\w-]+)\s*(?:,[^)]*)?\)$/.exec(value);
+    if (!alias || hops > 3) return value;
+    const target = raw.get(alias[1]!.toLowerCase());
+    return target === undefined ? value : resolve(target, hops + 1);
+  };
+  for (const [name, rawValue] of raw) {
+    const value = resolve(rawValue);
     const color = toHex(value);
-    if (color) ref.colors.push(color);
-    else if (/font|family|sans|serif|mono/.test(name) && !/size|weight|leading|tracking|feature/.test(name)) ref.fonts.push(...familiesIn(value));
-    else if (/radius|rounded/.test(name)) {
+    if (color) {
+      ref.colors.push(color);
+      ref.named!.push({ name: `--${name}`, value: color, kind: "color" });
+    } else if (/font|family|sans|serif|mono/.test(name) && !/size|weight|leading|tracking|feature/.test(name)) {
+      const families = familiesIn(value);
+      ref.fonts.push(...families);
+      if (families[0]) ref.named!.push({ name: `--${name}`, value: families[0].toLowerCase(), kind: "font" });
+    } else if (/radius|rounded/.test(name)) {
       const px = lengthPx(value);
-      if (px !== null) ref.radii.push(px);
+      if (px !== null) {
+        ref.radii.push(px);
+        ref.named!.push({ name: `--${name}`, value: `${px}px`, kind: "radius" });
+      }
     } else if (/space|spacing|gap|gutter|pad/.test(name)) {
       const px = lengthPx(value);
-      if (px) ref.spacing.push(px);
+      if (px) {
+        ref.spacing.push(px);
+        ref.named!.push({ name: `--${name}`, value: `${px}px`, kind: "spacing" });
+      }
     }
   }
   for (const m of text.matchAll(/font-family\s*:\s*([^;}\n]+)/g)) ref.fonts.push(...familiesIn(m[1]!));
@@ -198,8 +258,11 @@ function readJsonTokens(text: string, ref: DesignReference): void {
     if (typeof node !== "string" && typeof node !== "number") return;
     const value = String(node);
     const color = toHex(value);
-    if (color) ref.colors.push(color);
-    else if (/font|family/.test(key) && !/size|weight/.test(key)) ref.fonts.push(...familiesIn(value));
+    const name = key.replace(/^\./, "").replace(/\.\$value$/, "");
+    if (color) {
+      ref.colors.push(color);
+      ref.named?.push({ name, value: color, kind: "color" });
+    } else if (/font|family/.test(key) && !/size|weight/.test(key)) ref.fonts.push(...familiesIn(value));
     else if (/radius/.test(key)) {
       const px = lengthPx(typeof node === "number" ? `${node}px` : value);
       if (px !== null) ref.radii.push(px);

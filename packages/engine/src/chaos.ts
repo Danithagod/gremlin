@@ -60,6 +60,8 @@ export async function runChaos(opts: ChaosOptions): Promise<ChaosResult> {
     signals.push(...observationSignals);
   };
   const inTime = () => !opts.shouldStop?.() && (!opts.deadlineAt || Date.now() < opts.deadlineAt);
+  /** When a tactic's fair share of the time left ends, with `left` tactics (itself included) still to run. */
+  const shareEnd = (left: number) => (opts.deadlineAt ? Date.now() + (opts.deadlineAt - Date.now()) / left : Number.POSITIVE_INFINITY);
 
   const goto = async (surfaceId: string): Promise<boolean> => {
     if (!inTime()) return false;
@@ -234,8 +236,16 @@ export async function runChaos(opts: ChaosOptions): Promise<ChaosResult> {
       .slice(0, 2);
     opts.log(`Chaos: history abuse after ${navSteps.map((s) => `${s.action.label} (${s.stepId}${isSubmit(s) ? ", submit" : ""}${trailRebuildsState(s.stepId) ? ", rebuilds state" : ""})`).join("; ") || "no navigation"}`);
     let ran = false;
-    for (const navStep of navSteps) {
+    // The first navigation always runs; a second only within this tactic's share of the window,
+    // so hostile input, invalid forms and hostile numbers still get theirs (19 Dec: two
+    // state-rebuilding replays here used 14 of chaos's 31 s and B02 and B07 were never tried).
+    const share = shareEnd(4);
+    for (const [i, navStep] of navSteps.entries()) {
       if (!inTime()) break;
+      if (i > 0 && Date.now() > share) {
+        opts.log(`Chaos: history abuse stopped after one navigation to leave time for the other tactics`);
+        break;
+      }
       const reached = await gotoStateful(navStep.surfaceId, navStep.stepId);
       if (!reached || !inTime()) continue;
       const before = await target.observe();

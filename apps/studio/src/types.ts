@@ -117,7 +117,9 @@ export interface DesignIssueView {
   /** Every page the same measurements were taken on; `url` is the first */
   pages?: string[];
   viewports: string[];
-  facts: { id: string; kind: string; message: string; value: string; expected: string; basis: "tokens" | "page"; selector: string; sample: string }[];
+  facts: { id: string; kind: string; message: string; value: string; expected: string; basis: "tokens" | "page"; selector: string; sample: string; token?: string }[];
+  /** The token pair (or token) all its measurements share: fix it once there */
+  token?: string;
   crop: string | null;
   shot: string | null;
   /** Component drift: the established component on other pages, to set beside this one */
@@ -160,4 +162,8 @@ export interface DesignSystemView {
   variants: number;
   drift: number;
   screens: number;
+  /** Text tokens on surface tokens under WCAG AA, checked in code, with the pages it was measured on */
+  tokenContrast?: { text: string; surface: string; ratio: number; fails: "body" | "all"; seenOn: string[] }[];
+  /** The token files used, and whether Gremlin found them itself */
+  reference?: { sources: string[]; auto: boolean };
 }

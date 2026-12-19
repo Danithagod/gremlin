@@ -19,8 +19,9 @@ import { runFindingsPipeline } from "./pipeline.js";
 import { Oracle } from "./oracle.js";
 import { runExercise } from "./exercise.js";
 import { AgentSession } from "./agent-session.js";
-import { DesignLog, canReviewDesign, pickReviewPages, reviewDesign } from "./design-review.js";
+import { DesignLog, canReviewDesign, pagesOfTokenPair, pickReviewPages, reviewDesign } from "./design-review.js";
 import { loadDesignReference } from "./design-reference.js";
+import { tokenContrastAudit } from "./tokens.js";
 import { PROPERTIES_FILE, loadDeclared } from "./declared.js";
 import { DesignSystemLearner, loadAccepted } from "./design-system.js";
 import { attachBriefs } from "./brief.js";
@@ -106,13 +107,26 @@ export class Engine {
   }
 
   /** Review the design of the screen the target is on now. */
+  /** Whether the run has said where its design tokens came from (logged once) */
+  private referenceLogged = false;
+
+  /** The project's design reference; with none set, the token files the project has (19 Dec). */
+  private designReference() {
+    const ref = loadDesignReference(path.dirname(this.store.baseDir), { auto: this.config.projectFiles !== false });
+    if (ref?.auto && !this.referenceLogged) {
+      this.referenceLogged = true;
+      this.log(`Design: no design reference is set, so the tokens in ${ref.sources.join(", ")} are used (${ref.named?.length ?? 0} named, ${ref.colors.length} colour(s), ${ref.fonts.length} font(s)). Choose others with gremlin init.`);
+    }
+    return ref;
+  }
+
   private reviewDesignNow(phone: boolean) {
     return reviewDesign({
       target: this.target,
       brain: this.brain,
       log: this.design,
       storeRoot: this.store.root,
-      reference: loadDesignReference(path.dirname(this.store.baseDir)),
+      reference: this.designReference(),
       phone,
       emit: (e) => this.emit(e),
     });
@@ -489,18 +503,30 @@ export class Engine {
       // The last 20% of the time belongs to triage and verification (PRD 9.10).
       const designEnd = phaseEnd(0.78);
       // Cross-screen drift first: one narrow question per near-duplicate component (PRD §15.6).
-      if (this.learner) {
-        if (!config.planOnly && !this.stopRequested && Date.now() < designEnd) {
-          await this.learner.judge(this.brain, this.design, { deadlineAt: this.agent ? end - 30_000 : designEnd, emit: (e) => this.emit(e) });
-        }
-        const system = this.learner.write();
-        const asked = system.drift.filter((d) => d.status !== "candidate").length;
-        this.log(`Design system: ${system.variants.length} component variant(s) on ${system.screens} screen(s); ${system.drift.length} near-duplicate(s)${asked ? ` (${system.drift.filter((d) => d.status === "drift").length} judged drift)` : ""}; DESIGN.md written to the run folder`);
-        this.emit({ type: "design.system", variants: system.variants.length, drift: system.drift.length, screens: system.screens });
+      if (this.learner && !config.planOnly && !this.stopRequested && Date.now() < designEnd) {
+        await this.learner.judge(this.brain, this.design, { deadlineAt: this.agent ? end - 30_000 : designEnd, emit: (e) => this.emit(e) });
       }
       if (!this.agent && !config.planOnly && designPages > 0 && canReviewDesign(this.target) && !stopped() && Date.now() < designEnd - 15_000) {
         this.emit({ type: "phase.changed", phase: "design" });
         await this.reviewMainPages(designPages, designEnd, stopped, plan);
+      }
+      // Written after the page reviews, so each failing token pair can name the pages it was measured on.
+      if (this.learner) {
+        const reference = canReviewDesign(this.target) ? this.designReference() : null;
+        const tokenContrast = tokenContrastAudit(reference?.named).map((t) => ({ ...t, seenOn: pagesOfTokenPair(this.design.issues, t.text, t.surface) }));
+        const system = this.learner.write({
+          ...(reference ? { reference: { sources: reference.sources, auto: Boolean(reference.auto), named: reference.named?.length ?? 0 } } : {}),
+          ...(tokenContrast.length ? { tokenContrast } : {}),
+        });
+        this.design.write();
+        const asked = system.drift.filter((d) => d.status !== "candidate").length;
+        this.log(`Design system: ${system.variants.length} component variant(s) on ${system.screens} screen(s); ${system.drift.length} near-duplicate(s)${asked ? ` (${system.drift.filter((d) => d.status === "drift").length} judged drift)` : ""}; DESIGN.md written to the run folder`);
+        if (tokenContrast.length) this.log(`Design tokens: ${tokenContrast.length} text/surface token pair(s) under WCAG AA, worst ${tokenContrast[0]!.text} on ${tokenContrast[0]!.surface} at ${tokenContrast[0]!.ratio.toFixed(2)}:1`);
+        this.emit({
+          type: "design.system", variants: system.variants.length, drift: system.drift.length, screens: system.screens,
+          tokenContrast: tokenContrast.slice(0, 8).map((t) => ({ text: t.text, surface: t.surface, ratio: t.ratio, fails: t.fails, seenOn: t.seenOn })),
+          ...(reference ? { reference: { sources: reference.sources, auto: Boolean(reference.auto) } } : {}),
+        });
       }
 
       // Findings pipeline: triage, dedupe, reproduce, verify (PRD 12).

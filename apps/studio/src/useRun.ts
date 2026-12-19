@@ -371,7 +371,16 @@ export function reduce(s: RunState, evt: Record<string, unknown>): RunState {
     case "plan.result":
       return { ...s, planResult: evt.result as PlanResultView };
     case "design.system":
-      return { ...s, designSystem: { variants: Number(evt.variants ?? 0), drift: Number(evt.drift ?? 0), screens: Number(evt.screens ?? 0) } };
+      return {
+        ...s,
+        designSystem: {
+          variants: Number(evt.variants ?? 0),
+          drift: Number(evt.drift ?? 0),
+          screens: Number(evt.screens ?? 0),
+          tokenContrast: Array.isArray(evt.tokenContrast) ? (evt.tokenContrast as DesignSystemView["tokenContrast"]) : undefined,
+          reference: (evt.reference as DesignSystemView["reference"]) ?? undefined,
+        },
+      };
     case "model.call": {
       const done = (evt.call as { id?: string } | undefined)?.id;
       if (done && s.modelActive.some((c) => c.id === done)) s = { ...s, modelActive: s.modelActive.filter((c) => c.id !== done) };

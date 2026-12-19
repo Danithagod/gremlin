@@ -37,3 +37,23 @@ it("still shortens long navigation trails while preserving state-building inputs
   const chain = reproChain(steps.get("st_3")!, graph, steps);
   expect(chain.map((s) => s.action.id)).toEqual(["nav", "q", "go"]);
 });
+
+it("does not replay a search that changed the screen before the offending click", () => {
+  // Buggy-shop, 19 Dec: "Fill Search with lamp" filtered the catalog (s1 → s7); later the run
+  // was back on the full catalog and clicked the 13th "View details". Replaying the search
+  // first left one card, so the replay never reached the product.
+  const graph = new StateGraph();
+  graph.addNode({ id: "s1", fingerprint: "f1", summary: "", payload: {} }, 0, "http://app/");
+  graph.addNode({ id: "s7", fingerprint: "f7", summary: "", payload: {} }, 1, "http://app/");
+  const steps = new StepLog();
+  const search = act("q", "fill", 'Fill "Search" with lamp');
+  record(steps, "st_1", "s1", "s7", search);
+  const clear = act("clear", "fill", 'Fill "Search" with ');
+  record(steps, "st_2", "s7", "s1", clear);
+  const sort = act("sort", "select", 'Select "Sort" option Name');
+  record(steps, "st_3", "s1", "s1", sort);
+  const view = act("view", "click", 'Click "View details"');
+  record(steps, "st_4", "s1", "s1", view);
+  const chain = reproChain(steps.get("st_4")!, graph, steps);
+  expect(chain.map((s) => s.action.id)).toEqual(["sort", "view"]);
+});

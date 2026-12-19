@@ -29,6 +29,8 @@ export interface RawDesign {
     selector: string; sample: string; boxes: { x: number; y: number; w: number; h: number }[]; count: number;
     /** data-gremlin-contrast value of the element to check on screen (contrast candidates) */
     mark?: string;
+    /** Contrast: the text colour as the CSS sets it (before opacity) and the background behind it */
+    css?: { fg: string; bg: string };
   }[];
 }
 
@@ -270,7 +272,7 @@ export function measureDesign(input: MeasureInput): RawDesign {
 
   // Contrast: text against the first solid background behind it. Text over a background image
   // or gradient has no colour to compare here; it becomes a candidate for the pixel check.
-  const pairs = new Map<string, { els: Element[]; ratio: number; need: number; fg: string; bg: string }>();
+  const pairs = new Map<string, { els: Element[]; ratio: number; need: number; fg: string; bg: string; cssFg?: string }>();
   const opacityOf = (el: Element) => {
     let o = 1;
     for (let n: Element | null = el; n; n = n.parentElement) o *= Number(getComputedStyle(n).opacity);
@@ -311,7 +313,8 @@ export function measureDesign(input: MeasureInput): RawDesign {
     const ratio = contrast(fg, bg);
     if (ratio >= need) continue;
     const key = `${fg}|${bg}`;
-    const p = pairs.get(key) ?? { els: [], ratio, need, fg, bg };
+    const cssFg = "#" + [m[1], m[2], m[3]].map((v) => Math.round(Number(v)).toString(16).padStart(2, "0")).join("");
+    const p = pairs.get(key) ?? { els: [], ratio, need, fg, bg, cssFg };
     p.els.push(el);
     pairs.set(key, p);
   }
@@ -321,7 +324,7 @@ export function measureDesign(input: MeasureInput): RawDesign {
   let mark = 0;
   for (const p of [...pairs.values()].sort((a, b) => Number(Number.isNaN(a.ratio)) - Number(Number.isNaN(b.ratio))).slice(0, 16)) {
     p.els[0]!.setAttribute("data-gremlin-contrast", String(++mark));
-    add({ kind: "contrast", mark: String(mark), message: `${p.fg} text on ${p.bg} has contrast ${p.ratio.toFixed(2)}:1; it needs ${p.need}:1 (WCAG AA)`, value: `${p.ratio.toFixed(2)}:1`, expected: `${p.need}:1`, basis: "page", selector: selectorOf(p.els[0]!), sample: textOf(p.els[0]!), boxes: p.els.slice(0, 3).map(boxOf), count: p.els.length });
+    add({ kind: "contrast", mark: String(mark), message: `${p.fg} text on ${p.bg} has contrast ${p.ratio.toFixed(2)}:1; it needs ${p.need}:1 (WCAG AA)`, value: `${p.ratio.toFixed(2)}:1`, expected: `${p.need}:1`, basis: "page", selector: selectorOf(p.els[0]!), sample: textOf(p.els[0]!), boxes: p.els.slice(0, 3).map(boxOf), count: p.els.length, ...(p.cssFg && /^#[0-9a-f]{6}$/.test(p.bg) ? { css: { fg: p.cssFg, bg: p.bg } } : {}) });
   }
 
   // Content cut off by the window: text or a control that runs past the left or right edge while

@@ -364,6 +364,14 @@ export interface DesignFact {
   boxes: DesignBox[];
   /** How many elements share this departure */
   count: number;
+  /** Contrast: the text colour the CSS sets (before opacity) and the background behind it in CSS */
+  css?: { fg: string; bg: string };
+  /**
+   * The project's tokens this measurement is near (decision, 19 Dec 2026): for contrast,
+   * "--text-light on --surface"; for a colour, its nearest token. Contrast failures with the
+   * same token pair are one problem, whichever element or page shows them.
+   */
+  token?: string;
 }
 
 export interface DesignFacts {
@@ -395,6 +403,10 @@ export interface DesignReference {
   /** Pictures of how it should look (paths), and free notes from the user */
   images: string[];
   notes: string;
+  /** Tokens the files name (CSS variables, JSON token paths), with their resolved values */
+  named?: { name: string; value: string; kind: "color" | "font" | "radius" | "spacing" }[];
+  /** The files were found in the project by Gremlin because none were set (decision, 19 Dec 2026) */
+  auto?: boolean;
 }
 
 /** The parts of a design reference the measurement compares against. */
@@ -423,6 +435,8 @@ export interface DesignIssue {
   /** Viewports it was measured at, e.g. ["1280x800", "390x844"] */
   viewports: string[];
   facts: DesignFact[];
+  /** The token pair (or token) every measurement in the issue shares: fix it once there */
+  token?: string;
   /** Run-relative paths: an outlined crop, and the screenshot the model saw */
   crop: string | null;
   shot: string | null;
