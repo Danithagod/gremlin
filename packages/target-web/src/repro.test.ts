@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import type { Action, Signal } from "@gremlin/core";
-import { generateReproScript } from "./repro.js";
+import { generateReproScript, scriptsFor, webScripts } from "./repro.js";
 
 const click = (label: string): Action => ({
   id: label, kind: "click", label, risk: "safe",
@@ -47,4 +47,20 @@ it("matches a control's name in any case, and grants the clipboard as a person's
   expect(s).toContain("const matcher = new RegExp('^'");
   expect(s).not.toContain(": name;");
   expect(s).toContain("grantPermissions(['clipboard-read', 'clipboard-write'])");
+});
+
+it("signs in before replaying when the run signed in, the same way it did", () => {
+  const input = {
+    findingId: "GR-002", title: "Save does nothing", startUrl: "http://localhost:5173/dashboard",
+    steps: [{ action: click('Click "Save"') }], signal: signal("control.dead", "dead"), offendingStepIndex: 0,
+  };
+  expect(scriptsFor({})).toBe(webScripts);
+  const login = scriptsFor({ loginFile: "/work/app/login.mjs" }).generateReproScript(input);
+  // The login module runs after the start page opens, then the replay starts from the start page again.
+  expect(login).toMatch(/await page\.goto\(START_URL[^\n]*\n[^\n]*login module[^\n]*\n\s*await \(await import\("file:\/\/\/[^"]*login\.mjs"\)\)\.default\(page\);\n\s*await page\.goto\(START_URL/);
+  const auth = scriptsFor({ authFile: "/work/app/auth.json" }).generateSoakRepro({
+    findingId: "GR-003", title: "Leak", startUrl: "http://localhost:5173/", pathActions: [], loopActions: [], repetitions: 12, metric: "domNodes", grewPercent: 40,
+  });
+  expect(auth).toMatch(/test\.use\(\{ storageState: "[^"]*auth\.json" \}\);/);
+  expect(auth).not.toContain("login module");
 });

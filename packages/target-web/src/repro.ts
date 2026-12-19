@@ -6,7 +6,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import type { Signal } from "@gremlin/core";
 import type { Action, FlagCheck, ReproScripts } from "@gremlin/core";
 import { SETTLE_INIT_SCRIPT } from "./settle.js";
@@ -81,6 +81,33 @@ async function performStep(page: import('@playwright/test').Page, index: number,
 `;
 
 export const webScripts: ReproScripts = { generateReproScript, generateSoakRepro };
+
+const OPEN_START = "await page.goto(START_URL, { waitUntil: 'load' });";
+const IMPORT_TEST = "import { test, expect } from '@playwright/test';";
+
+/**
+ * Script generators for a run that signed in (--login module or --auth storage state): each
+ * replay signs in the same way before its steps. Without this every replay of an app behind a
+ * login landed on the login page and nothing was confirmed (marketing-os, 19 Dec).
+ */
+export function scriptsFor(setup: { loginFile?: string; authFile?: string }): ReproScripts {
+  const loginFile = setup.loginFile ? path.resolve(setup.loginFile) : null;
+  const authFile = setup.authFile ? path.resolve(setup.authFile) : null;
+  if (!loginFile && !authFile) return webScripts;
+  const withSetup = (script: string) => {
+    let out = script;
+    if (authFile) out = out.replace(IMPORT_TEST, `${IMPORT_TEST}\n\n// The run's saved sign-in (--auth).\ntest.use({ storageState: ${JSON.stringify(authFile)} });`);
+    if (loginFile) {
+      const login = `${OPEN_START}\n  // Sign in with the run's login module (--login), then start where the run started.\n  await (await import(${JSON.stringify(pathToFileURL(loginFile).href)})).default(page);\n  ${OPEN_START}`;
+      out = out.split(OPEN_START).join(login);
+    }
+    return out;
+  };
+  return {
+    generateReproScript: (input) => withSetup(generateReproScript(input)),
+    generateSoakRepro: (input) => withSetup(generateSoakRepro(input)),
+  };
+}
 
 export function generateReproScript(args: {
   findingId: string;

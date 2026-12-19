@@ -27,6 +27,7 @@ import {
   type DesignFactKind,
   type DesignFacts,
   type ComponentSamples,
+  type ReproScripts,
 } from "@gremlin/core";
 import { chromium, type Browser, type BrowserContext, type Page } from "playwright";
 import { enumerateActions, skippedActions, type EnumerateOptions } from "./actions.js";
@@ -35,7 +36,7 @@ import { measureDesign, settleForDesign, drawOverlay, clearOverlay, DEV_TOOLS_SE
 import { sampleComponents } from "./components.js";
 import { decodePng, readInk } from "./pixels.js";
 import { Recording, publicUrl } from "./evidence.js";
-import { webScripts } from "./repro.js";
+import { scriptsFor, webScripts } from "./repro.js";
 import { DetectorHost } from "./detectors.js";
 import { collectDomFacts, type DomFacts } from "./domfacts.js";
 import { recipeToCode, resolveLocator } from "./locator.js";
@@ -60,7 +61,10 @@ export interface WebTargetOptions {
 export class CoveredError extends Error {}
 
 export class WebTarget implements Target {
-  readonly scripts = webScripts;
+  /** Repro script generators; a run that signed in gets replays that sign in the same way. */
+  get scripts(): ReproScripts {
+    return this.config ? scriptsFor({ loginFile: this.config.loginFile, authFile: this.config.authFile }) : webScripts;
+  }
   readonly kind = "web" as const;
   private opts: WebTargetOptions;
   private browser: Browser | null = null;

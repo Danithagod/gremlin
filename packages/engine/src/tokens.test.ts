@@ -60,6 +60,23 @@ describe("token contrast", () => {
     // left is real: shadcn's default muted text on its muted fill is 4.35:1, under AA for body text.
     expect(tokenContrastAudit(shadcn).map((a) => [`${a.text} on ${a.surface}`, a.ratio, a.fails])).toEqual([["--muted-foreground on --muted", 4.35, "body"]]);
   });
+
+  it("pairs inverse text only with inverse surfaces, and skips colours that are lines or patterns", () => {
+    // marketing-os (19 Dec): white --text-inverse was checked on white --surface-1 (1:1), and
+    // React Flow's dot-grid colour counted as a surface because its name says "background" (its node fill is a real surface).
+    const mos = [
+      color("--surface-1", "#ffffff"),
+      color("--surface-3", "#f0f0f0"),
+      color("--text-primary", "#0a0a0a"),
+      color("--text-muted", "#737373"),
+      color("--text-inverse", "#ffffff"),
+      color("--xy-background-pattern-dots-color-default", "#e5e5e5"),
+      color("--xy-node-background-color-default", "#f8f8f8"),
+    ];
+    expect(tokenContrastAudit(mos).map((a) => `${a.text} on ${a.surface} ${a.ratio}`)).toEqual(["--text-muted on --surface-3 4.16", "--text-muted on --xy-node-background-color-default 4.46"]);
+    const withInverseSurface = [...mos, color("--surface-inverse", "#d0d0d0")];
+    expect(tokenContrastAudit(withInverseSurface).map((a) => `${a.text} on ${a.surface}`)).toEqual(["--text-inverse on --surface-inverse", "--text-muted on --surface-3", "--text-muted on --xy-node-background-color-default"]);
+  });
 });
 
 describe("naming measurements by token", () => {

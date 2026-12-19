@@ -88,9 +88,14 @@ export function nameFacts(facts: DesignFact[], named: NamedToken[] | undefined):
 const TEXT_WORDS = new Set(["text", "ink", "fg", "foreground", "copy", "body", "heading", "title", "label", "muted", "subtle"]);
 const SURFACE_WORDS = new Set(["bg", "background", "surface", "card", "paper", "canvas", "base", "panel", "page", "popover", "sheet", "hover", "elevated"]);
 const STRONG_TEXT = new Set(["text", "ink", "fg", "foreground"]);
+/** Colours that are drawn as lines, marks or patterns, not filled behind text (React Flow's dot grid, 19 Dec). */
+const NOT_A_FILL = new Set(["pattern", "dot", "dots", "handle", "border", "shadow", "ring", "outline", "stroke", "edge", "line", "grid", "divider", "separator", "scrollbar", "track", "thumb", "selection", "focus"]);
+const INVERSE = new Set(["inverse", "inverted", "reverse", "reversed"]);
+const isInverse = (name: string) => name.toLowerCase().split(/[-_.]+/).some((w) => INVERSE.has(w));
 
 function roleOf(name: string): "text" | "surface" | null {
   const words = name.replace(/^-+/, "").toLowerCase().split(/[-_.]/);
+  if (words.some((w) => NOT_A_FILL.has(w))) return null;
   if (words.some((w) => STRONG_TEXT.has(w))) return "text";
   if (words.some((w) => SURFACE_WORDS.has(w))) return "surface";
   if (words.some((w) => TEXT_WORDS.has(w))) return "text";
@@ -128,7 +133,8 @@ export function tokenContrastAudit(named: NamedToken[] | undefined, limit = 12):
   const out: TokenPairAudit[] = [];
   for (const t of text) {
     const base = baseOf(t);
-    const pairs = base ? [byName.get(base)!] : surfaces;
+    // Inverse text belongs on inverse (dark-on-light's opposite) surfaces, and only there.
+    const pairs = base ? [byName.get(base)!] : surfaces.filter((s) => isInverse(s.name) === isInverse(t.name));
     for (const s of pairs) {
       if (s.name === t.name) continue;
       const ratio = contrastRatio(t.value, s.value);
