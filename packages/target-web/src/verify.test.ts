@@ -2,6 +2,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
+import http from "node:http";
+import type { AddressInfo } from "node:net";
+import { generateReproScript } from "./repro.js";
 import { parseVerification, verifyRepro } from "./verify.js";
 
 const report = (stats: Record<string, number>, errors: string[] = []) =>
@@ -21,7 +24,7 @@ describe("reading a replay's result", () => {
 
   it("calls anything else inconclusive: a deadline, a crash, or skipped attempts without a failure", () => {
     expect(parseVerification("", 3).attempts).toBe(0);
-    expect(parseVerification(report({ skipped: 3 }), 3).attempts).toBe(0);
+    expect(parseVerification(report({ skipped: 3 }), 3)).toMatchObject({ attempts: 0, output: "the script has no automated check for this kind of finding" });
     expect(parseVerification(report({ unexpected: 1, skipped: 2 }, ["Timed out waiting 60s for the test suite to run"]), 3).attempts).toBe(0);
     expect(parseVerification(report({ unexpected: 1, skipped: 2 }, [STOPPED, "worker crashed"]), 3).attempts).toBe(0);
   });
@@ -51,4 +54,33 @@ for (let attempt = 1; attempt <= attempts; attempt++) test('replay #' + attempt,
       fs.rmSync(project, { recursive: true, force: true });
     }
   }, 60_000);
+
+  it("replays an accessibility rule with axe on the same element, and only that element", async () => {
+    // Port (19 Dec): contrast and ARIA findings had no check, so none could ever be confirmed.
+    const server = http.createServer((_, res) => {
+      res.writeHead(200, { "content-type": "text/html" });
+      res.end(`<!doctype html><html lang="en"><body style="background:#fff"><main><h1>Readable</h1><p id="faint" style="color:#cccccc">Faint caption text</p><p id="plain">Plain text</p></main></body></html>`);
+    });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`;
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gremlin-axe-"));
+    const write = (name: string, target: string[]) => {
+      const spec = path.join(dir, name, "repro.spec.ts");
+      fs.mkdirSync(path.dirname(spec), { recursive: true });
+      fs.writeFileSync(spec, generateReproScript({
+        findingId: "GR-001", title: "Faint caption", startUrl: url,
+        steps: [{ action: { id: "esc", kind: "press", label: "Press Escape", risk: "safe", payload: { locator: { strategy: "css", css: "body" }, key: "Escape" } } }],
+        signal: { id: "s1", detector: "a11y.violation", category: "accessibility", weight: 0.3, message: "contrast", data: { id: "color-contrast", impact: "serious", target }, stepId: "st_1", at: 0 },
+        offendingStepIndex: 0,
+      }));
+      return spec;
+    };
+    try {
+      expect(await verifyRepro(write("same", ["#faint"]), 3, Date.now() + 90_000)).toMatchObject({ attempts: 3, reproduced: 3 });
+      expect(await verifyRepro(write("other", ["#plain"]), 3, Date.now() + 90_000)).toMatchObject({ attempts: 3, reproduced: 0 });
+    } finally {
+      server.close();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }, 120_000);
 });

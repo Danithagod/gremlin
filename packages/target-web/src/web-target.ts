@@ -1060,10 +1060,11 @@ export class WebTarget implements Target {
         // Framework devtools on a dev server are not the app (an exclude that matches nothing is fine).
         const result = await axe.run({ exclude: [".tsqd-parent-container", ".ReactQueryDevtools"] }, { runOnly: { type: "tag", values: ["wcag2a", "wcag2aa"] } });
         return result.violations.map((v) => {
-          const violation = v as { id: string; impact: string | null; help: string; nodes: { html: string }[] };
-          return { id: violation.id, impact: violation.impact, help: violation.help, sample: violation.nodes[0]?.html?.slice(0, 160) ?? "" };
+          const violation = v as { id: string; impact: string | null; help: string; nodes: { html: string; target?: unknown }[] };
+          // The element's selector, so a replay can ask axe about that element and no other.
+          return { id: violation.id, impact: violation.impact, help: violation.help, sample: violation.nodes[0]?.html?.slice(0, 160) ?? "", target: violation.nodes[0]?.target ?? null };
         });
-      })) as { id: string; impact: string | null; help: string; sample: string }[];
+      })) as { id: string; impact: string | null; help: string; sample: string; target: unknown }[];
       for (const v of violations) {
         if (v.impact !== "serious" && v.impact !== "critical") continue;
         this.detectors.push(

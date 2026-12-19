@@ -34,6 +34,8 @@ export interface TraceState {
   shot?: string;
   /** For persists: the step is the reload that follows the trigger action */
   reloadOf?: string;
+  /** The action itself failed (timed out, covered, gone): it did not happen */
+  actionFailed?: boolean;
 }
 
 export interface PropertyStats {
@@ -243,6 +245,9 @@ export class PropertyChecker {
     // bound to the state before the trigger (§10A.4).
     if (p.kind === "persists" && !state.reloadOf) return null;
     if (p.kind !== "persists" && state.reloadOf && p.kind !== "invariant") return null;
+    // An action that never happened (its click timed out on a busy page) cannot break a
+    // contract about its effect; the failure is its own signal (seen live on a WebGL page, 19 Dec).
+    if (state.actionFailed && p.kind !== "invariant") return null;
     const path = scopePathOf(state.afterUrl);
     const beforePath = scopePathOf(state.beforeUrl);
     // Contracts are written for the screen the action starts on; invariants for the screen shown.

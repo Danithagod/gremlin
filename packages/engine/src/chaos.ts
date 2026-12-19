@@ -51,6 +51,31 @@ const VIEWPORTS = [
 
 const MARKER = '<b data-gremlin-marker="1">gremlin</b>';
 
+/**
+ * What Back restored. When it reached the right address but another screen, a page that changes
+ * on its own (a rotating hero) is never the same screen twice, so the screen is watched for up to
+ * `polls` seconds, whatever is left of the chaos window: it may become the screen we left; if it
+ * changes by itself (`drifts`), only the address can be judged, and it matched. A screen that
+ * stays wrong is Back's fault (Port, 19 Dec: a hero holding each of five slides 4.4 s read as
+ * "Back skipped a screen").
+ */
+export async function judgeBack(
+  observe: () => Promise<Surface>, expected: string, expectedUrl: string,
+  opts: { shouldStop?: () => boolean; polls?: number; waitMs?: number } = {},
+): Promise<{ landed: Surface; drifts: boolean }> {
+  const urlOf = (s: Surface) => (s.payload as { url?: string } | undefined)?.url ?? "";
+  let landed = await observe();
+  if (landed.id === expected || !expectedUrl || urlOf(landed) !== expectedUrl) return { landed, drifts: false };
+  const first = landed.id;
+  for (let i = 0; i < (opts.polls ?? 8) && !opts.shouldStop?.(); i++) {
+    await new Promise((r) => setTimeout(r, opts.waitMs ?? 1000));
+    landed = await observe();
+    if (landed.id === expected) return { landed, drifts: false };
+    if (landed.id !== first) return { landed, drifts: true };
+  }
+  return { landed, drifts: false };
+}
+
 export async function runChaos(opts: ChaosOptions): Promise<ChaosResult> {
   const { graph, steps, target, emit } = opts;
   const signals: Signal[] = [];
@@ -269,6 +294,7 @@ export async function runChaos(opts: ChaosOptions): Promise<ChaosResult> {
         forwardActions.find((a) => safeClick(a) && !payloadOf(a).inNav && payloadOf(a).elementRole === "link") ??
         forwardActions.find((a) => safeClick(a) && !payloadOf(a).inNav && payloadOf(a).elementRole === "button");
       let expected = before.id;
+      let expectedUrl = urlOf(before);
       let signalStepId = stepId;
       if (next && inTime()) {
         const stepId2 = `chaos_history2_${randomUUID().slice(0, 4)}`;
@@ -279,13 +305,15 @@ export async function runChaos(opts: ChaosOptions): Promise<ChaosResult> {
         // 18 Dec, a "Copy" click reported as Back skipping a screen.
         if (urlOf(await target.observe()) !== urlOf(forward)) {
           expected = forward.id;
+          expectedUrl = urlOf(forward);
           signalStepId = stepId2;
         }
       }
       if (!inTime()) break;
       await target.goBack();
-      const back = await target.observe();
-      if (back.id !== expected) {
+      const { landed: back, drifts } = await judgeBack(() => target.observe(), expected, expectedUrl, { shouldStop: opts.shouldStop });
+      if (drifts) opts.log(`Chaos: Back returned to ${expectedUrl}, a screen that changes on its own; the address matched`);
+      if (back.id !== expected && !drifts) {
         const s = signal(
           "nav.back-broken",
           "navigation",

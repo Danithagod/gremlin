@@ -33,6 +33,8 @@ describe("gremlin.properties.json", () => {
     expect(claims.map((c) => c.id)).toEqual(["D1", "theme"]);
     expect(errors).toHaveLength(2);
     expect(scopeOfPage("/docs/*")).toBe("/docs/:slug");
+    expect(scopeOfPage("/#/work/*")).toBe("/work/:slug");
+    expect(scopeOfPage("/faq#pricing")).toBe("/faq");
     expect(scopeOfPage("/shop/*/reviews/")).toBe("/shop/:slug/reviews");
     expect(scopeOfPage("/")).toBe("/");
     fs.writeFileSync(path.join(dir, "gremlin.properties.json"), "{ not json");

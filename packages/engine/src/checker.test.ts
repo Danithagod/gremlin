@@ -50,6 +50,7 @@ describe("PropertyChecker", () => {
   it("scopes screens by path, ignoring ids and query", () => {
     expect(scopePathOf("http://x.test/orders/123?tab=2")).toBe("/orders/:id");
     expect(scopePathOf("http://x.test/")).toBe("/");
+    expect(scopePathOf("http://x.test/#/work/12")).toBe("/work/:id");
   });
 
   it("retires properties whose probes are unbound or undefined", () => {
@@ -84,6 +85,18 @@ describe("PropertyChecker", () => {
     expect(w.map((x) => x.property.kind)).toEqual(["invariant"]);
     expect(checker.statsOf("P-001")).toEqual({ checked: 3, held: 2, violated: 1, unknown: 0 });
     expect(checker.statsOf("P-002")).toEqual({ checked: 2, held: 1, violated: 1, unknown: 0 });
+  });
+
+  it("does not hold a contract against an action that failed, but still checks invariants", () => {
+    const { checker } = make();
+    checker.add({ drafts: [countMatches, removeOne], probes, unbound: [], url: "http://app.test/books", surfaceId: "s1", source: "spec-surface" });
+    const two = list([["Dune", 412], ["Emma", 474]]);
+    // The click timed out: nothing was removed, which is no evidence against the contract.
+    expect(checker.onStep(step(1, two, two, 'Click "Remove"', { target: "Dune 412 Remove", actionFailed: true }))).toEqual([]);
+    expect(checker.statsOf("P-002")).toEqual({ checked: 0, held: 0, violated: 0, unknown: 0 });
+    // A stale count is still a stale count, whether or not the action went through.
+    const v = checker.onStep(step(2, two, list([["Dune", 412], ["Emma", 474]], 3), 'Click "Remove"', { actionFailed: true }));
+    expect(v.map((x) => x.property.kind)).toEqual(["invariant"]);
   });
 
   it("checks a property written late against the recorded trace", () => {

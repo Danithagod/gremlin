@@ -36,7 +36,9 @@ const KINDS: DeclaredKind[] = ["invariant", "contract", "persists"];
 
 /** "/docs/*" → "/docs/:slug", trailing slash and query removed. */
 export function scopeOfPage(page: string): string {
-  const p = page.trim().split(/[?#]/)[0]!.replace(/\/+$/, "");
+  // A hash route ("/#/work/*") is the route it names, as scopePathOf reads one.
+  const route = /^(.*?)#!?(\/[^?]*)/.exec(page.trim());
+  const p = (route ? route[1]!.replace(/\/+$/, "") + route[2]! : page.trim()).split(/[?#]/)[0]!.replace(/\/+$/, "");
   return (p || "/").replace(/(^|\/)\*(?=\/|$)/g, "$1:slug");
 }
 

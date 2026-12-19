@@ -22,6 +22,8 @@ export interface MissionOptions {
    * to propose some. `context` (the team's answers) goes with every step.
    */
   missions?: { goal: string; success: string; context?: string; maxSteps?: number }[];
+  /** How long to let a screen finish loading before taking "stuck" for an answer (default 2.5 s) */
+  recheckMs?: number;
   shouldStop: () => boolean;
   emit(event: Record<string, unknown> & { type: string }): void;
   log(message: string, level?: "info" | "warn" | "error"): void;
@@ -115,6 +117,7 @@ async function runJourneys(
     const before = { steps, signals: signals.length };
     const stepIds: string[] = [];
     const cap = mission.maxSteps ?? opts.maxStepsPerMission;
+    let rechecked = false;
 
     for (let i = 0; i < cap; i++) {
       if (opts.shouldStop()) {
@@ -159,6 +162,23 @@ async function runJourneys(
           "warn",
         );
         break;
+      }
+      // "Stuck" on a screen still loading (an intro animation covering the page) is not the app
+      // blocking the way: look once more after a moment, and go on if it now offers more (Port,
+      // 19 Dec: planned under its intro loader, only Escape and reload were there to choose).
+      if (choice === "stuck" && !rechecked) {
+        rechecked = true;
+        await new Promise((r) => setTimeout(r, opts.recheckMs ?? 2500));
+        const again = await target.observe();
+        const offered = new Set(allActions.map((a) => a.id));
+        const more = (await target.actions(again)).some((a) => a.risk !== "external" && a.risk !== "unknown" && !offered.has(a.id));
+        if (more) {
+          opts.log(`Mission ${missionIndex + 1}: the screen was still loading; looked again before giving up`);
+          history.push("(waited: the screen had not finished loading and now offers more controls)");
+          current = again;
+          i--;
+          continue;
+        }
       }
       if (choice === "stuck" || !action) {
         ended = "stuck";

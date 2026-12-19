@@ -74,6 +74,8 @@ export async function runFindingsPipeline(opts: PipelineOptions): Promise<Findin
   const findings: Finding[] = [];
   const seenDedupe = new Map<string, Finding>();
   const devOnly = new Set<string>();
+  // Scripts that replay the steps but have nothing to assert: running them proves nothing.
+  const unchecked = new Set<string>();
   const signatures = new Map<string, string>();
 
   type TriageOut = {
@@ -327,6 +329,7 @@ export async function runFindingsPipeline(opts: PipelineOptions): Promise<Findin
       store.writeText(rel, spec);
       finding.repro = { scriptPath: rel, attempts: 0, reproduced: 0 };
       finding.evidence.push({ kind: "script", path: rel });
+      if (/^\s*test\.skip\(true,/m.test(spec)) unchecked.add(findingId);
     }
 
     if (finding.repro) finding.repro.check = check;
@@ -360,8 +363,9 @@ export async function runFindingsPipeline(opts: PipelineOptions): Promise<Findin
   // Verify (PRD 12.5): three fresh contexts per finding. Three findings at a time so a
   // cold-cache run (more model latency before triage) still verifies inside the deadline.
   const toVerify = findings.filter(
-    (f) => f.repro && !devOnly.has(f.id) && fs.existsSync(path.join(store.root, f.repro.scriptPath)),
+    (f) => f.repro && !devOnly.has(f.id) && !unchecked.has(f.id) && fs.existsSync(path.join(store.root, f.repro.scriptPath)),
   );
+  if (unchecked.size) opts.log(`Verify: ${[...unchecked].join(", ")} replay the steps but have no automated check, so they stay candidates`);
   // Findings whose trail wrote to the server are verified one at a time: replays running in
   // parallel against shared server state (a global cart, stock, counters) corrupt each
   // other's state and turn real findings into "flaky" ones. The rest run three at a time.

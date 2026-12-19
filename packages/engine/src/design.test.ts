@@ -51,6 +51,17 @@ describe("design reference", () => {
     expect(ref.spacing).toEqual([8]);
   });
 
+  it("reads a Tailwind v4 colour alias of a token as that token, and keeps role aliases", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gremlin-design-"));
+    fs.writeFileSync(
+      path.join(dir, "theme.css"),
+      `:root{--card:#ffffff;--foreground:#111111;--card-foreground:var(--foreground)}\n@theme inline{--color-card:var(--card);--color-foreground:var(--foreground);--color-brand:var(--nowhere)}`,
+    );
+    writeDesignConfig(dir, { tokens: ["theme.css"] });
+    const names = loadDesignReference(dir)!.named!.map((t) => t.name);
+    expect(names).toEqual(["--card", "--foreground", "--card-foreground"]);
+  });
+
   it("uses the project's own token stylesheet when none is set, with token names and aliases resolved", () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gremlin-design-"));
     fs.mkdirSync(path.join(dir, "src"));

@@ -207,6 +207,14 @@ function readCssLike(text: string, ref: DesignReference): void {
   for (const [name, rawValue] of raw) {
     const value = resolve(rawValue);
     const color = toHex(value);
+    // Tailwind v4 exposes each token again as a utility colour (`--color-card: var(--card)`):
+    // the same token under a second name, which would double every pair the audit reports
+    // (Port, 19 Dec). A role alias (`--card-foreground: var(--foreground)`) stays.
+    const sameToken = /^var\(\s*--([\w-]+)\s*\)$/.exec(rawValue)?.[1]?.toLowerCase();
+    if (color && sameToken && name === `color-${sameToken}` && raw.has(sameToken)) {
+      ref.colors.push(color);
+      continue;
+    }
     if (color) {
       ref.colors.push(color);
       ref.named!.push({ name: `--${name}`, value: color, kind: "color" });

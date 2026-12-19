@@ -33,6 +33,10 @@ export function parseVerification(output: string, attempts: number): VerifyResul
     if (stoppedEarly && !flaky && unexpected === 1 && Number.isInteger(expected) && Number.isInteger(skipped) && expected + unexpected + skipped === attempts) {
       return { attempts, reproduced: expected, output: `replay attempt ${expected + 1} failed; the rest were skipped` };
     }
+    // Every attempt skipped itself: the script has no automated check for this kind of finding.
+    if (!errors?.length && Number.isInteger(skipped) && skipped === attempts && !expected && !unexpected) {
+      return { attempts: 0, reproduced: 0, output: "the script has no automated check for this kind of finding" };
+    }
     // The runner could not run the script at all (it failed to load, found no test): say why.
     const first = Array.isArray(errors) ? String(errors[0]?.message ?? "").split("\n")[0]!.trim() : "";
     if (first) return { attempts: 0, reproduced: 0, output: redact(first).slice(0, 200) };

@@ -64,6 +64,18 @@ describe("the plan file", () => {
     expect(featureOf(plan, "http://127.0.0.1:4000/about")).toBeUndefined();
   });
 
+  it("tells the screens of a hash-routed app apart", () => {
+    // Port (19 Dec): every screen read as "/", so every feature counted the same controls.
+    const plan = normalisePlan({ app: "A portfolio", features: [
+      { id: "home", name: "Home", pages: ["/"], scenarios: [] },
+      { id: "work", name: "Work", pages: ["/#/work", "http://127.0.0.1:5180/#/work/project-one"], scenarios: [] },
+    ], questions: [] });
+    expect(plan.features[1]!.pages).toEqual(["/work", "/work/project-one"]);
+    expect(featureOf(plan, "http://127.0.0.1:5180/#/work/project-one")?.id).toBe("work");
+    expect(featureOf(plan, "http://127.0.0.1:5180/")?.id).toBe("home");
+    expect(featureOf(plan, "http://127.0.0.1:5180/#/feed")).toBeUndefined();
+  });
+
   it("breaks a dependency cycle in file order instead of looping", () => {
     const plan = normalisePlan({ app: "", features: [{ id: "a", name: "A", pages: [], dependsOn: ["b"] }, { id: "b", name: "B", pages: [], dependsOn: ["a"] }] });
     expect(orderFeatures(plan.features).map((f) => f.id)).toEqual(["b", "a"]);

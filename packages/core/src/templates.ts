@@ -5,7 +5,7 @@
  * (/cart, /about) are never grouped. Pure; no knowledge of any app.
  */
 
-import { placeholderPath } from "./fingerprint.js";
+import { placeholderPath, routePathname } from "./fingerprint.js";
 import { pathMatches } from "./spec.js";
 
 const MIN_SIBLINGS = 3;
@@ -18,7 +18,7 @@ export class PathTemplates {
   observe(urlOrPath: string, base = "http://x.invalid"): void {
     let pathname: string;
     try {
-      pathname = new URL(urlOrPath, base).pathname;
+      pathname = routePathname(new URL(urlOrPath, base));
     } catch {
       return;
     }
@@ -38,7 +38,7 @@ export class PathTemplates {
   templateOf(urlOrPath: string, base = "http://x.invalid"): string {
     let pathname: string;
     try {
-      pathname = new URL(urlOrPath, base).pathname;
+      pathname = routePathname(new URL(urlOrPath, base));
     } catch {
       pathname = urlOrPath;
     }

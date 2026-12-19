@@ -146,6 +146,7 @@ export class Oracle {
       afterUrl: obs.state.afterUrl,
       target: obs.state.target,
       shot: obs.evidence.find((e) => e.note === "after")?.path,
+      ...(obs.actionError ? { actionFailed: true } : {}),
     };
     for (const u of snapshotUrls(state.after)) this.templates.observe(u, state.afterUrl);
     // Replay steps rebuild a known path; they are states like any other, but their
@@ -157,7 +158,7 @@ export class Oracle {
     // have been enumerated, so a contract's trigger can be named from them.
     this.maybePlace(state.surfaceId, state.before, state.beforeUrl, undefined);
     this.lastState = state;
-    if (!replay) this.maybeJudge(action, state, obs.writes ?? []);
+    if (!replay && !obs.actionError) this.maybeJudge(action, state, obs.writes ?? []);
     await this.maybePersist(target, action, state);
   }
 

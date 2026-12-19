@@ -77,6 +77,20 @@ describe("token contrast", () => {
     const withInverseSurface = [...mos, color("--surface-inverse", "#d0d0d0")];
     expect(tokenContrastAudit(withInverseSurface).map((a) => `${a.text} on ${a.surface}`)).toEqual(["--text-inverse on --surface-inverse", "--text-muted on --surface-3", "--text-muted on --xy-node-background-color-default"]);
   });
+
+  it("does not set body text on a backdrop, the frame around the page", () => {
+    // Port (19 Dec): near-black --foreground was checked on the near-black frame behind the page, 1.04:1.
+    const port = [
+      color("--background", "#f4f2ec"),
+      color("--outer-background", "#0d0c0a"),
+      color("--foreground", "#111111"),
+      color("--accent", "#ff4a1c"),
+      color("--accent-foreground", "#ffffff"),
+      color("--muted", "#e6e3da"),
+      color("--muted-foreground", "#6b6a63"),
+    ];
+    expect(tokenContrastAudit(port).map((a) => `${a.text} on ${a.surface} ${a.ratio}`)).toEqual(["--accent-foreground on --accent 3.36", "--muted-foreground on --muted 4.23"]);
+  });
 });
 
 describe("naming measurements by token", () => {

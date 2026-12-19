@@ -12,7 +12,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
-import { pathMatches, scopePathOf, type Action, type Finding, type Observation, type Signal, type Target } from "@gremlin/core";
+import { pathMatches, routePathname, scopePathOf, type Action, type Finding, type Observation, type Signal, type Target } from "@gremlin/core";
 import { planAppTask, type Brain } from "@gremlin/brain";
 import type { StateGraph, SurfaceNode } from "./graph.js";
 import type { StepLog } from "./steps.js";
@@ -159,8 +159,11 @@ function normalisePage(page: string): string {
   if (!page) return "";
   let p = page;
   try {
-    if (/^https?:\/\//.test(p)) p = new URL(p).pathname;
+    if (/^https?:\/\//.test(p)) p = routePathname(new URL(p));
   } catch { /* keep */ }
+  // A hash route written as a page ("/#/work/*") is that route.
+  const hashRoute = /^(.*?)#!?(\/.*)$/.exec(p);
+  if (hashRoute) p = hashRoute[1]!.replace(/\/+$/, "") + hashRoute[2]!;
   p = p.split(/[?#]/)[0]!.replace(/\/:[^/]+/g, "/*");
   if (!p.startsWith("/")) p = `/${p}`;
   return p.length > 1 ? p.replace(/\/+$/, "") : p;

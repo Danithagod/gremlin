@@ -5,6 +5,7 @@
  */
 
 import fs from "node:fs";
+import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import type { Signal } from "@gremlin/core";
@@ -29,6 +30,15 @@ function bundledEvaluator(): string {
       .replace(/^export (?=(function|const|let|class|async))/gm, "");
   evaluatorSource = `${strip(fs.readFileSync(path.join(dir, "aria.js"), "utf8"))}\n${strip(fs.readFileSync(path.join(dir, "spec.js"), "utf8"))}`;
   return evaluatorSource;
+}
+
+/** axe-core's browser build, injected by a replay that checks an accessibility rule. */
+function axeBuild(): string | null {
+  try {
+    return createRequire(import.meta.url).resolve("axe-core/axe.min.js");
+  } catch {
+    return null;
+  }
 }
 
 /** Locator and step replay shared by every generated script (template text, not code). */
@@ -189,7 +199,19 @@ export function generateReproScript(args: {
         // Only a missing name has a standalone check; any other rule (contrast, focus, ...)
         // must not be "confirmed" by an unrelated unnamed control on the same page.
         if (detail.id !== "button-name" && detail.id !== "link-name") {
-          return "  test.skip(true, 'No automated assertion available for this accessibility rule');";
+          // Any other rule (contrast, ARIA, ...) is replayed by axe itself, that rule only, and
+          // must flag the same element: an unrelated element failing it confirms nothing.
+          const target = Array.isArray(detail.target) && detail.target.length && detail.target.every((s) => typeof s === "string") ? detail.target as string[] : null;
+          const axe = axeBuild();
+          if (!target || !axe || typeof detail.id !== "string") {
+            return "  test.skip(true, 'No automated assertion available for this accessibility rule');";
+          }
+          return `  await page.addScriptTag({ path: ${JSON.stringify(axe)} });
+  const flagged = await page.evaluate(async ([rule, target]) => {
+    const result = await (window as any).axe.run({ exclude: [".tsqd-parent-container", ".ReactQueryDevtools"] }, { runOnly: { type: "rule", values: [rule] }, resultTypes: ["violations"] });
+    return result.violations.some((v: any) => v.nodes.some((n: any) => JSON.stringify(n.target) === target));
+  }, [${JSON.stringify(detail.id)}, ${JSON.stringify(JSON.stringify(target))}]);
+  expect(flagged, ${JSON.stringify(`expected axe rule ${detail.id} to flag the same element (${target.join(" ")})`)}).toBe(true);`;
         }
         return `  const unnamed = await page.evaluate(() => Array.from(document.querySelectorAll('button, a[href], [role="button"], [role="link"]')).filter((el) => { const h = el; const r = h.getBoundingClientRect(); const st = getComputedStyle(h); if (!r.width || !r.height || st.visibility === 'hidden' || st.display === 'none') return false; if ((h.getAttribute('aria-label') || '').trim() || (h.getAttribute('aria-labelledby') || '').trim() || (h.getAttribute('title') || '').trim()) return false; const text = (h.innerText || h.textContent || '').trim(); if (/[\\p{L}\\p{N}]/u.test(text)) return false; if (h.querySelector("img[alt]:not([alt='']), svg title")) return false; return true; }).length);\n  expect(unnamed, 'expected a control with no accessible name').toBeGreaterThan(0);`;
       }

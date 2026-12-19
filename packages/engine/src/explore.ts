@@ -341,9 +341,11 @@ async function replayPath(ctx: ExploreContext, path: import("./graph.js").GraphE
     let u: URL | null = null;
     try { u = new URL(url); } catch { u = null; }
     if (u) {
+      // A hash route is part of the address (Port, 19 Dec: /#/work/one opened as /).
+      const where = `${u.pathname}${u.search}${/^#!?\//.test(u.hash) ? u.hash : ""}`;
       const action: Action = {
-        id: `goto|${u.pathname}${u.search}`, kind: "navigate", label: `Open ${u.pathname}${u.search}`, risk: "safe",
-        payload: { locator: { strategy: "css", css: "body" }, key: "goto", url: `${u.pathname}${u.search}` },
+        id: `goto|${where}`, kind: "navigate", label: `Open ${where}`, risk: "safe",
+        payload: { locator: { strategy: "css", css: "body" }, key: "goto", url: where },
       };
       const obs = await recordAction(ctx, action, current.id);
       if (obs.after === wanted) {
@@ -351,7 +353,7 @@ async function replayPath(ctx: ExploreContext, path: import("./graph.js").GraphE
           stepId: obs.stepId, surfaceId: current.id, afterSurfaceId: obs.after, action, durationMs: obs.durationMs,
           settleMs: obs.settleMs, interactionMs: obs.interactionMs ?? null, signals: obs.signals, writes: obs.writes,
         });
-        ctx.log(`Opened ${u.pathname}${u.search} directly instead of replaying ${path.length} step(s)`);
+        ctx.log(`Opened ${where} directly instead of replaying ${path.length} step(s)`);
         return target.observe();
       }
       ctx.beginTrail();

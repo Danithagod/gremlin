@@ -1986,3 +1986,71 @@ the HTTP request). One was wrong:
   never let it end). A second observer now notes inline style changes for the dead-control check
   alone, counting an element only if its style had been still for a second, so a running
   animation does not hide a dead button.
+
+## 19 Dec 2026: a third app of Danish's, Port (his portfolio)
+
+Port is a Vite + React portfolio with WebGL scenes, shader canvases and hash routes
+(`/#/work/project-one`). It was run from a scratch folder against its dev server, with
+`src/styles/theme.css` as the token file; nothing was written into the repo. Run 1 (8 min): 25
+steps, 8 findings, none confirmed. What went wrong was Gremlin's, in five ways:
+
+- **A click that never happened broke a contract.** On the WebGL page the main thread was busy
+  for up to 7.8 s, so the click on AUTO-CYCLE timed out. The property "clicking the cycle control
+  advances the clip" was then checked on the unchanged screen and called false, and became the
+  run's one high-severity finding. A failed action now skips contracts and the step judge on that
+  step; invariants are still checked, and the timeout is its own signal.
+- **Hash routes read as "/".** Every screen's path was the page's path, so the model's plan put
+  all seven features on "/" (each then showed the same "10/102 controls tried"), and properties
+  written for the work page were checked on the home page ("no category filter on the main
+  page"). The hash is now the route when it starts with `/` (`#/x` or `#!/x`) in property scopes,
+  path templates, screen fingerprints, plan pages, declared claim pages and explore's direct
+  open; an anchor (`#faq`) is still not a route.
+- **Accessibility findings could never be confirmed.** Only a missing name or a missing `lang`
+  had a replay check, so contrast and ARIA findings (5 of Port's 8) skipped every attempt and
+  verify called them "interrupted". The replay now injects axe-core and runs that one rule, and
+  passes only if axe flags the same element (its selector is now recorded with the violation).
+  A script with nothing to check is no longer run, and an all-skipped replay says so.
+- **The token audit counted each pair four times.** Tailwind v4 repeats every token as a utility
+  colour (`--color-foreground: var(--foreground)`); such an alias is now the token it points to. A
+  role alias (`--card-foreground: var(--foreground)`) stays a token of its own.
+- **Body text was checked on the frame around the page** (`--foreground` on `--outer-background`,
+  1.04:1). A backdrop (outer, backdrop, scrim, overlay) now pairs only with a foreground named
+  for it.
+
+Run 2 (after those fixes): the plan put features on their own pages (`/`, `/work`,
+`/work/project-one`), the token audit named the two real pairs (`--accent-foreground` on
+`--accent` at 3.36:1, `--muted-foreground` on `--muted` at 4.23:1), and still nothing was
+confirmed. Replayed by hand with time to spare, three findings reproduced 3 of 3 in 9 to 21 s
+each, so two more things were wrong:
+
+- **The design review ran 49 s past its slot.** A page review took about 45 s here, and the loop
+  only checked the deadline before starting a page, so it began a third page 9 s before the end
+  and left verification 44 s. Another page now starts only if the time the last one took still
+  fits.
+- **A rotating hero read as Back skipping a screen.** Port's hero holds each of five slides for
+  4.4 s, and each slide is a different screen, so home was eight screens at `/` and Back always
+  "landed elsewhere"; the replay's check (the text differs from before) passes on such a page
+  too. When Back reaches the right address but another screen, the screen is now watched for up
+  to 8 s: if it becomes the one we left, Back worked; if it changes by itself, only the address
+  can be judged, and it matched. A screen that stays wrong is still reported (B09).
+
+Run 3: 2 of 9 confirmed, and the run ended 9 s over its budget instead of 68 s. One of the two
+was the rotating hero above: the watch was then 5 s and stopped with the chaos window.
+
+Run 4 (`15-43-57`): 6 of 10 confirmed, 3 not reproduced, all within the budget (451 s). The one
+left a candidate was wrong: **a scenario called itself stuck under Port's intro loader**, a
+full-screen animated grid that covers the page after a reload. Only Escape and reload were on
+offer, so the model gave up, and "the main path is blocked" became a high finding. Before taking
+"stuck" for an answer, a scenario now waits 2.5 s once and looks again; if the screen offers new
+controls it goes on.
+
+Checked against Port's source: the "JUST DANISH" shader `div` carries an `aria-label` with no
+role, so screen readers ignore it (`text-grainy-shader.tsx`); small labels at 45% foreground
+opacity fail contrast; axe flags the orange "SCROLL INTO PERFORMANCE" line and the giant
+background numerals at 8% opacity (decorative by design, which is Danish's call); and the
+"currently operating as" pill clips its text.
+
+Not changed: on a page this heavy each step took 4 to 10 s, and closing the context took about
+45 s after the budget ended in run 1, most of it saving a 163 MB video of the canvases (the trace
+took about 15 s). The video stays at 1280x800 so clips stay readable; a longer `--time` suits
+apps like this.

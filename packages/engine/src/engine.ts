@@ -135,8 +135,12 @@ export class Engine {
   /** Visit up to `pages` distinct pages the run reached (start page first, then one per planned feature) and review each. */
   private async reviewMainPages(pages: number, deadlineAt: number, stopped: () => boolean, plan: Plan | null): Promise<void> {
     const urls = pickReviewPages(this.graph.nodesList(), plan, pages);
+    // A page review costs about what the last one did: start another only if that fits, so
+    // the review does not eat verification's time (Port, 19 Dec: 45 s a page, 49 s over).
+    let lastMs = 0;
     for (const url of urls) {
-      if (stopped() || Date.now() >= deadlineAt || this.brain.budget().used >= this.config.budgets.modelCalls) break;
+      if (stopped() || Date.now() + lastMs >= deadlineAt || this.brain.budget().used >= this.config.budgets.modelCalls) break;
+      const began = Date.now();
       try {
         const u = new URL(url);
         const obs = await this.target.perform({
@@ -149,6 +153,7 @@ export class Engine {
       } catch (err) {
         this.log(`Design review of ${url} failed: ${err instanceof Error ? err.message : String(err)}`, "warn");
       }
+      lastMs = Date.now() - began;
     }
   }
 

@@ -6,6 +6,7 @@ import {
   fingerprint,
   normalizeUrl,
   placeholderPath,
+  routePathname,
   skeletonText,
   type SkeletonEntry,
 } from "./fingerprint.js";
@@ -36,6 +37,13 @@ describe("normalizeUrl", () => {
   });
   it("treats two products as the same path", () => {
     expect(normalizeUrl("https://x.test/product/7").path).toBe(normalizeUrl("https://x.test/product/9").path);
+  });
+  it("reads a hash route as the path, and an anchor as no route", () => {
+    // Port (19 Dec): every screen of a hash-routed app read as "/".
+    expect(routePathname(new URL("http://x.test/#/work/project-one"))).toBe("/work/project-one");
+    expect(routePathname(new URL("http://x.test/app/index.html#!/feed?x=1"))).toBe("/app/feed");
+    expect(routePathname(new URL("http://x.test/docs#faq"))).toBe("/docs");
+    expect(normalizeUrl("http://x.test/#/work/42").path).toBe("/work/:id");
   });
   it("keeps non-volatile query values that distinguish screens", () => {
     const a = normalizeUrl("https://x.test/items?sort=price");

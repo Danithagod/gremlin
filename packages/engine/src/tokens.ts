@@ -91,6 +91,9 @@ const STRONG_TEXT = new Set(["text", "ink", "fg", "foreground"]);
 /** Colours that are drawn as lines, marks or patterns, not filled behind text (React Flow's dot grid, 19 Dec). */
 const NOT_A_FILL = new Set(["pattern", "dot", "dots", "handle", "border", "shadow", "ring", "outline", "stroke", "edge", "line", "grid", "divider", "separator", "scrollbar", "track", "thumb", "selection", "focus"]);
 const INVERSE = new Set(["inverse", "inverted", "reverse", "reversed"]);
+/** Fills behind the app's own surfaces (the frame around the page, the dim layer under a dialog): no text is set on them directly (Port's --outer-background, 19 Dec). */
+const BACKDROP = new Set(["outer", "backdrop", "scrim", "overlay"]);
+const isBackdrop = (name: string) => name.toLowerCase().split(/[-_.]+/).some((w) => BACKDROP.has(w));
 const isInverse = (name: string) => name.toLowerCase().split(/[-_.]+/).some((w) => INVERSE.has(w));
 
 function roleOf(name: string): "text" | "surface" | null {
@@ -133,8 +136,9 @@ export function tokenContrastAudit(named: NamedToken[] | undefined, limit = 12):
   const out: TokenPairAudit[] = [];
   for (const t of text) {
     const base = baseOf(t);
-    // Inverse text belongs on inverse (dark-on-light's opposite) surfaces, and only there.
-    const pairs = base ? [byName.get(base)!] : surfaces.filter((s) => isInverse(s.name) === isInverse(t.name));
+    // Inverse text belongs on inverse (dark-on-light's opposite) surfaces, and only there; a
+    // backdrop takes only a foreground named for it.
+    const pairs = base ? [byName.get(base)!] : surfaces.filter((s) => !isBackdrop(s.name) && isInverse(s.name) === isInverse(t.name));
     for (const s of pairs) {
       if (s.name === t.name) continue;
       const ratio = contrastRatio(t.value, s.value);

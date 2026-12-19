@@ -49,6 +49,17 @@ export interface FingerprintInput {
   pathTemplate?: string;
 }
 
+/**
+ * The app's route: on a hash-routed app the hash is the path (`/#/work/one` is /work/one,
+ * under the page's own folder); an anchor (`#faq`) is not a route. Port (19 Dec) is hash
+ * routed, and every screen read as "/", so properties and features could not tell them apart.
+ */
+export function routePathname(url: URL): string {
+  const hash = /^#!?(\/[^?]*)/.exec(url.hash)?.[1];
+  if (!hash) return url.pathname;
+  return url.pathname.replace(/\/index\.html?$/i, "/").replace(/\/+$/, "") + hash;
+}
+
 /** Replace path segments that look like database IDs with a placeholder. */
 export function placeholderPath(pathname: string): string {
   const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -84,7 +95,7 @@ export function normalizeUrl(rawUrl: string, volatileParams: string[] = DEFAULT_
     .map((k) => `${k}=${url.searchParams.getAll(k).slice().sort().join(",")}`);
   return {
     origin: url.origin,
-    path: placeholderPath(url.pathname),
+    path: placeholderPath(routePathname(url)),
     query: params.join("&"),
   };
 }

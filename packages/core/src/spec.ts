@@ -9,6 +9,7 @@
  */
 
 import { descendants, nextSibling, nodeText, parseAriaSnapshot, type AriaNode } from "./aria.js";
+import { routePathname } from "./fingerprint.js";
 
 // ---------------------------------------------------------------------------
 // Types (the zod schemas that validate model output live in spec-schema.ts, so this
@@ -636,7 +637,7 @@ export function pathMatches(pattern: string, path: string): boolean {
 export function scopePathOf(url: string): string {
   try {
     const u = new URL(url);
-    return u.pathname.replace(/\/\d+(?=\/|$)/g, "/:id").replace(/\/[0-9a-f]{8,}(?=\/|$)/gi, "/:id").replace(/\/+$/, "") || "/";
+    return routePathname(u).replace(/\/\d+(?=\/|$)/g, "/:id").replace(/\/[0-9a-f]{8,}(?=\/|$)/gi, "/:id").replace(/\/+$/, "") || "/";
   } catch {
     return url;
   }
