@@ -619,7 +619,9 @@ function ok<T extends object>(summary: string, data: T) {
  */
 function fail(err: unknown) {
   const e = err instanceof ToolError ? err : new ToolError("invalid-input", err instanceof Error ? err.message : String(err));
-  return { isError: true, content: [{ type: "text" as const, text: `Error [${e.code}]: ${e.message}` }] };
+  // For an agent, say which tool comes next: a plan run still mapping the app is the usual case.
+  const next = e.code === "busy" ? " Call gremlin_wait with that runId until it ends (or gremlin_stop), then try again." : "";
+  return { isError: true, content: [{ type: "text" as const, text: `Error [${e.code}]: ${e.message}${next}` }] };
 }
 
 /** The error code in a failed tool result, for clients and tests. */
