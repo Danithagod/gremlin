@@ -41,6 +41,8 @@ let client: Client;
 const seen: Seen[] = [];
 /** Answers by route; a test changes one before it calls. */
 const answers: Record<string, unknown> = {};
+/** When set, the stand-in refuses any other token, as a restarted Studio does. */
+let requiredToken: string | null = null;
 
 function route(method: string, pathname: string, body: Record<string, unknown> | undefined): [number, unknown] {
   if (pathname === "/api/status") return [200, { gremlin: true, tokenOk: true }];
@@ -69,6 +71,10 @@ beforeAll(async () => {
     const url = new URL(req.url ?? "/", "http://127.0.0.1");
     const body = raw ? (JSON.parse(raw) as Record<string, unknown>) : undefined;
     if (url.pathname !== "/api/status") seen.push({ method: req.method ?? "GET", path: url.pathname, body });
+    if (requiredToken && req.headers["x-gremlin-token"] !== requiredToken) {
+      res.writeHead(403, { "content-type": "application/json" });
+      return res.end(JSON.stringify({ error: "This server needs its token for changes.", code: "forbidden" }));
+    }
     const [status, data] = route(req.method ?? "GET", url.pathname, body);
     res.writeHead(status, { "content-type": "application/json" });
     res.end(JSON.stringify(data));
@@ -289,6 +295,25 @@ describe("what tools do with the server's answers", () => {
     const toStart = r.structuredContent!.toStart as { what: string; command: string | null; cwd: string | null }[];
     expect(toStart.map((t) => t.command)).toEqual([null, null, "npm run dev"]);
     expect(text(r)).not.toMatch(/curl|another-repo/);
+  });
+});
+
+describe("a Studio restarted with a new token", () => {
+  it("reads server.json again and retries once, instead of failing every call", async () => {
+    answers["GET /api/runs"] = { runs: [] };
+    expect((await call("gremlin_runs", {})).isError).toBeFalsy();
+    const port = (server.address() as { port: number }).port;
+    const fresh = newToken();
+    writeServerInfo(baseDir, { url: `http://127.0.0.1:${port}/`, port, pid: process.pid, version: "test", token: fresh, startedAt: new Date().toISOString() });
+    requiredToken = fresh;
+    try {
+      seen.length = 0;
+      const r = await call("gremlin_runs", {});
+      expect(r.isError, text(r)).toBeFalsy();
+      expect(seen.filter((s) => s.path === "/api/runs")).toHaveLength(2);
+    } finally {
+      requiredToken = null;
+    }
   });
 });
 

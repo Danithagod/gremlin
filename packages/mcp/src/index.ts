@@ -490,7 +490,7 @@ class Backend {
     return path.dirname(this.opts.baseDir);
   }
 
-  /** Call the server; one retry after finding (or restarting) it, if the connection fails. */
+  /** Call the server; one retry after finding (or restarting) it, if the connection fails or its token changed. */
   async call<T>(method: "GET" | "POST" | "PUT" | "DELETE", route: string, body?: unknown): Promise<T> {
     for (let attempt = 0; ; attempt++) {
       const info = await this.ensure();
@@ -518,6 +518,11 @@ class Backend {
       }
       const data = (await res.json().catch(() => ({}))) as T & { error?: string; code?: string };
       if (!res.ok) {
+        // The Studio was restarted on the same port with a new token: read server.json again, once.
+        if (res.status === 403 && data.code === "forbidden" && attempt === 0) {
+          this.info = null;
+          continue;
+        }
         // An older (or newer) server that does not know a route answers 404 with no code:
         // say that the two halves are different versions instead of "not found".
         if (res.status === 404 && !data.code && info.version && info.version !== this.opts.version) {
