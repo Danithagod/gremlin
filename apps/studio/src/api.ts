@@ -21,7 +21,7 @@ export const api = {
   status: () => fetch("/api/status").then((r) => json<{ brain: "direct" | "opencode" | "off"; keySet: boolean }>(r)),
   check: (url: string) => fetch(`/api/check?url=${encodeURIComponent(url)}`).then((r) => json<{ ok: boolean; status?: number; error?: string }>(r)),
   /** Where Gremlin is pointed for this project, and who chose it (PRD §15.4) */
-  target: () => fetch("/api/target").then((r) => json<{ target: { url: string; from: string; at: string } | null }>(r)),
+  target: () => fetch("/api/target").then((r) => json<{ target: { url: string; from: string; at: string } | null; suggested: string | null }>(r)),
   runs: () => fetch("/api/runs").then((r) => json<{ runs: RunSummary[] }>(r)).then((d) => d.runs),
   run: (id: string) => fetch(`/api/runs/${id}`).then((r) => json<RunSummary>(r)),
   findings: (id: string) => fetch(`/api/runs/${id}/findings`).then((r) => json<{ findings: FindingView[] }>(r)).then((d) => d.findings),

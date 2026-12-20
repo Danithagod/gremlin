@@ -1011,7 +1011,7 @@ the steps with its own model, stays as the second way.
 
 | Tool | Arguments | Returns |
 |---|---|---|
-| `gremlin_app` (2026-12-20) | nothing | The address Gremlin is pointed at and who chose it, every dev server the project declares with its backends and whether each answers, and `toStart`: what to start before testing |
+| `gremlin_app` (2026-12-20) | nothing | The Studio URL; the address Gremlin is pointed at and who chose it (or, with none, the `suggested` likeliest app); every dev server the project declares with its backends, whether each answers and the package.json script that starts it; and `toStart`: what to start, with command and folder |
 | `gremlin_open` | optional `url` (default: where Gremlin is pointed), `minutes` (default 30), `allowDestructive` | `runId`, `studioUrl`, and the first observation |
 | `gremlin_observe` | `runId`, optional `screenshot` (default true) | URL, the screen as text, actions with ids, new signals, a screenshot (also as image content) |
 | `gremlin_act` | `runId`, and `actionId` (with `value` or `option` for fields) or `goto`, `reload`, `press` | Step id, whether the screen changed, URL, timings, new signals |
@@ -1109,6 +1109,25 @@ starts from the target and follows it until someone types there. `gremlin_app` r
 target and the dev servers, and `gremlin_open` and `gremlin_run` use the target when called
 without a `url`. Routes: `GET /api/target` (target and dev servers) and `PUT /api/target`
 (token). There is no built-in default address.
+
+**The agent starts what the app needs (2026-12-20).** Testing starts in the coding agent: the
+server's instructions tell it to call `gremlin_app` first, start every server in `toStart` itself
+in the background (the project's own dev servers: it does not ask the user, and leaves them
+running), call again until `toStart` is empty, give the user the Studio URL, then test. Gremlin
+finds the commands in the project's package.json scripts: the dev server's own folder for the
+app (`"dev": "vite"`), and for its backend a script named like `dev:api`, `dev` or `start` in the
+project folder or a `server`, `api` or `backend` folder that neither starts the frontend nor
+builds. A Studio the MCP server starts never picks a target: with none, `gremlin_app` suggests
+the likeliest app (a folder named web or app over docs or examples, then the most backends), and
+the agent's first session sets it. A dev server counts as down only after 8 seconds without an
+answer, because Vite's first answers are slow. Calls that arrive together share one Studio
+launch, and a second `gremlin studio` in the project stops before serving.
+
+**Pictures in results (2026-12-20).** Agents keep every tool result in their context, and in
+OpenCode's code mode one script calls many tools. Each `gremlin_open`, `gremlin_observe` and
+`gremlin_design` result attaches at most one picture (`gremlin_design_system` the drift pair),
+and only the first 10 of a run; after that the result gives the file path, unless the agent
+passes `screenshot: true` to `gremlin_observe`.
 
 **Run states**, defined once in `packages/core`:
 

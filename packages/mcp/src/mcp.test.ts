@@ -17,7 +17,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { RunManager, serveStudio, newToken, writeServerInfo, findServer } from "@gremlin/server";
-import { createMcpServer, checkTargetUrl, errorCodeOf, routeTimeoutMs, ToolError } from "./index.js";
+import { createMcpServer, checkTargetUrl, errorCodeOf, IMAGES_PER_RUN, routeTimeoutMs, ToolError } from "./index.js";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 const SHOP_PORT = 4387;
@@ -254,6 +254,7 @@ describe("the loop", () => {
     expect(app.isError, app.content[0]?.text).toBeFalsy();
     expect(app.structuredContent!.target).toMatchObject({ url: `${SHOP}/`, from: "agent" });
     expect(app.structuredContent!.toStart).toEqual([]);
+    expect(app.structuredContent!.studioUrl).toBe(`${(await findServer(baseDir))!.url.replace(/\/$/, "")}/`);
     expect(errorCode(await call(client, "gremlin_verdict", { runId, findingId: "GR-001", decision: "bug" }))).toBe("not-finished");
   });
 
@@ -403,11 +404,24 @@ describe("an agent session", () => {
     expect(d.issues.every((i) => i.facts.length === 1)).toBe(true);
     expect(new Set(d.issues.flatMap((i) => i.viewports))).toEqual(new Set(["1280x800", "390x844"]));
     expect(d.screenshot && fs.existsSync(d.screenshot)).toBe(true);
-    expect(r.content.filter((c) => c.type === "image").length).toBeGreaterThan(0);
+    // One picture at most, so code-mode scripts that call it on many pages stay small.
+    expect(r.content.filter((c) => c.type === "image").length).toBe(1);
     // The viewport was put back.
     const obs = await call(client, "gremlin_observe", { runId, screenshot: false });
     expect(obs.isError).toBeFalsy();
   }, 120_000);
+
+  it("stops attaching screenshots after the run's budget, unless the agent asks for one", async () => {
+    let withoutImage: Result | null = null;
+    for (let i = 0; i <= IMAGES_PER_RUN && !withoutImage; i++) {
+      const r = await call(client, "gremlin_observe", { runId });
+      if (!r.content.some((c) => c.type === "image")) withoutImage = r;
+    }
+    expect(withoutImage, "a screenshot was attached to every observation").not.toBeNull();
+    expect(withoutImage!.content[0]?.text).toMatch(/not attached.*\.png/);
+    const asked = await call(client, "gremlin_observe", { runId, screenshot: true });
+    expect(asked.content.some((c) => c.type === "image")).toBe(true);
+  }, 60_000);
 
   it("finishes, then confirms only the real bug", async () => {
     const fin = await call(client, "gremlin_finish", { runId });

@@ -120,13 +120,16 @@ export function Launch({ onStarted, onOpenRun }: { onStarted: (run: RunSummary) 
   // it), never a built-in default. It follows the target until someone types here.
   const [url, setUrl] = useState("");
   const typed = useRef(false);
-  const target = useQuery({ queryKey: ["target"], queryFn: api.target, refetchInterval: 5000 }).data?.target ?? null;
+  const pointed = useQuery({ queryKey: ["target"], queryFn: api.target, refetchInterval: 5000 }).data;
+  const target = pointed?.target ?? null;
+  // Before anything chose an address: the dev server most likely to be the app.
+  const aim = target?.url ?? pointed?.suggested ?? null;
   useEffect(() => {
-    if (target?.url && !typed.current) {
-      setUrl(target.url);
+    if (aim && !typed.current) {
+      setUrl(aim);
       setCheck({ state: "idle" });
     }
-  }, [target?.url]);
+  }, [aim]);
   const [preset, setPreset] = useState("full");
   const [modes, setModes] = useState<ModeId[]>(ALL_MODES);
   const [steps, setSteps] = useState(250);
@@ -282,7 +285,9 @@ export function Launch({ onStarted, onOpenRun }: { onStarted: (run: RunSummary) 
                   {check.text ??
                     (target && url === target.url
                       ? `Gremlin is pointed here (${POINTED[target.from] ?? target.from}). Check that it and its backends answer.`
-                      : "Start your app first, then paste its address. Only test apps you own.")}
+                      : !target && url === pointed?.suggested
+                        ? "The app this project's dev servers suggest. Check that it and its backends answer."
+                        : "Start your app first, then paste its address. Only test apps you own.")}
                 </p>
               </div>
 

@@ -38,6 +38,9 @@ const VITE_CONFIG = /^vite\.config\.(ts|js|mjs|mts|cjs|cts)$/;
 /** At most this many folders are read, so a project in an odd place (a home or temp folder) stays fast. */
 const MAX_FOLDERS = 300;
 
+/** How long a dev server may take to answer before it counts as down: Vite's first answers are slow. */
+export const APP_TIMEOUT_MS = 8000;
+
 /** Dev server config files in the project folder and two levels below it. */
 function configFiles(root: string): string[] {
   const out: string[] = [];
@@ -178,8 +181,77 @@ export async function checkBackend(b: Backend & { file: string }): Promise<Readi
 export async function checkReadiness(url: string, projectRoot: string): Promise<ReadinessProblem[]> {
   const problems: ReadinessProblem[] = [];
   const backends = backendsFor(projectRoot, url);
-  const [appUp, ...checked] = await Promise.all([answers(url, 4000), ...backends.map((b) => checkBackend(b))]);
+  // A Vite dev server can take seconds to answer its first requests while it bundles dependencies.
+  const [appUp, ...checked] = await Promise.all([answers(url, APP_TIMEOUT_MS), ...backends.map((b) => checkBackend(b))]);
   if (!appUp) problems.push({ what: "app", message: `Nothing answers at ${url}. Start the app's dev server, then try again.` });
   for (const problem of checked) if (problem) problems.push(problem);
   return problems;
+}
+
+/** A command that starts a server, from the project's own package.json scripts. */
+export interface StartHint {
+  /** e.g. "npm run dev" */
+  command: string;
+  /** Absolute folder to run it in */
+  cwd: string;
+}
+
+function scripts(folder: string): Record<string, string> {
+  try {
+    const pkg = JSON.parse(fs.readFileSync(path.join(folder, "package.json"), "utf8")) as { scripts?: Record<string, unknown> };
+    return Object.fromEntries(Object.entries(pkg.scripts ?? {}).filter((e): e is [string, string] => typeof e[1] === "string"));
+  } catch {
+    return {};
+  }
+}
+
+const FRONTEND = /\b(vite|react-scripts\s+start|next\s+dev|astro\s+dev|svelte-kit\s+dev|nuxt\s+dev)\b/;
+const NOT_A_SERVER = /\b(build|preview|test|lint|check|typecheck|format)\b|--prefix|vitest/;
+
+/** The script in a dev server's folder that starts it (`"dev": "vite"`), or null. */
+export function appStartHint(projectRoot: string, server: DevServer): StartHint | null {
+  const cwd = path.join(projectRoot, path.dirname(server.file));
+  const found = Object.entries(scripts(cwd))
+    .filter(([name, cmd]) => FRONTEND.test(cmd) && !NOT_A_SERVER.test(cmd) && !/build|preview|test/.test(name))
+    .sort(([a], [b]) => (a === "dev" ? -1 : b === "dev" ? 1 : a === "start" ? -1 : b === "start" ? 1 : 0))[0];
+  return found ? { command: `npm run ${found[0]}`, cwd } : null;
+}
+
+const BACKEND_NAMES = ["dev:api", "dev:server", "dev:backend", "api", "server", "backend", "dev", "start", "serve"];
+
+/**
+ * The script that likely starts a dev server's backend: in the project folder, the dev server's
+ * parent folders, or a sibling folder named server, api or backend; a script with a backend name
+ * that does not start the frontend or build anything. A guess: the agent checks it answers.
+ */
+export function backendStartHint(projectRoot: string, server: DevServer): StartHint | null {
+  const appDir = path.join(projectRoot, path.dirname(server.file));
+  const folders = [projectRoot, ...["server", "api", "backend"].map((f) => path.join(projectRoot, f))];
+  for (let d = path.dirname(appDir); d.startsWith(projectRoot) && d !== projectRoot; d = path.dirname(d)) folders.unshift(d);
+  for (const cwd of folders) {
+    if (path.resolve(cwd) === path.resolve(appDir)) continue;
+    const all = scripts(cwd);
+    for (const name of BACKEND_NAMES) {
+      const cmd = all[name];
+      if (cmd && !FRONTEND.test(cmd) && !NOT_A_SERVER.test(cmd)) return { command: `npm run ${name}`, cwd };
+    }
+  }
+  return null;
+}
+
+const MAIN = /^(web|app|client|frontend|ui|site|www)$/i;
+const SIDE = /^(docs?|storybook|examples?|demos?|playground|sandbox)$/i;
+
+/**
+ * The dev server most likely to be the app, for a project Gremlin is not pointed at yet: one in a
+ * folder like web or app over docs or examples, then the one with the most backends, then the
+ * shallowest.
+ */
+export function likeliestApp(servers: DevServer[]): DevServer | null {
+  const score = (s: DevServer) => {
+    const parts = path.posix.dirname(s.file).split("/").filter((p) => p !== ".");
+    const name = parts.at(-1) ?? "";
+    return (MAIN.test(name) || parts.length === 0 ? 100 : 0) - (parts.some((p) => SIDE.test(p)) ? 100 : 0) + s.backends.length * 10 - parts.length;
+  };
+  return [...servers].sort((a, b) => score(b) - score(a))[0] ?? null;
 }

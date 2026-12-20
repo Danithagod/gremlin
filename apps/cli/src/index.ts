@@ -19,7 +19,7 @@ import {
 import { createBrain, checkBrainConnection, modelConfigured, NO_MODEL_HELP } from "@gremlin/brain";
 import {
   Engine, defaultBudgets, precision, reviews, readProjectConfig, writeDesignConfig, loadDesignReference, suggestTokenFiles,
-  answers, checkBackend, checkReadiness, findDevServers,
+  answers, checkBackend, checkReadiness, findDevServers, likeliestApp,
 } from "@gremlin/engine";
 import { browserInstalled, createWebTarget, ensureBrowser, verifyRepro } from "@gremlin/target-web";
 import { RunManager, serveStudio, findServer, newToken, writeServerInfo, clearServerInfo } from "@gremlin/server";
@@ -140,18 +140,22 @@ async function chooseTarget(baseDir: string, given?: string): Promise<void> {
     if (!point(given)) process.exitCode = 1;
   } else {
     const saved = manager.target();
+    // Started by the MCP server or a script: keep what is there and probe nothing. gremlin_app
+    // suggests the likeliest app, and the agent's first session sets the target.
+    if (!process.stdin.isTTY) return;
     const options: { url: string; label: string; up: boolean }[] = [];
     const port = (u: string) => new URL(u).port || "80";
     const add = async (url: string, label: string) => {
       if (!options.some((o) => port(o.url) === port(url))) options.push({ url, label, up: await answers(url, 2000) });
     };
     if (saved) await add(saved.url, "used last");
-    for (const s of findDevServers(root)) await add(`http://localhost:${s.port}/`, s.file);
+    // The likeliest app first (web or app over docs), then the others.
+    const servers = findDevServers(root);
+    const likely = likeliestApp(servers);
+    for (const s of likely ? [likely, ...servers.filter((x) => x !== likely)] : servers) await add(`http://localhost:${s.port}/`, s.file);
     const best = options.find((o) => o.up && o.label === "used last") ?? options.find((o) => o.up) ?? options[0];
     const state = (o: { up: boolean }) => (o.up ? "answering" : "not running yet");
-    if (!process.stdin.isTTY) {
-      if (!saved && best) manager.setTarget(best.url, "studio-start");
-    } else {
+    {
       const rl = (await import("node:readline/promises")).createInterface({ input: process.stdin, output: process.stdout });
       try {
         if (best) {
@@ -194,7 +198,7 @@ async function launchServer(baseDir: string, port: number): Promise<string> {
     env: process.env,
   });
   child.unref();
-  for (let i = 0; i < 60; i++) {
+  for (let i = 0; i < 240; i++) {
     await new Promise((r) => setTimeout(r, 250));
     const info = await findServer(baseDir);
     if (info) return info.url;
@@ -394,6 +398,12 @@ program
     const dir = studioDir();
     if (!fs.existsSync(path.join(dir, "index.html"))) {
       console.warn("The Studio is not built yet. Run: bun run --filter @gremlin/studio build");
+    }
+    // Another start (the MCP server's, say) may have finished while this one asked its question.
+    const raced = await findServer(baseDir);
+    if (raced) {
+      console.log(`Gremlin Studio is already running for this project at ${raced.url}`);
+      return;
     }
     const manager = new RunManager(baseDir);
     const token = newToken();

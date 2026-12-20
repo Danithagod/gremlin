@@ -94,18 +94,35 @@ export const statusShape = {
   error: z.string().optional(),
 };
 
+const startHint = z.object({ command: z.string(), cwd: z.string() });
+
+/**
+ * Pictures attached to tool results, per run. Agents keep every result in their context, and in
+ * code mode one script can call many tools: 54 attached screenshots (5.7 MB) in one OpenCode
+ * result made the model's provider refuse the request. Past the budget, results give the path.
+ */
+export const IMAGES_PER_RUN = 10;
+const MAX_IMAGE_BYTES = 1_000_000;
+
 export const schemas = {
   gremlin_app: {
     input: {},
     output: {
       target: z.object({ url: z.string(), from: z.string(), at: z.string() }).nullable().describe("The address Gremlin is pointed at, and who chose it"),
+      suggested: z.string().nullable().describe("With no target: the dev server most likely to be the app"),
+      studioUrl: z.string().describe("The Gremlin Studio for this project: give it to the user"),
       devServers: z.array(z.object({
         file: z.string(),
         url: z.string(),
         answering: z.boolean(),
-        backends: z.array(z.object({ origin: z.string(), paths: z.array(z.string()), answering: z.boolean(), problem: z.string().nullable() })),
+        start: startHint.nullable(),
+        backends: z.array(z.object({ origin: z.string(), paths: z.array(z.string()), answering: z.boolean(), problem: z.string().nullable(), start: startHint.nullable() })),
       })).describe("Every dev server the project declares, with the backends it proxies to"),
-      toStart: z.array(z.string()).describe("What must be started before testing the target, empty when it is ready"),
+      toStart: z.array(z.object({
+        what: z.string(),
+        command: z.string().nullable().describe("The package.json script that likely starts it; null when none was found (read the project's scripts)"),
+        cwd: z.string().nullable().describe("The folder to run the command in"),
+      })).describe("What must be started, in the background, before testing the target; empty when it is ready"),
     },
   },
   gremlin_run: {
@@ -127,7 +144,7 @@ export const schemas = {
     input: {
       url: z.string().optional().describe("The app's local address, e.g. http://localhost:3000. Omit to use the address Gremlin is pointed at (gremlin_app)."),
       minutes: z.number().int().min(1).max(120).optional().describe("Session time limit (default 30). The session also ends after 10 idle minutes."),
-      allowDestructive: z.boolean().optional().describe("Allow deleting, paying, signing out and similar actions (default false)"),
+      allowDestructive: z.boolean().optional().describe("Allow deleting, paying, signing out and similar actions (default false). Only when the user asked for it."),
     },
     output: { runId: z.string(), studioUrl: z.string(), ...observationShape },
   },
@@ -413,10 +430,19 @@ export interface McpOptions {
 
 class Backend {
   private info: ServerInfo | null = null;
+  private starting: Promise<ServerInfo> | null = null;
   constructor(private opts: McpOptions) {}
 
-  private async ensure(): Promise<ServerInfo> {
-    if (this.info) return this.info;
+  /** Calls that arrive together share one search or launch, so one project never gets two servers. */
+  private ensure(): Promise<ServerInfo> {
+    if (this.info) return Promise.resolve(this.info);
+    this.starting ??= this.findOrLaunch().finally(() => {
+      this.starting = null;
+    });
+    return this.starting;
+  }
+
+  private async findOrLaunch(): Promise<ServerInfo> {
     let info = await findServer(this.opts.baseDir);
     if (!info) {
       try {
@@ -498,7 +524,8 @@ class Backend {
   /** The address Gremlin is pointed at, for a tool called without one. */
   async targetUrl(given: string | undefined): Promise<string> {
     if (given) return given;
-    const { target } = await this.call<{ target: { url: string } | null }>("GET", "/api/target");
+    const { target, suggested } = await this.call<{ target: { url: string } | null; suggested: string | null }>("GET", "/api/target");
+    if (!target && suggested) return suggested;
     if (!target) {
       throw new ToolError("invalid-url", "No address given, and Gremlin is not pointed at an app yet. Pass url (see gremlin_app for the project's dev servers).");
     }
@@ -620,15 +647,20 @@ export function createMcpServer(opts: McpOptions): McpServer {
     { name: "gremlin", version: opts.version },
     {
       instructions:
+        "Start here, every time: call gremlin_app. It returns the Studio URL and every server the app needs, with whether each answers and the command that starts it. " +
+        "Start each one in toStart yourself, in the background so it keeps running (they are this project's own dev servers: do not ask the user, and do not stop them when you finish), " +
+        "call gremlin_app again until toStart is empty, then give the user the studioUrl to watch, and begin. " +
+        `Screenshots: each gremlin_open, gremlin_observe and gremlin_design result attaches at most one picture, and only the first ${IMAGES_PER_RUN} of a run; after that results give the file path. ` +
+        "Keep each script or turn to a few Gremlin calls, so results stay small. " +
+        "Never pass allowDestructive unless the user asked for destructive actions in this conversation. " +
         "Gremlin is a test harness for the web app you are building, run on its local dev server. You drive a real browser; Gremlin watches every step " +
         "(errors, failed requests, dead controls, slow interactions, layout, accessibility), its own model checks what each screen should do, and every bug " +
         "is reproduced in fresh browsers before it counts. First contact with an app: gremlin_plan with its local URL, then answer the plan's questions from the code " +
         "(ask the user only what the code cannot tell); runs then test feature by feature in dependency order. The loop: gremlin_open with the app's local URL (give the user the studioUrl to watch live), " +
         "gremlin_observe, gremlin_act on the screens you changed, gremlin_flag anything wrong with a check Gremlin can test, gremlin_design on screens you changed to catch visual drift (fonts, spacing, colours, alignment), gremlin_finish, gremlin_wait, " +
         "gremlin_findings with status=confirmed, gremlin_finding for steps and the repro script, fix the code, then gremlin_replay to confirm the fix. " +
-        "Call gremlin_app first: it says which address Gremlin is pointed at and which servers must be running (start them in your own terminal). " +
         "Before every run and session Gremlin checks that the app and the backends its dev server proxies to answer; if gremlin_open or gremlin_run returns app-not-ready, " +
-        "start what it names in your own terminal (keep it running), wait until it answers, then call again. " +
+        "call gremlin_app, start what toStart names in the background, wait until it answers, then call again. " +
         "gremlin_run instead lets Gremlin explore on its own with its model, following the plan. After a run, gremlin_design_system shows the design " +
         "Gremlin learned across screens and where screens drift from it; accept it to save DESIGN.md for the next screens you build.",
     },
@@ -649,24 +681,39 @@ export function createMcpServer(opts: McpOptions): McpServer {
     },
     async () => {
       try {
+        type Start = { command: string; cwd: string } | null;
         const got = await backend.call<{
           target: { url: string; from: string; at: string } | null;
-          devServers: { file: string; url: string; answering: boolean; backends: { origin: string; paths: string[]; answering: boolean; problem: string | null }[] }[];
+          suggested: string | null;
+          devServers: { file: string; url: string; answering: boolean; start: Start; backends: { origin: string; paths: string[]; answering: boolean; problem: string | null; start: Start }[] }[];
         }>("GET", "/api/target");
-        const toStart: string[] = [];
+        const toStart: { what: string; command: string | null; cwd: string | null }[] = [];
         const port = (u: string) => new URL(u).port;
-        const serving = got.target ? got.devServers.find((s) => port(s.url) === port(got.target!.url)) : undefined;
-        if (got.target && serving) {
-          if (!serving.answering) toStart.push(`The dev server in ${serving.file} (it serves ${serving.url})`);
-          for (const b of serving.backends) if (b.problem) toStart.push(b.problem);
+        const aim = got.target?.url ?? got.suggested;
+        const serving = aim ? got.devServers.find((s) => port(s.url) === port(aim)) : undefined;
+        const need = (what: string, start: Start) => {
+          if (start && toStart.some((t) => t.command === start.command && t.cwd === start.cwd)) return;
+          toStart.push({ what, command: start?.command ?? null, cwd: start?.cwd ?? null });
+        };
+        if (serving) {
+          // Backends first: the app's first screen calls them.
+          for (const b of serving.backends) if (b.problem) need(b.problem, b.start);
+          if (!serving.answering) need(`The dev server in ${serving.file}, which serves ${serving.url}`, serving.start);
         }
-        const data = { target: got.target, devServers: got.devServers, toStart };
+        const studioUrl = backend.studioUrl.replace(/\/$/, "") + "/";
+        const data = { target: got.target, suggested: got.suggested, studioUrl, devServers: got.devServers, toStart };
         const lines = [
-          got.target ? `Pointed at ${got.target.url} (chosen ${FROM_TEXT[got.target.from] ?? got.target.from}).` : "Not pointed at an app yet: pass url to gremlin_open.",
+          `Gremlin Studio: ${studioUrl} (give this to the user).`,
+          got.target
+            ? `Pointed at ${got.target.url} (chosen ${FROM_TEXT[got.target.from] ?? got.target.from}).`
+            : got.suggested
+              ? `Not pointed at an app yet; the likeliest is ${got.suggested}, which gremlin_open and gremlin_run use without a url.`
+              : "Not pointed at an app yet: pass url to gremlin_open.",
           ...got.devServers.map((s) =>
             `${s.file}: ${s.url} ${s.answering ? "answering" : "not running"}${s.backends.map((b) => `; backend ${b.origin} (${b.paths.join(", ")}) ${b.answering ? "answering" : "not ready"}`).join("")}`,
           ),
-          toStart.length ? `Start first: ${toStart.join(" ")}` : got.target ? "Ready to test." : "",
+          ...toStart.map((t) => `Start in the background: ${t.command ? `\`${t.command}\` in ${t.cwd}` : "(no script found: read the project's package.json)"}: ${t.what}`),
+          toStart.length ? "Then call gremlin_app again." : aim ? "Ready to test." : "",
         ].filter(Boolean);
         return ok(lines.join("\n"), data);
       } catch (err) {
@@ -714,16 +761,22 @@ export function createMcpServer(opts: McpOptions): McpServer {
   const agentCall = <T>(runId: string, body: Record<string, unknown>) =>
     backend.call<T>("POST", `/api/runs/${encodeURIComponent(runId)}/agent`, body);
   type Observation = z.infer<z.ZodObject<typeof observationShape>>;
-  /** Observation result: absolute screenshot path, and the screenshot attached as an image. */
-  const observed = (runId: string, obs: Observation, extra: Record<string, unknown>, line: string) => {
+  const imagesSent = new Map<string, number>();
+  /** A picture for a result, within the run's budget (forced: the agent asked for it by name). */
+  const picture = (runId: string, file: string | null, forced = false): { type: "image"; data: string; mimeType: string } | null => {
+    if (!file || !fs.existsSync(file) || fs.statSync(file).size > MAX_IMAGE_BYTES) return null;
+    const used = imagesSent.get(runId) ?? 0;
+    if (used >= IMAGES_PER_RUN && !forced) return null;
+    imagesSent.set(runId, used + 1);
+    return { type: "image", data: fs.readFileSync(file).toString("base64"), mimeType: "image/png" };
+  };
+  /** Observation result: absolute screenshot path, and the screenshot attached while the budget lasts. */
+  const observed = (runId: string, obs: Observation, extra: Record<string, unknown>, line: string, forced = false) => {
     const abs = obs.screenshot ? path.join(backend.runsDir, runId, obs.screenshot) : null;
     const data = { ...extra, ...obs, screenshot: abs };
-    const result = ok(line, data);
-    if (abs && fs.existsSync(abs)) {
-      (result.content as { type: string; text?: string; data?: string; mimeType?: string }[]).push({
-        type: "image", data: fs.readFileSync(abs).toString("base64"), mimeType: "image/png",
-      });
-    }
+    const image = picture(runId, abs, forced);
+    const result = ok(abs && !image ? `${line} Screenshot (not attached, to keep results small): ${abs}` : line, data);
+    if (image) (result.content as { type: string }[]).push(image);
     return result;
   };
   const signalLine = (signals: { detector: string; message: string }[]) =>
@@ -772,7 +825,7 @@ export function createMcpServer(opts: McpOptions): McpServer {
     async ({ runId, screenshot }) => {
       try {
         const obs = await agentCall<Observation>(runId, { op: "observe", screenshot: screenshot ?? true });
-        return observed(runId, obs, {}, `${obs.url}: ${obs.actions.length} actions.${signalLine(obs.signals)}`);
+        return observed(runId, obs, {}, `${obs.url}: ${obs.actions.length} actions.${signalLine(obs.signals)}`, screenshot === true);
       } catch (err) {
         return fail(err);
       }
@@ -871,27 +924,12 @@ export function createMcpServer(opts: McpOptions): McpServer {
               : data.modelReviewed
                 ? ""
                 : "\nThe model gave no usable answer, so each measured fact is listed as its own issue.");
-        const images: { type: "image"; data: string; mimeType: string }[] = [];
-        const MAX_IMAGE = 1_000_000; // per file: the full screenshot can be 1280x2400
-        const MAX_TOTAL = 3_000_000; // across all attachments, so many issues cannot blow up the result
-        let attached = 0;
-        const omitted: string[] = [];
-        const attach = (file: string | null) => {
-          if (!file || !fs.existsSync(file)) return;
-          const size = fs.statSync(file).size;
-          if (size > MAX_IMAGE || attached + size > MAX_TOTAL) {
-            omitted.push(file);
-            return;
-          }
-          attached += size;
-          images.push({ type: "image", data: fs.readFileSync(file).toString("base64"), mimeType: "image/png" });
-        };
-        for (const issue of data.issues) attach(issue.crop);
-        attach(shot);
-        const notes = omitted.length
-          ? `\n${omitted.length} image(s) not attached (too large); their paths are in this result${shot && omitted.includes(shot) ? `, including the full screenshot ${shot}` : ""}.`
-          : "";
-        return { content: [{ type: "text" as const, text: text + notes }, ...images], structuredContent: data };
+        // One picture: the first issue's outlined crop, or the screen when nothing was found.
+        // Every crop and the screenshot keep their paths in the result.
+        const first = data.issues.find((i) => i.crop)?.crop ?? shot;
+        const image = picture(runId, first);
+        const notes = first && !image ? `\nPictures not attached, to keep results small: their paths are in this result (${first}).` : "";
+        return { content: [{ type: "text" as const, text: text + notes }, ...(image ? [image] : [])], structuredContent: data };
       } catch (err) {
         return fail(err);
       }
@@ -1147,7 +1185,8 @@ export function createMcpServer(opts: McpOptions): McpServer {
         // The first drift pair, as pictures: established first, then the drift.
         const first = drift.find((d) => d.status === "drift" && d.crop && d.compareCrop);
         for (const file of first ? [first.compareCrop!, first.crop!] : []) {
-          if (fs.existsSync(file)) (result.content as { type: string; data?: string; mimeType?: string }[]).push({ type: "image", data: fs.readFileSync(file).toString("base64"), mimeType: "image/png" });
+          const image = picture(got.runId ?? "design-system", file);
+          if (image) (result.content as { type: string }[]).push(image);
         }
         return result;
       } catch (err) {

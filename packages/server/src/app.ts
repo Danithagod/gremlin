@@ -8,7 +8,7 @@ import { serveStatic } from "@hono/node-server/serve-static";
 import { resolveBrainKind } from "@gremlin/brain";
 import { isRunId, parseTargetUrl } from "@gremlin/core";
 import { AppNotReadyError, BusyError, NoModelError, type RunManager } from "./run-manager.js";
-import { AgentCommandError, answers, checkBackend, checkReadiness, findDevServers, type AgentCommand } from "@gremlin/engine";
+import { AgentCommandError, APP_TIMEOUT_MS, answers, appStartHint, backendStartHint, checkBackend, checkReadiness, findDevServers, likeliestApp, type AgentCommand } from "@gremlin/engine";
 
 export function createApp(manager: RunManager, opts: { studioDir?: string; fontDir?: string; token?: string } = {}) {
   const app = new Hono();
@@ -125,20 +125,24 @@ export function createApp(manager: RunManager, opts: { studioDir?: string; fontD
   // backends and whether each answers now: what must be running before a run. Only the
   // project's own local addresses are probed.
   app.get("/api/target", async (c) => {
+    const found = findDevServers(manager.projectRoot());
+    const likely = likeliestApp(found);
     const servers = await Promise.all(
-      findDevServers(manager.projectRoot()).map(async (s) => {
+      found.map(async (s) => {
         const url = `http://localhost:${s.port}/`;
+        const backendStart = backendStartHint(manager.projectRoot(), s);
         const [up, backends] = await Promise.all([
-          answers(url, 2000),
+          answers(url, APP_TIMEOUT_MS),
           Promise.all(s.backends.map(async (b) => {
             const problem = await checkBackend({ ...b, file: s.file });
-            return { ...b, answering: problem === null, problem: problem?.message ?? null };
+            return { ...b, answering: problem === null, problem: problem?.message ?? null, start: backendStart };
           })),
         ]);
-        return { file: s.file, url, answering: up, backends };
+        return { file: s.file, url, answering: up, start: appStartHint(manager.projectRoot(), s), backends };
       }),
     );
-    return c.json({ target: manager.target(), devServers: servers });
+    // Before anything chose an address: the dev server most likely to be the app.
+    return c.json({ target: manager.target(), suggested: likely ? `http://localhost:${likely.port}/` : null, devServers: servers });
   });
 
   app.put("/api/target", async (c) => {

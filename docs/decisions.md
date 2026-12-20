@@ -2331,3 +2331,40 @@ Agreed change (PRD §15.4 "Where Gremlin points", §14 tool table):
 Checked: server tests for the target routes (no target at first, the dev server list, PUT with and
 without the token, a run moving the target); MCP tests for `gremlin_app` after the agent's run and
 `gremlin_open` without a url opening the target.
+
+## 20 Dec 2026: testing starts in the coding agent, which starts the app's servers (asked by Danish)
+
+Danish: testing should start in OpenCode. The agent starts every server the app needs without
+asking the user, then gives the Studio URL; put it in the system prompt.
+
+I first ran it myself and read the two OpenCode sessions Danish had run. What I found:
+- Both of Danish's sessions ended with "Invalid request. Check the request parameters." from the
+  model's provider after about 20 minutes. OpenCode 2.6 calls MCP tools in code mode (the model
+  writes a script that calls `tools.gremlin.*`), and every picture from every call in a script
+  is attached to the result: one script that ran `gremlin_design` on three pages at two widths
+  returned 54 pictures, 5.7 MB; the session's tool results reached 9.3 million characters.
+- The MCP server started two Studios for one project (4318 and 4319): tool calls that arrived
+  together each launched one, and the start question made the launch slower.
+- A Studio started by the MCP server, with nothing running yet, pointed Gremlin at the docs app
+  (the first config found) instead of the web app.
+- Gremlin reported the docs app down while it was starting: Vite's first answers took longer
+  than the 2-second probe.
+
+Agreed change (PRD §15.4 "The agent starts what the app needs", "Pictures in results"):
+- The server's instructions: call `gremlin_app` first, start each server in `toStart` in the
+  background without asking, call again until it is empty, give the user the Studio URL, then test.
+- `gremlin_app` returns `studioUrl`, `suggested` (the likeliest app when no target), and for every
+  dev server and backend the package.json script that starts it; `toStart` items carry
+  `command` and `cwd`. `gremlin_open` and `gremlin_run` use the suggestion without a url.
+- One picture per result and 10 per run; past that, the path (`screenshot: true` still attaches).
+- One Studio launch shared by concurrent calls, a 60-second wait for it, and a second
+  `gremlin studio` stops before serving. A Studio without a terminal never picks a target.
+- Dev servers count as down after 8 seconds without an answer.
+
+Checked by running it: a headless `opencode run` on Voice-router with Danish's kind of prompt
+("use Gremlin to test the UI and deeply review the app; use the studio") called `gremlin_app`,
+started `npm run dev:api`, `npm run dev` in web and in docs in the background without asking,
+planned http://localhost:5173/, answered the plan's questions from the code, started a run and
+gave the Studio link. Tests cover the start commands (Voice-router's layout and an app at the
+root), the suggestion, the target route's new fields, the picture budget and one picture per
+design result.

@@ -449,7 +449,7 @@ describe("where Gremlin is pointed", () => {
     const first = await get();
     expect(first.target).toBeNull();
     expect(first.devServers).toEqual([
-      { file: "web/vite.config.ts", url: "http://localhost:5199/", answering: false, backends: [expect.objectContaining({ origin: "http://127.0.0.1:5198", answering: false })] },
+      { file: "web/vite.config.ts", url: "http://localhost:5199/", answering: false, start: null, backends: [expect.objectContaining({ origin: "http://127.0.0.1:5198", answering: false, start: null })] },
     ]);
 
     const put = (body: unknown, token?: string) => app.request("http://127.0.0.1/api/target", { method: "PUT", headers: { "content-type": "application/json", ...(token ? { "x-gremlin-token": token } : {}) }, body: JSON.stringify(body) });

@@ -9,7 +9,7 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { backendsFor, checkReadiness, findDevServers } from "./readiness.js";
+import { appStartHint, backendStartHint, backendsFor, checkReadiness, findDevServers, likeliestApp } from "./readiness.js";
 
 const cleanup: (() => void)[] = [];
 afterEach(() => {
@@ -78,6 +78,40 @@ describe("finding the app's backends", () => {
     expect(backendsFor(root, "http://localhost:5173/")).toEqual([{ origin: "http://127.0.0.1:3000", paths: ["/health", "/v1"], file: "web/vite.config.ts" }]);
     // Testing the backend itself, or a page on another port: nothing behind it to check.
     expect(backendsFor(root, "http://127.0.0.1:3100/")).toEqual([]);
+  });
+});
+
+describe("the commands that start them", () => {
+  it("finds the dev server's own script and the backend's script in the project folder, never a build or a frontend", () => {
+    const root = project({
+      "package.json": JSON.stringify({ scripts: { dev: "tsx watch src/server.ts", "dev:api": "tsx watch src/server.ts", "dev:web": "npm --prefix web run dev", build: "tsc", start: "node dist/server.js" } }),
+      "web/vite.config.ts": VOICE_ROUTER_STYLE(3000),
+      "web/package.json": JSON.stringify({ scripts: { build: "tsc -b && vite build", preview: "vite preview", dev: "vite" } }),
+      "site/vite.config.ts": "export default {}",
+      "site/package.json": JSON.stringify({ scripts: { build: "vite build" } }),
+    });
+    const [site, web] = findDevServers(root).sort((a, b) => a.file.localeCompare(b.file));
+    expect(appStartHint(root, web!)).toEqual({ command: "npm run dev", cwd: path.join(root, "web") });
+    expect(backendStartHint(root, web!)).toEqual({ command: "npm run dev:api", cwd: root });
+    // No script that starts the site: the agent reads the scripts itself.
+    expect(appStartHint(root, site!)).toBeNull();
+  });
+
+  it("suggests the app over the docs when nothing chose an address yet", () => {
+    const root = project({ "docs/vite.config.ts": VOICE_ROUTER_STYLE(3000, 5174), "web/vite.config.ts": VOICE_ROUTER_STYLE(3000) });
+    expect(likeliestApp(findDevServers(root))?.file).toBe("web/vite.config.ts");
+    expect(likeliestApp([])).toBeNull();
+  });
+
+  it("skips a root script that starts the frontend when the app is at the root", () => {
+    const root = project({
+      "vite.config.ts": VOICE_ROUTER_STYLE(4000),
+      "package.json": JSON.stringify({ scripts: { dev: "vite", start: "vite preview" } }),
+      "server/package.json": JSON.stringify({ scripts: { dev: "nodemon index.js" } }),
+    });
+    const [app] = findDevServers(root);
+    expect(appStartHint(root, app!)).toEqual({ command: "npm run dev", cwd: root });
+    expect(backendStartHint(root, app!)).toEqual({ command: "npm run dev", cwd: path.join(root, "server") });
   });
 });
 
