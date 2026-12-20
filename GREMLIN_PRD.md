@@ -1011,7 +1011,8 @@ the steps with its own model, stays as the second way.
 
 | Tool | Arguments | Returns |
 |---|---|---|
-| `gremlin_open` | `url`, optional `minutes` (default 30), `allowDestructive` | `runId`, `studioUrl`, and the first observation |
+| `gremlin_app` (2026-12-20) | nothing | The address Gremlin is pointed at and who chose it, every dev server the project declares with its backends and whether each answers, and `toStart`: what to start before testing |
+| `gremlin_open` | optional `url` (default: where Gremlin is pointed), `minutes` (default 30), `allowDestructive` | `runId`, `studioUrl`, and the first observation |
 | `gremlin_observe` | `runId`, optional `screenshot` (default true) | URL, the screen as text, actions with ids, new signals, a screenshot (also as image content) |
 | `gremlin_act` | `runId`, and `actionId` (with `value` or `option` for fields) or `goto`, `reload`, `press` | Step id, whether the screen changed, URL, timings, new signals |
 | `gremlin_flag` | `runId`, `title`, `expected`, `actual`, `check`, optional `severity` | Recorded; the `check` (text, element, count, value or url) is what replay tests |
@@ -1019,7 +1020,7 @@ the steps with its own model, stays as the second way.
 | `gremlin_design_reference` | optional `tokens`, `references`, `notes` | The design reference and what was read from it, likely token files, missing files |
 | `gremlin_declare` (2026-12-17) | nothing to list; `page`, `claim`, optional `when`, `kind`, `id` to add or replace; `remove`; or `runId` | The declared claims in `gremlin.properties.json` (§10A.5 item 4), or what became of each in a run |
 | `gremlin_finish` | `runId` | The state; triage and verification follow |
-| `gremlin_run` | `url`, optional `modes`, `minutes`, `steps`, `modelCalls` (at least 1) | `runId`, `state`, `url`, `studioUrl` |
+| `gremlin_run` | optional `url` (default: where Gremlin is pointed), `modes`, `minutes`, `steps`, `modelCalls` (at least 1) | `runId`, `state`, `url`, `studioUrl` |
 | `gremlin_status` | `runId` | State, phase, budgets used against limits, findings by status, `studioUrl` |
 | `gremlin_wait` | `runId`, optional `timeoutSeconds` (default 45) | The status once final, or `timedOut: true` |
 | `gremlin_findings` | `runId`, optional `status`, `minSeverity`, `limit` | ID, title, severity, status, category, what happened, verdict |
@@ -1032,7 +1033,7 @@ the steps with its own model, stays as the second way.
 | `gremlin_plan` (2026-12-18) | nothing to read the plan; `url` (optional `minutes`, default 2) to understand the app and plan without testing; `answers` (`[{id, answer}]`); `replan`; or `runId` for a run's per-feature results | The plan in `gremlin.plan.json`: what the app is for, features, dependencies, scenarios, questions with defaults and answers (§9.11) |
 | `gremlin_design_system` (2026-12-18) | `runId` to read a run's learned system, drift issues and candidates; `accept` to save it as the project's design (`gremlin.design.json` and `DESIGN.md`); `variant` (`{issueId}`) to accept a drift issue as an intended variant | The learned system: tokens, component variants with the pages they appear on, drift issues with crop pairs, and the `DESIGN.md` text (§15.6) |
 
-(2026-12-18) With these two the list has 20 tools. The intended first contact with an app
+(2026-12-18) With these two the list has 20 tools; `gremlin_app` (2026-12-20) makes 21. The intended first contact with an app
 becomes: `gremlin_plan` with the URL, answer its questions from the code and the
 conversation (ask the developer only what the code cannot tell), then `gremlin_run` or an
 agent session; after it, `gremlin_design_system` to read and accept the learned design.
@@ -1095,6 +1096,19 @@ to start with code `app-not-ready` and a message naming what to start:
 `gremlin init` and `gremlin doctor` list each dev server, its backends and whether each answers;
 the Studio's address check (`GET /api/check`) includes the backends. The agent is told to start
 what an `app-not-ready` answer names in its own terminal, then call again.
+
+**Where Gremlin points (2026-12-20).** Each project has one target address, in
+`.gremlin/target.json` with who chose it. `gremlin studio` sets it before the Studio starts:
+with `--url`, that address; in a terminal, one yes-or-no question about the likeliest app (the
+last target if it answers, else a dev server the project declares that answers), and on no, the
+other dev servers or any address; without a terminal (the MCP server starting it), the last
+target stays, or the first dev server that answers. It then says whether the app and its
+backends answer. Every run and session moves the target to its own address, so where the agent
+points Gremlin with `gremlin_open` is where the Studio points next; the Studio's address field
+starts from the target and follows it until someone types there. `gremlin_app` returns the
+target and the dev servers, and `gremlin_open` and `gremlin_run` use the target when called
+without a `url`. Routes: `GET /api/target` (target and dev servers) and `PUT /api/target`
+(token). There is no built-in default address.
 
 **Run states**, defined once in `packages/core`:
 

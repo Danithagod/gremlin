@@ -10,6 +10,7 @@ import {
   appendRunEvent,
   defaultBaseDir,
   isRunId,
+  parseTargetUrl,
   redact,
   type Budgets,
   type ModeName,
@@ -113,6 +114,73 @@ async function healthLines(projectRoot: string): Promise<{ lines: string[]; appU
   if (!servers.length) lines.push("App: no Vite or Create React App dev server config found here; Gremlin checks the URL it is given.");
   lines.push("Before every run Gremlin checks these again and says what to start if something is down.");
   return { lines, appUrl: appUrl ?? (servers[0] ? `http://localhost:${servers[0].port}/` : null) };
+}
+
+/**
+ * Point Gremlin at the app before the Studio starts (PRD §15.4). With --url, that address. In a
+ * terminal, one yes-or-no question about the likeliest app (the last one used if it answers,
+ * else a dev server the project declares that answers); on no, the other choices or any
+ * address. Without a terminal (the MCP server starting it), the last target stays, or the
+ * first dev server that answers is used; the agent points it with gremlin_open after that.
+ * Then it says whether everything the app needs is running.
+ */
+async function chooseTarget(baseDir: string, given?: string): Promise<void> {
+  const manager = new RunManager(baseDir);
+  const root = manager.projectRoot();
+  const point = (raw: string): boolean => {
+    const check = parseTargetUrl(raw.trim());
+    if (!check.ok) {
+      console.log(check.reason);
+      return false;
+    }
+    manager.setTarget(check.url.href, "studio-start");
+    return true;
+  };
+  if (given) {
+    if (!point(given)) process.exitCode = 1;
+  } else {
+    const saved = manager.target();
+    const options: { url: string; label: string; up: boolean }[] = [];
+    const port = (u: string) => new URL(u).port || "80";
+    const add = async (url: string, label: string) => {
+      if (!options.some((o) => port(o.url) === port(url))) options.push({ url, label, up: await answers(url, 2000) });
+    };
+    if (saved) await add(saved.url, "used last");
+    for (const s of findDevServers(root)) await add(`http://localhost:${s.port}/`, s.file);
+    const best = options.find((o) => o.up && o.label === "used last") ?? options.find((o) => o.up) ?? options[0];
+    const state = (o: { up: boolean }) => (o.up ? "answering" : "not running yet");
+    if (!process.stdin.isTTY) {
+      if (!saved && best) manager.setTarget(best.url, "studio-start");
+    } else {
+      const rl = (await import("node:readline/promises")).createInterface({ input: process.stdin, output: process.stdout });
+      try {
+        if (best) {
+          const yes = (await rl.question(`Gremlin will test ${best.url} (${best.label}, ${state(best)}). Connect to it? [Y/n] `)).trim().toLowerCase();
+          if (yes === "" || yes.startsWith("y")) {
+            point(best.url);
+          } else {
+            const others = options.filter((o) => o !== best);
+            others.forEach((o, i) => console.log(`  ${i + 1}. ${o.url} (${o.label}, ${state(o)})`));
+            const answer = (await rl.question(others.length ? "Which one do you want to connect to? Its number, or an address: " : "Which address do you want to test? ")).trim();
+            const n = Number(answer);
+            if (answer) point(Number.isInteger(n) && n >= 1 && n <= others.length ? others[n - 1]!.url : answer);
+          }
+        } else {
+          const answer = (await rl.question("No dev server found in this project. Which address do you want to test? (Enter to choose later) ")).trim();
+          if (answer) point(answer);
+        }
+      } finally {
+        rl.close();
+      }
+    }
+  }
+  const target = manager.target();
+  if (!target) {
+    console.log("Gremlin is not pointed at an app yet: choose one in the Studio, or the agent will with gremlin_open.");
+    return;
+  }
+  const problems = await checkReadiness(target.url, root);
+  console.log(problems.length ? `Pointed at ${target.url}. Before testing, start:\n${problems.map((p) => `  - ${p.message}`).join("\n")}` : `Pointed at ${target.url}: it and its backends answer. Ready.`);
 }
 
 async function launchServer(baseDir: string, port: number): Promise<string> {
@@ -234,6 +302,8 @@ program
       return;
     }
     const baseDir = defaultBaseDir(cwd);
+    // The run's address becomes the project's target, as for runs the server starts.
+    new RunManager(baseDir).setTarget(url, "cli");
     const store = RunStore.newRun(baseDir);
     fs.mkdirSync(baseDir, { recursive: true });
     fs.mkdirSync(path.join(baseDir, "cache"), { recursive: true });
@@ -300,9 +370,12 @@ program
   .option("--port <n>", "port to listen on", "4318")
   .option("--no-open", "do not open a browser")
   .option("--detach", "start in the background and return")
+  .option("--url <address>", "the app to point Gremlin at, without asking")
   .action(async (opts: Record<string, unknown>) => {
     const port = Number(opts.port ?? 4318);
     const baseDir = defaultBaseDir(process.cwd());
+    // Know what to test before the Studio opens (PRD §15.4): ask in the terminal, or take --url.
+    await chooseTarget(baseDir, opts.url as string | undefined);
 
     // One server per project: attach to the one that is running.
     const existing = await findServer(baseDir);

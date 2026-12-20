@@ -95,9 +95,22 @@ export const statusShape = {
 };
 
 export const schemas = {
+  gremlin_app: {
+    input: {},
+    output: {
+      target: z.object({ url: z.string(), from: z.string(), at: z.string() }).nullable().describe("The address Gremlin is pointed at, and who chose it"),
+      devServers: z.array(z.object({
+        file: z.string(),
+        url: z.string(),
+        answering: z.boolean(),
+        backends: z.array(z.object({ origin: z.string(), paths: z.array(z.string()), answering: z.boolean(), problem: z.string().nullable() })),
+      })).describe("Every dev server the project declares, with the backends it proxies to"),
+      toStart: z.array(z.string()).describe("What must be started before testing the target, empty when it is ready"),
+    },
+  },
   gremlin_run: {
     input: {
-      url: z.string().describe("The app to test, e.g. http://localhost:3000. Local addresses only, unless listed in GREMLIN_ALLOW_ORIGINS."),
+      url: z.string().optional().describe("The app to test, e.g. http://localhost:3000. Omit to use the address Gremlin is pointed at (gremlin_app). Local addresses only, unless listed in GREMLIN_ALLOW_ORIGINS."),
       modes: z.array(z.enum(MODES)).min(1).optional().describe("Default: explore, chaos, soak"),
       minutes: z.number().int().min(1).max(60).optional().describe("Time budget in minutes (default 5)"),
       steps: z.number().int().min(1).max(2000).optional().describe("Step budget (default 250)"),
@@ -112,7 +125,7 @@ export const schemas = {
   },
   gremlin_open: {
     input: {
-      url: z.string().describe("The app's local address, e.g. http://localhost:3000"),
+      url: z.string().optional().describe("The app's local address, e.g. http://localhost:3000. Omit to use the address Gremlin is pointed at (gremlin_app)."),
       minutes: z.number().int().min(1).max(120).optional().describe("Session time limit (default 30). The session also ends after 10 idle minutes."),
       allowDestructive: z.boolean().optional().describe("Allow deleting, paying, signing out and similar actions (default false)"),
     },
@@ -482,6 +495,16 @@ class Backend {
     return (await this.call<{ findings: Finding[] }>("GET", `/api/runs/${encodeURIComponent(runId)}/findings`)).findings;
   }
 
+  /** The address Gremlin is pointed at, for a tool called without one. */
+  async targetUrl(given: string | undefined): Promise<string> {
+    if (given) return given;
+    const { target } = await this.call<{ target: { url: string } | null }>("GET", "/api/target");
+    if (!target) {
+      throw new ToolError("invalid-url", "No address given, and Gremlin is not pointed at an app yet. Pass url (see gremlin_app for the project's dev servers).");
+    }
+    return target.url;
+  }
+
   /**
    * Tell the server what the agent just did with a run, so the Studio shows it (session
    * commands are recorded by the session itself). Never fails the tool that called it.
@@ -496,6 +519,14 @@ class Backend {
 }
 
 // ---------------------------------------------------------------- helpers
+
+/** Who pointed Gremlin at the target, in words. */
+const FROM_TEXT: Record<string, string> = {
+  "studio-start": "when the Studio started",
+  agent: "by the agent's last session",
+  studio: "in the Studio",
+  cli: "by gremlin run",
+};
 
 /**
  * How long one server call may take. Agent commands and replays drive a browser and can
@@ -595,6 +626,7 @@ export function createMcpServer(opts: McpOptions): McpServer {
         "(ask the user only what the code cannot tell); runs then test feature by feature in dependency order. The loop: gremlin_open with the app's local URL (give the user the studioUrl to watch live), " +
         "gremlin_observe, gremlin_act on the screens you changed, gremlin_flag anything wrong with a check Gremlin can test, gremlin_design on screens you changed to catch visual drift (fonts, spacing, colours, alignment), gremlin_finish, gremlin_wait, " +
         "gremlin_findings with status=confirmed, gremlin_finding for steps and the repro script, fix the code, then gremlin_replay to confirm the fix. " +
+        "Call gremlin_app first: it says which address Gremlin is pointed at and which servers must be running (start them in your own terminal). " +
         "Before every run and session Gremlin checks that the app and the backends its dev server proxies to answer; if gremlin_open or gremlin_run returns app-not-ready, " +
         "start what it names in your own terminal (keep it running), wait until it answers, then call again. " +
         "gremlin_run instead lets Gremlin explore on its own with its model, following the plan. After a run, gremlin_design_system shows the design " +
@@ -602,6 +634,46 @@ export function createMcpServer(opts: McpOptions): McpServer {
     },
   );
   const read = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false };
+
+  server.registerTool(
+    "gremlin_app",
+    {
+      title: "The app and the servers it needs",
+      description:
+        "Call first: the address Gremlin is pointed at (chosen when the Studio started, or by the last session) and every dev server the project declares, " +
+        "with the backends it proxies to and whether each answers now. toStart lists what to start, in your own terminal, before testing. " +
+        "gremlin_open and gremlin_run use the target when called without a url; a url you pass becomes the new target, and the Studio follows it.",
+      inputSchema: schemas.gremlin_app.input,
+      outputSchema: schemas.gremlin_app.output,
+      annotations: read,
+    },
+    async () => {
+      try {
+        const got = await backend.call<{
+          target: { url: string; from: string; at: string } | null;
+          devServers: { file: string; url: string; answering: boolean; backends: { origin: string; paths: string[]; answering: boolean; problem: string | null }[] }[];
+        }>("GET", "/api/target");
+        const toStart: string[] = [];
+        const port = (u: string) => new URL(u).port;
+        const serving = got.target ? got.devServers.find((s) => port(s.url) === port(got.target!.url)) : undefined;
+        if (got.target && serving) {
+          if (!serving.answering) toStart.push(`The dev server in ${serving.file} (it serves ${serving.url})`);
+          for (const b of serving.backends) if (b.problem) toStart.push(b.problem);
+        }
+        const data = { target: got.target, devServers: got.devServers, toStart };
+        const lines = [
+          got.target ? `Pointed at ${got.target.url} (chosen ${FROM_TEXT[got.target.from] ?? got.target.from}).` : "Not pointed at an app yet: pass url to gremlin_open.",
+          ...got.devServers.map((s) =>
+            `${s.file}: ${s.url} ${s.answering ? "answering" : "not running"}${s.backends.map((b) => `; backend ${b.origin} (${b.paths.join(", ")}) ${b.answering ? "answering" : "not ready"}`).join("")}`,
+          ),
+          toStart.length ? `Start first: ${toStart.join(" ")}` : got.target ? "Ready to test." : "",
+        ].filter(Boolean);
+        return ok(lines.join("\n"), data);
+      } catch (err) {
+        return fail(err);
+      }
+    },
+  );
 
   server.registerTool(
     "gremlin_run",
@@ -615,13 +687,14 @@ export function createMcpServer(opts: McpOptions): McpServer {
     },
     async ({ url, modes, minutes, steps, modelCalls }) => {
       try {
-        const target = checkTargetUrl(url);
+        const target = checkTargetUrl(await backend.targetUrl(url));
         const summary = await backend.call<RunSummary>("POST", "/api/runs", {
           url: target.href,
           modes,
           steps,
           time: minutes,
           modelCalls,
+          from: "agent",
         });
         const data = {
           runId: summary.runId,
@@ -669,12 +742,12 @@ export function createMcpServer(opts: McpOptions): McpServer {
     },
     async ({ url, minutes, allowDestructive }) => {
       try {
-        const target = checkTargetUrl(url);
-        // Check that the app answers before starting: a session that cannot load would
-        // otherwise fail inside the engine with a much less useful error.
+        const target = checkTargetUrl(await backend.targetUrl(url));
+        // Check that the app and its backends answer before starting: a session that cannot
+        // load would otherwise fail inside the engine with a much less useful error.
         const reachable = await backend.call<{ ok: boolean; error?: string }>("GET", `/api/check?url=${encodeURIComponent(target.href)}`);
-        if (!reachable.ok) throw new ToolError("invalid-url", reachable.error ?? "Nothing answered at this address. Check that the app is running.");
-        const summary = await backend.call<RunSummary>("POST", "/api/runs", { url: target.href, modes: ["agent"], time: minutes, allowDestructive });
+        if (!reachable.ok) throw new ToolError("app-not-ready", reachable.error ?? "Nothing answered at this address. Start the app's dev server, then try again.");
+        const summary = await backend.call<RunSummary>("POST", "/api/runs", { url: target.href, modes: ["agent"], time: minutes, allowDestructive, from: "agent" });
         openedSessions.add(summary.runId);
         const studioUrl = `${backend.studioUrl.replace(/\/$/, "")}/?run=${summary.runId}`;
         const obs = await agentCall<Observation>(summary.runId, { op: "observe" });
@@ -946,7 +1019,7 @@ export function createMcpServer(opts: McpOptions): McpServer {
         }
         if (args.url) {
           const target = checkTargetUrl(args.url);
-          const summary = await backend.call<RunSummary>("POST", "/api/runs", { url: target.href, time: args.minutes ?? 2, planOnly: true });
+          const summary = await backend.call<RunSummary>("POST", "/api/runs", { url: target.href, time: args.minutes ?? 2, planOnly: true, from: "agent" });
           return ok(
             `Understanding ${summary.url} (run ${summary.runId}, no testing). Next: gremlin_wait with this runId, then gremlin_plan with no arguments to read the plan and its questions.`,
             { file: "gremlin.plan.json", runId: summary.runId, state: stateOf(summary), app: "", features: [], questions: [] },

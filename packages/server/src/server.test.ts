@@ -436,6 +436,36 @@ describe("health checks before a run (nobody should have to check by hand)", () 
   });
 });
 
+describe("where Gremlin is pointed", () => {
+  it("starts with no target, follows each run, lists the dev servers, and takes a new address with the token", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "gremlin-target-"));
+    tmpDirs.push(tmp);
+    fs.mkdirSync(path.join(tmp, "web"), { recursive: true });
+    fs.writeFileSync(path.join(tmp, "web", "vite.config.ts"), `export default { server: { port: 5199, proxy: { "/api": "http://127.0.0.1:5198" } } }`);
+    const manager = new RunManager(path.join(tmp, ".gremlin"), { adapter: standIn, checkApp: false });
+    const app = createApp(manager, { token: TOKEN });
+    const get = async () => (await (await app.request("http://127.0.0.1/api/target")).json()) as { target: { url: string; from: string } | null; devServers: { file: string; url: string; answering: boolean; backends: { origin: string; answering: boolean }[] }[] };
+
+    const first = await get();
+    expect(first.target).toBeNull();
+    expect(first.devServers).toEqual([
+      { file: "web/vite.config.ts", url: "http://localhost:5199/", answering: false, backends: [expect.objectContaining({ origin: "http://127.0.0.1:5198", answering: false })] },
+    ]);
+
+    const put = (body: unknown, token?: string) => app.request("http://127.0.0.1/api/target", { method: "PUT", headers: { "content-type": "application/json", ...(token ? { "x-gremlin-token": token } : {}) }, body: JSON.stringify(body) });
+    expect((await put({ url: "http://localhost:5199" })).status).toBe(403);
+    expect((await put({ url: "https://example.com/" }, TOKEN)).status).toBe(400);
+    expect((await put({ url: "http://localhost:5199" }, TOKEN)).status).toBe(200);
+    expect((await get()).target).toMatchObject({ url: "http://localhost:5199/", from: "studio" });
+
+    // A session the agent opens points Gremlin at its address.
+    const run = await manager.startRun({ url: "http://127.0.0.1:9/", modes: ["agent"], timeMs: 60_000, from: "agent" });
+    expect((await get()).target).toMatchObject({ url: "http://127.0.0.1:9/", from: "agent" });
+    await new Promise((r) => setTimeout(r, 200));
+    manager.stopRun(run.runId);
+  }, 60_000);
+});
+
 describe("a session that cannot start", () => {
   it("rejects the pending agent command with the reason instead of hanging", async () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "gremlin-hang-"));

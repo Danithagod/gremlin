@@ -70,7 +70,7 @@ try {
     let client = await connect(noKey);
     try {
       const { tools } = await client.listTools();
-      check("seventeen tools with output schemas", tools.length === 17 && tools.every((t) => t.outputSchema), `${tools.length}`);
+      check("twenty-one tools with output schemas", tools.length === 21 && tools.every((t) => t.outputSchema), `${tools.length}`);
       const refused = await client.callTool({ name: "gremlin_open", arguments: { url: shop } });
       check("no model, no session", refused.isError && /no-model/.test(refused.content?.[0]?.text ?? ""), refused.content?.[0]?.text?.slice(0, 60));
       const ref = (await tool(client)("gremlin_design_reference", { notes: "Inter for text; 8px grid" })).structuredContent;

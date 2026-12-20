@@ -86,10 +86,11 @@ afterAll(() => {
 });
 
 describe("tool list", () => {
-  it("lists exactly the twenty tools, each with input and output schemas", async () => {
+  it("lists exactly the twenty-one tools, each with input and output schemas", async () => {
     const { tools } = await client.listTools();
     expect(tools.map((t) => t.name).sort()).toEqual([
       "gremlin_act",
+      "gremlin_app",
       "gremlin_declare",
       "gremlin_design",
       "gremlin_design_reference",
@@ -116,10 +117,12 @@ describe("tool list", () => {
       expect(tool.outputSchema?.type, tool.name).toBe("object");
     }
     const byName = Object.fromEntries(tools.map((t) => [t.name, t]));
-    expect(byName.gremlin_run!.inputSchema.required).toEqual(["url"]);
+    // No url: they use the address Gremlin is pointed at (gremlin_app).
+    expect(byName.gremlin_run!.inputSchema.required ?? []).toEqual([]);
+    expect(byName.gremlin_app!.inputSchema.required ?? []).toEqual([]);
     expect(byName.gremlin_finding!.inputSchema.required).toEqual(["runId", "findingId"]);
     expect(byName.gremlin_verdict!.inputSchema.required).toEqual(["runId", "findingId", "decision"]);
-    expect(byName.gremlin_open!.inputSchema.required).toEqual(["url"]);
+    expect(byName.gremlin_open!.inputSchema.required ?? []).toEqual([]);
     expect(byName.gremlin_flag!.inputSchema.required).toEqual(["runId", "title", "expected", "actual", "check"]);
   });
 
@@ -203,7 +206,7 @@ describe("errors", () => {
     // The pre-start check (the same one as /api/check) fails fast instead of letting the
     // engine fail inside the browser with a worse error.
     const r = await call(client, "gremlin_open", { url: "http://127.0.0.1:9/" });
-    expect(errorCode(r)).toBe("invalid-url");
+    expect(errorCode(r)).toBe("app-not-ready");
     expect(r.content[0]?.text).toMatch(/dev server|answered/i);
   }, 20_000);
 
@@ -246,6 +249,11 @@ describe("the loop", () => {
 
     expect(errorCode(await call(client, "gremlin_run", { url: SHOP }))).toBe("busy");
     expect(errorCode(await call(client, "gremlin_report", { runId }))).toBe("not-finished");
+    // The run's address is now where Gremlin points: the agent pointed it, the Studio follows.
+    const app = await call(client, "gremlin_app", {});
+    expect(app.isError, app.content[0]?.text).toBeFalsy();
+    expect(app.structuredContent!.target).toMatchObject({ url: `${SHOP}/`, from: "agent" });
+    expect(app.structuredContent!.toStart).toEqual([]);
     expect(errorCode(await call(client, "gremlin_verdict", { runId, findingId: "GR-001", decision: "bug" }))).toBe("not-finished");
   });
 
@@ -321,8 +329,9 @@ describe("an agent session", () => {
   let runId = "";
   type Obs = { actions: { id: string; label: string; kind: string }[]; screenshot: string | null; url: string; text: string };
 
-  it("opens the app and shows the first screen with a screenshot", async () => {
-    const r = await call(client, "gremlin_open", { url: SHOP, minutes: 5 });
+  it("opens the app it is pointed at (no url) and shows the first screen with a screenshot", async () => {
+    // The earlier run pointed Gremlin at the shop; without a url the session opens there.
+    const r = await call(client, "gremlin_open", { minutes: 5 });
     expect(r.isError, r.content[0]?.text).toBeFalsy();
     runId = String(r.structuredContent!.runId);
     const obs = r.structuredContent as unknown as Obs;

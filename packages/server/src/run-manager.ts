@@ -101,6 +101,17 @@ export class NoModelError extends Error {
   }
 }
 
+/**
+ * The address Gremlin is pointed at for this project (PRD §15.4): chosen when the Studio
+ * starts, then wherever the last run or session went (the agent points it with gremlin_open).
+ */
+export interface AppTarget {
+  url: string;
+  /** Who pointed it there */
+  from: "studio-start" | "agent" | "studio" | "cli";
+  at: string;
+}
+
 export interface RunManagerOptions {
   /** Tests only: a model adapter to use instead of one built from the environment. */
   adapter?: ModelAdapter;
@@ -124,6 +135,19 @@ export class RunManager {
 
   runsDir(): string {
     return path.join(this.baseDir, "runs");
+  }
+
+  /** Where Gremlin is pointed for this project, or null before anything chose an address. */
+  target(): AppTarget | null {
+    const t = readJson<AppTarget>(path.join(this.baseDir, "target.json"));
+    return t && typeof t.url === "string" ? t : null;
+  }
+
+  setTarget(url: string, from: AppTarget["from"]): AppTarget {
+    const target: AppTarget = { url: new URL(url).href, from, at: new Date().toISOString() };
+    fs.mkdirSync(this.baseDir, { recursive: true });
+    fs.writeFileSync(path.join(this.baseDir, "target.json"), JSON.stringify(target, null, 2));
+    return target;
   }
 
   listRuns(): RunSummary[] {
@@ -247,6 +271,8 @@ export class RunManager {
     authFile?: string;
     /** Explore and plan only (gremlin_plan with a URL) */
     planOnly?: boolean;
+    /** Who started it; the project's target follows the run's address */
+    from?: AppTarget["from"];
   }): Promise<RunSummary> {
     if (!this.modelAvailable()) throw new NoModelError();
     // Health checks before every run and session (PRD §15.4), so nobody has to: the app and
@@ -259,6 +285,8 @@ export class RunManager {
       }
       if (problems.length) throw new AppNotReadyError(problems.join(" "));
     }
+    // The run's address becomes the project's target: the Studio shows where Gremlin points.
+    this.setTarget(input.url, input.from ?? "studio");
     const busy = [...this.live.values()].find((r) => !isFinalRunState(r.summary.state));
     if (busy) throw new BusyError(busy.summary.runId);
     const startUrl = new URL(input.url);

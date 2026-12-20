@@ -2306,3 +2306,28 @@ on 5174, both sending /health and /v1 to port 3000, and reports another app on t
 the ultra-whisper site holds it. Tests cover reading both proxy forms, a CRA proxy and skipped
 folders, matching by port, a backend that is down, another app on the port, the 412 with no run
 folder, and the Studio's check.
+
+## 20 Dec 2026: Gremlin knows which app it tests before the Studio starts (asked by Danish)
+
+Danish: the Studio's address was hard-coded (`http://127.0.0.1:4319/`, the old demo shop), and
+the agent pointing Gremlin at an app in OpenCode did not move it. Gremlin should know the address
+before the Studio starts, or ask "which one do you want to connect to?" as a yes-or-no question.
+
+Agreed change (PRD §15.4 "Where Gremlin points", §14 tool table):
+- One target per project in `.gremlin/target.json` (`url`, `from`: studio-start, agent,
+  studio or cli, `at`). Every run and session writes it, so the agent's `gremlin_open` moves
+  it and the Studio follows within 5 seconds (until someone types in the field).
+- `gremlin studio` chooses it first: `--url`, or in a terminal `Gremlin will test
+  http://localhost:5173/ (web/vite.config.ts, answering). Connect to it? [Y/n]`; on no, the other
+  dev servers by number or any address. Without a terminal it keeps the last target or takes the
+  first dev server that answers. Then it says what is still down.
+- New MCP tool `gremlin_app` (the 21st): the target, the dev servers with their backends and
+  whether each answers, and `toStart`. `url` is optional on `gremlin_open` and `gremlin_run`
+  (default: the target). The server's instructions tell the agent to call it first.
+- `gremlin_open` now answers `app-not-ready` (not `invalid-url`) when the app or a backend does
+  not answer, like `gremlin_run`.
+- The dev server scan reads at most 300 folders, so a project in a home or temp folder stays fast.
+
+Checked: server tests for the target routes (no target at first, the dev server list, PUT with and
+without the token, a run moving the target); MCP tests for `gremlin_app` after the agent's run and
+`gremlin_open` without a url opening the target.

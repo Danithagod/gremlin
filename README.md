@@ -34,7 +34,7 @@ Built for the Fireworks Ultra-fast Buildathon (Indie track) on Nexus Auto with o
 | Coverage: every safe control on the planned screens tried once | ✅ |
 | Learned design system: component variants across screens, drift judged one question at a time, `DESIGN.md` | ✅ |
 | Agent brief: suspect files, hypothesis, check command (`gremlin_finding`) | ✅ |
-| MCP: 20 tools, plan-first loop (`gremlin_plan`, `gremlin_design_system`) | ✅ |
+| MCP: 21 tools, plan-first loop (`gremlin_app`, `gremlin_plan`, `gremlin_design_system`) | ✅ |
 
 ## Quick start
 

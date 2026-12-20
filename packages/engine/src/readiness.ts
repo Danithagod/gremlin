@@ -35,10 +35,15 @@ const LOCAL = /^https?:\/\/(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(:\d+)?(\/
 const SKIP = new Set(["node_modules", "dist", "build", "out", "coverage", "public", "static"]);
 const VITE_CONFIG = /^vite\.config\.(ts|js|mjs|mts|cjs|cts)$/;
 
+/** At most this many folders are read, so a project in an odd place (a home or temp folder) stays fast. */
+const MAX_FOLDERS = 300;
+
 /** Dev server config files in the project folder and two levels below it. */
 function configFiles(root: string): string[] {
   const out: string[] = [];
+  let folders = 0;
   const visit = (dir: string, depth: number) => {
+    if (++folders > MAX_FOLDERS) return;
     let entries: fs.Dirent[];
     try {
       entries = fs.readdirSync(dir, { withFileTypes: true });

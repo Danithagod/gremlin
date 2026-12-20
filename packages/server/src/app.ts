@@ -8,7 +8,7 @@ import { serveStatic } from "@hono/node-server/serve-static";
 import { resolveBrainKind } from "@gremlin/brain";
 import { isRunId, parseTargetUrl } from "@gremlin/core";
 import { AppNotReadyError, BusyError, NoModelError, type RunManager } from "./run-manager.js";
-import { AgentCommandError, checkReadiness, type AgentCommand } from "@gremlin/engine";
+import { AgentCommandError, answers, checkBackend, checkReadiness, findDevServers, type AgentCommand } from "@gremlin/engine";
 
 export function createApp(manager: RunManager, opts: { studioDir?: string; fontDir?: string; token?: string } = {}) {
   const app = new Hono();
@@ -73,6 +73,7 @@ export function createApp(manager: RunManager, opts: { studioDir?: string; fontD
         headed: Boolean(body.headed),
         authFile,
         planOnly: Boolean(body.planOnly),
+        from: body.from === "agent" ? "agent" : body.from === "cli" ? "cli" : "studio",
       });
       return c.json(summary, 201);
     } catch (err) {
@@ -119,6 +120,33 @@ export function createApp(manager: RunManager, opts: { studioDir?: string; fontD
   });
 
   app.get("/api/runs", (c) => c.json({ runs: manager.listRuns() }));
+
+  // Where Gremlin is pointed (PRD §15.4), and every dev server the project declares with its
+  // backends and whether each answers now: what must be running before a run. Only the
+  // project's own local addresses are probed.
+  app.get("/api/target", async (c) => {
+    const servers = await Promise.all(
+      findDevServers(manager.projectRoot()).map(async (s) => {
+        const url = `http://localhost:${s.port}/`;
+        const [up, backends] = await Promise.all([
+          answers(url, 2000),
+          Promise.all(s.backends.map(async (b) => {
+            const problem = await checkBackend({ ...b, file: s.file });
+            return { ...b, answering: problem === null, problem: problem?.message ?? null };
+          })),
+        ]);
+        return { file: s.file, url, answering: up, backends };
+      }),
+    );
+    return c.json({ target: manager.target(), devServers: servers });
+  });
+
+  app.put("/api/target", async (c) => {
+    const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    const check = parseTargetUrl(String(body.url ?? ""));
+    if (!check.ok) return c.json({ error: check.reason, code: check.code }, 400);
+    return c.json({ target: manager.setTarget(check.url.href, "studio") });
+  });
 
   // Onboarding: is a model configured? Never returns the key, only whether one is set.
   // `gremlin` and `tokenOk` let the MCP server confirm it found this project's server.

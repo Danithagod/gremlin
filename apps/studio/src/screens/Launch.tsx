@@ -1,4 +1,4 @@
-import { useMemo, useState, type CSSProperties } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Loader2, XCircle } from "lucide-react";
 import { toast } from "sonner";
@@ -107,8 +107,26 @@ function HowItWorks() {
   );
 }
 
+/** Who pointed Gremlin at the address, in words. */
+const POINTED: Record<string, string> = {
+  "studio-start": "chosen when the Studio started",
+  agent: "set by your agent's last session",
+  studio: "your last run from here",
+  cli: "set by gremlin run",
+};
+
 export function Launch({ onStarted, onOpenRun }: { onStarted: (run: RunSummary) => void; onOpenRun: (runId: string) => void }) {
-  const [url, setUrl] = useState("http://127.0.0.1:4319/");
+  // The address comes from the project's target (chosen at start, or where the agent pointed
+  // it), never a built-in default. It follows the target until someone types here.
+  const [url, setUrl] = useState("");
+  const typed = useRef(false);
+  const target = useQuery({ queryKey: ["target"], queryFn: api.target, refetchInterval: 5000 }).data?.target ?? null;
+  useEffect(() => {
+    if (target?.url && !typed.current) {
+      setUrl(target.url);
+      setCheck({ state: "idle" });
+    }
+  }, [target?.url]);
   const [preset, setPreset] = useState("full");
   const [modes, setModes] = useState<ModeId[]>(ALL_MODES);
   const [steps, setSteps] = useState(250);
@@ -239,6 +257,7 @@ export function Launch({ onStarted, onOpenRun }: { onStarted: (run: RunSummary) 
                     type="url"
                     value={url}
                     onChange={(e) => {
+                      typed.current = true;
                       setUrl(e.target.value);
                       setCheck({ state: "idle" });
                     }}
@@ -260,7 +279,10 @@ export function Launch({ onStarted, onOpenRun }: { onStarted: (run: RunSummary) 
                   aria-live="polite"
                   className={cn("text-[12.5px]", check.state === "ok" ? "text-success" : check.state === "bad" ? "text-destructive" : "text-muted-foreground")}
                 >
-                  {check.text ?? "Start your app first, then paste its address. Only test apps you own."}
+                  {check.text ??
+                    (target && url === target.url
+                      ? `Gremlin is pointed here (${POINTED[target.from] ?? target.from}). Check that it and its backends answer.`
+                      : "Start your app first, then paste its address. Only test apps you own.")}
                 </p>
               </div>
 
