@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, Loader2, XCircle } from "lucide-react";
@@ -420,6 +420,15 @@ export function Run({ runId, active, summary, missing, headerSlot, onBack, onOpe
     return () => window.removeEventListener("gremlin:agent", open);
   }, []);
   const agentLines = useRunSelect(runId, (s) => s.logs.filter((l) => l.startsWith("Agent: ")), shallow);
+  // A live agent session opens on the agent's panel (its findings come later); once.
+  const agentLive = useRunSelect(runId, (s) => s.phase === "agent" && !s.finished);
+  const openedOnAgent = useRef(false);
+  useEffect(() => {
+    if (agentLive && !openedOnAgent.current) {
+      openedOnAgent.current = true;
+      setSide("agent");
+    }
+  }, [agentLive]);
   const [replays, setReplays] = useState<Record<string, string>>({});
   const [, setVisible] = useState<FindingView[]>([]);
   const [drafts, setDrafts] = useState<Record<string, ReviewDraft>>({});
