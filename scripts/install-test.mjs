@@ -25,6 +25,8 @@ const keyed = Boolean(process.env.GREMLIN_LLM_API_KEY) && process.env.GREMLIN_BR
 const env = { ...process.env };
 const noKey = { ...process.env };
 delete noKey.GREMLIN_LLM_API_KEY;
+// No OpenCode server either (it is a model too): point its state folder somewhere empty.
+noKey.XDG_STATE_HOME = fs.mkdtempSync(path.join(os.tmpdir(), "gremlin-nomodel-"));
 
 const sh = (cmd, cwd) => execSync(cmd, { cwd, env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
 let failures = 0;

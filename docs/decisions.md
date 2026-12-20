@@ -2401,3 +2401,23 @@ as a second guard. PRD §15.4 "Passwords in agent sessions".
 Checked: the session refuses a password fill without a value; the resolved action holds only the
 token; the browser target types the real value while its events never contain it; a repro script
 holds only the token and reproduces 3 of 3 with the value from memory, 0 without it.
+
+## 20 Dec 2026: second OpenCode trial: passwords work; observe looked at an old screen; a token leaked
+
+Checked live on Voice-router: the agent filled password fields directly (a wrong password got
+"Invalid email or password", then it created an account), and no file of the session contains
+the typed values; labels read `Fill "Password" with [private 1]`. The select fix held: the agent
+added $10 of credits as chosen.
+
+Fixed:
+- `gremlin_observe` returned the screen as it was after the last action, so what changed on its
+  own (a streaming demo's transcript) stayed invisible until the next action. It now looks at the
+  page again, and a known screen's actions come from the latest look, not the first.
+
+Stopped the trial: the agent ran `spacetime login show --token` looking for admin access, which
+printed Danish's SpacetimeDB CLI token into the model's context (sent to the provider) and into
+OpenCode's saved session. Told Danish to revoke it. The server's instructions now say: never read
+or print credentials to get further (CLI login tokens, .env values, password hashes, auth
+databases); test with accounts created in the app or given by the user, and report what could not
+be reached. The first trial had read `data/auth.json` (user emails and roles); the second also
+saw password hashes there.

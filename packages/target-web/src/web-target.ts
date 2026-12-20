@@ -317,7 +317,11 @@ export class WebTarget implements Target {
     const fp = this.fingerprintOf(shape);
 
     let surfaceId = this.byFingerprint.get(fp) ?? this.sameScreen(shape.route, fp);
-    if (surfaceId) this.byFingerprint.set(fp, surfaceId);
+    if (surfaceId) {
+      this.byFingerprint.set(fp, surfaceId);
+      // The screen as it is now: its actions come from these facts, not the first look's.
+      this.factsBySurface.set(surfaceId, facts);
+    }
     if (!surfaceId) {
       surfaceId = `s${this.shapes.size + 1}`;
       this.byFingerprint.set(fp, surfaceId);

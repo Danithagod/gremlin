@@ -185,6 +185,13 @@ export class AgentSession {
     const handle = async (cmd: AgentCommand): Promise<unknown> => {
       switch (cmd.op) {
         case "observe": {
+          // Look again: the screen may have changed on its own since the last step (a stream,
+          // a timer, a toast). Seen on Voice-router: a streaming demo's text stayed invisible
+          // to the agent until its next action.
+          const now = await ctx.target.observe();
+          if (now.id !== surface.id) ctx.graph.addNode(now, 1, urlOf(now));
+          surface = now;
+          actions = null;
           const list = await currentActions();
           let screenshot: string | null = null;
           if (cmd.screenshot !== false && ctx.target.capture) {

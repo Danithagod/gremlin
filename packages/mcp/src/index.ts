@@ -653,6 +653,8 @@ export function createMcpServer(opts: McpOptions): McpServer {
         `Screenshots: each gremlin_open, gremlin_observe and gremlin_design result attaches at most one picture, and only the first ${IMAGES_PER_RUN} of a run; after that results give the file path. ` +
         "Keep each script or turn to a few Gremlin calls, so results stay small. " +
         "Never pass allowDestructive unless the user asked for destructive actions in this conversation. " +
+        "Never read or print credentials to get further: no CLI login tokens (such as spacetime login show --token), .env values, password hashes or auth databases. " +
+        "Test as a user would, with accounts you create in the app or that the user gives you; report what you could not reach instead. " +
         "Password fields show as 'Fill \"Password\" (password: give the value to type)': pass value yourself (a test password for an account you create, or one the user gave you); " +
         "Gremlin types it but stores only a token, and replays it from memory. " +
         "Gremlin is a test harness for the web app you are building, run on its local dev server. You drive a real browser; Gremlin watches every step " +

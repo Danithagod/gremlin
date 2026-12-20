@@ -109,4 +109,17 @@ describe("AgentSession activity (every agent command shows in the Studio)", () =
     // The act itself is the step's own events, not a second activity line.
     expect(events.filter((e) => e.type === "step.completed").map((e) => e.actionLabel)).toEqual(['Click "Save"']);
   });
+
+  it("looks at the page again on every observe, so what changed on its own shows", async () => {
+    // Seen on Voice-router: a streaming demo's transcript stayed invisible until the next act.
+    let text = "Transcript: waiting";
+    const live = { ...target, observe: async () => ({ ...surface, summary: text }) } as unknown as Target;
+    const session = new AgentSession();
+    const done = session.run({ ...context([]), target: live });
+    expect(((await session.send({ op: "observe", screenshot: false })) as { text: string }).text).toBe("Transcript: waiting");
+    text = "Transcript: Welcome to the streaming demo";
+    expect(((await session.send({ op: "observe", screenshot: false })) as { text: string }).text).toBe("Transcript: Welcome to the streaming demo");
+    await session.send({ op: "finish" });
+    await done;
+  });
 });
