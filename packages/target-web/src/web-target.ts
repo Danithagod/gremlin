@@ -9,6 +9,7 @@ import path from "node:path";
 import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
 import {
+  privateValueOf,
   capSnapshot,
   fingerprint,
   normalizeUrl,
@@ -406,6 +407,7 @@ export class WebTarget implements Target {
       allowDestructive: cfg.allowDestructive,
       cap: cfg.perSurfaceActionCap,
       hasDialog: facts.hasDialog,
+      privateFields: cfg.privateFields,
     };
     for (const item of skippedActions(facts, opts)) this.skip(item.label, item.reason);
     return redactDeep(enumerateActions(facts, opts));
@@ -805,7 +807,8 @@ export class WebTarget implements Target {
       case "fill": {
         const loc = resolveLocator(page, payload.locator);
         await this.point(loc, "type");
-        await loc.fill(payload.value ?? "", { timeout: 5000 });
+        // A private value is typed from memory; the action itself only carries its token.
+        await loc.fill(privateValueOf(this.config?.runId ?? "", payload.value ?? ""), { timeout: 5000 });
         if (payload.elementRole === "spinbutton") await loc.blur({ timeout: 500 });
         return;
       }

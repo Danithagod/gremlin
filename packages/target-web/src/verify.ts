@@ -53,7 +53,7 @@ function testRunnerNodePath(): string {
   return [modules, process.env.NODE_PATH].filter(Boolean).join(path.delimiter);
 }
 
-export async function verifyRepro(specPath: string, attempts = 3, deadlineAt = Infinity): Promise<VerifyResult> {
+export async function verifyRepro(specPath: string, attempts = 3, deadlineAt = Infinity, privateValues: string[] = []): Promise<VerifyResult> {
   const cliJs = require.resolve("@playwright/test/cli");
   const remaining = Math.floor(deadlineAt - Date.now());
   if (remaining < 1500) return parseVerification("", attempts);
@@ -74,7 +74,8 @@ export async function verifyRepro(specPath: string, attempts = 3, deadlineAt = I
   return new Promise((resolve) => {
     const child = spawn(process.execPath, args, {
       cwd: path.dirname(specPath), windowsHide: true,
-      env: { ...process.env, GREMLIN_REPEATS: String(attempts), GREMLIN_LLM_API_KEY: undefined, NODE_PATH: testRunnerNodePath() },
+      // The run's private values reach the replay in memory, never in its file.
+      env: { ...process.env, GREMLIN_REPEATS: String(attempts), GREMLIN_LLM_API_KEY: undefined, NODE_PATH: testRunnerNodePath(), GREMLIN_PRIVATE: JSON.stringify(privateValues) },
       timeout: Number.isFinite(remaining) ? remaining : undefined,
     });
     let out = "";

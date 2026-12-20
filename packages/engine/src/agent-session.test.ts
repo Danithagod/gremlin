@@ -5,8 +5,30 @@
 
 import { describe, expect, it } from "vitest";
 import type { Action, Signal, Surface, Target } from "@gremlin/core";
-import { AgentCommandError, AgentSession, type AgentSessionContext } from "./agent-session.js";
+import { AgentCommandError, AgentSession, resolveAction, type AgentSessionContext } from "./agent-session.js";
+import { privateValueOf } from "@gremlin/core";
 import { StateGraph } from "./graph.js";
+
+describe("a password the agent types", () => {
+  const field: Action = {
+    id: "fill:pw:private", kind: "fill", label: 'Fill "Password" (password: give the value to type)', risk: "safe",
+    payload: { locator: { strategy: "css", css: "#pw" }, value: "", private: true, field: { name: "Password" } },
+  };
+
+  it("needs a value: Gremlin never chooses one", async () => {
+    const err = await resolveAction({ op: "act", actionId: field.id }, [field], "run-pw").catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(AgentCommandError);
+    expect((err as AgentCommandError).code).toBe("invalid-input");
+  });
+
+  it("is carried as a token in the action; only the browser gets the value", async () => {
+    const secret = "Tr0ub4dor-and-3";
+    const action = await resolveAction({ op: "act", actionId: field.id, value: secret }, [field], "run-pw");
+    expect(JSON.stringify(action)).not.toContain(secret);
+    expect(action.label).toBe('Fill "Password" with [private 1]');
+    expect(privateValueOf("run-pw", String((action.payload as { value: string }).value))).toBe(secret);
+  });
+});
 
 describe("AgentSession.abort", () => {
   it("rejects queued commands with the reason and closes the session", async () => {

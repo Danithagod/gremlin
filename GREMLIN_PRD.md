@@ -1123,6 +1123,15 @@ the agent's first session sets it. A dev server counts as down only after 8 seco
 answer, because Vite's first answers are slow. Calls that arrive together share one Studio
 launch, and a second `gremlin studio` in the project stops before serving.
 
+**Passwords in agent sessions (2026-12-20).** In an agent session a password field is offered as
+a fill without a default value (`Fill "Password" (password: give the value to type)`); the agent
+must pass `value`, and Gremlin never chooses one. The value stays in the server's memory for the
+run: the action, its label and id, every event, step and repro script carry a token
+(`[private 1]`), the browser types the value, and Gremlin's own replays get it through the replay
+process's environment (`GREMLIN_PRIVATE`). A script replayed by hand, or after the server
+restarted, types a generated test password instead. Any stored text that still contains the
+value is scrubbed. Autonomous runs still never fill password fields.
+
 **Pictures in results (2026-12-20).** Agents keep every tool result in their context, and in
 OpenCode's code mode one script calls many tools. Each `gremlin_open`, `gremlin_observe` and
 `gremlin_design` result attaches at most one picture (`gremlin_design_system` the drift pair),

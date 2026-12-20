@@ -58,6 +58,10 @@ const STEP_HELPERS = `function locatorFor(page: import('@playwright/test').Page,
 // On a sign-up screen an email gets a fresh tag on every replay: the first attempt created the
 // account, so the same address would stop every later attempt at "already registered".
 async function replayValue(page: import('@playwright/test').Page, value: string): Promise<string> {
+  // A password the agent typed: the script only holds its token. Gremlin passes the value in
+  // GREMLIN_PRIVATE when it replays; without it (run by hand, or after a restart) a test password.
+  const secret = /^\\[private (\\d+)\\]$/.exec(value);
+  if (secret) return (JSON.parse(process.env.GREMLIN_PRIVATE || '[]') as string[])[Number(secret[1]) - 1] ?? 'Gremlin-test-' + Math.random().toString(36).slice(2, 10) + '-1A';
   if (!/^[^@\\s]+@[^@\\s]+\\.[A-Za-z]{2,}$/.test(value)) return value;
   const signup = await page.evaluate(() => /sign ?up|register|create (an |your )?account|join/i.test(location.pathname + ' ' + document.title + ' ' + (document.querySelector('h1, h2')?.textContent || ''))).catch(() => false);
   return signup ? value.replace('@', '+r' + Date.now().toString(36) + Math.floor(Math.random() * 1e4) + '@') : value;

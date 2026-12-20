@@ -130,6 +130,48 @@ for (let attempt = 1; attempt <= attempts; attempt++) test('replay #' + attempt,
     }
   }, 120_000);
 
+  it("replays a password the agent typed from memory: the script holds only its token", async () => {
+    const secret = "Agent-chosen-pass-9";
+    const server = http.createServer((req, res) => {
+      if (req.method === "POST") {
+        let body = "";
+        req.on("data", (c) => (body += c));
+        req.on("end", () => {
+          const ok = new URLSearchParams(body).get("password") === secret;
+          res.writeHead(ok ? 200 : 401, { "content-type": "text/html" });
+          res.end(ok
+            ? '<!doctype html><html lang="en"><body style="background:#fff"><main><h1>Dashboard</h1><p id="faint" style="color:#cccccc">Faint caption text</p></main></body></html>'
+            : '<!doctype html><html lang="en"><body><main><h1>Sign in</h1><p>Wrong password</p></main></body></html>');
+        });
+        return;
+      }
+      res.writeHead(200, { "content-type": "text/html" });
+      res.end('<!doctype html><html lang="en"><body><main><h1>Sign in</h1><form method="post"><label>Password <input id="pw" name="password" type="password"></label><button id="go">Sign in</button></form></main></body></html>');
+    });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/login`;
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gremlin-private-"));
+    try {
+      const spec = path.join(dir, "repro.spec.ts");
+      fs.writeFileSync(spec, generateReproScript({
+        findingId: "GR-001", title: "Faint dashboard caption", startUrl: url,
+        steps: [
+          { action: { id: "f", kind: "fill", label: 'Fill "Password" with [private 1]', risk: "safe", payload: { locator: { strategy: "css", css: "#pw" }, value: "[private 1]", private: true } } },
+          { action: { id: "c", kind: "click", label: 'Click "Sign in"', risk: "safe", payload: { locator: { strategy: "css", css: "#go" } } } },
+        ],
+        signal: { id: "s1", detector: "a11y.violation", category: "accessibility", weight: 0.3, message: "contrast", data: { id: "color-contrast", impact: "serious", target: ["#faint"] }, stepId: "st_2", at: 0 },
+        offendingStepIndex: 1,
+      }));
+      expect(fs.readFileSync(spec, "utf8")).not.toContain(secret);
+      expect(await verifyRepro(spec, 3, Date.now() + 90_000, [secret])).toMatchObject({ attempts: 3, reproduced: 3 });
+      // Without the value (a replay by hand, or after a restart) it types a test password instead.
+      expect(await verifyRepro(spec, 1, Date.now() + 90_000)).toMatchObject({ attempts: 1, reproduced: 0 });
+    } finally {
+      server.close();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }, 150_000);
+
   it("waits for the page as the run did, so a slow page is not taken for a broken Back", async () => {
     // A fixed 500 ms pause read the list page while it was still loading its items, and a Back
     // that works was "reproduced" as broken. The replay now waits for requests and the DOM.

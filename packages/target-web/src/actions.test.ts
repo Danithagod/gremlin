@@ -12,6 +12,20 @@ const facts = (elements: DomElementFact[], hasDialog = false): DomFacts => ({
 const opts = { allowedOrigins: ["http://app.test"], allowDestructive: false, cap: 80, hasDialog: false };
 const labels = (f: DomFacts) => enumerateActions(f, { ...opts, hasDialog: f.hasDialog }).map((a) => a.label);
 
+describe("password fields", () => {
+  const form = () => facts([el("textbox", "Email", { tag: "input", inputType: "email" }), el("textbox", "Password", { tag: "input", inputType: "password" })]);
+
+  it("are left alone in runs: Gremlin never chooses a password", () => {
+    expect(labels(form()).some((l) => /Password/.test(l))).toBe(false);
+  });
+
+  it("are offered in agent sessions as a fill the agent gives the value for", () => {
+    const pw = enumerateActions(form(), { ...opts, privateFields: true }).find((a) => /Password/.test(a.label));
+    expect(pw?.label).toBe('Fill "Password" (password: give the value to type)');
+    expect(pw?.payload).toMatchObject({ private: true, value: "" });
+  });
+});
+
 describe("actions for ARIA widgets", () => {
   it("opens a custom select and keeps the first, middle and last option of its listbox", () => {
     const states = ["Alabama", "Alaska", "Arizona", "Arkansas", "California", "Colorado", "Wyoming"];

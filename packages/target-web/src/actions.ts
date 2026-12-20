@@ -87,6 +87,8 @@ export interface EnumerateOptions {
   /** Cap actions per surface (PRD 9.6) */
   cap: number;
   hasDialog: boolean;
+  /** Agent sessions: offer password fields as fills the agent gives the value for */
+  privateFields?: boolean;
 }
 
 export function enumerateActions(facts: DomFacts, opts: EnumerateOptions): Action[] {
@@ -108,7 +110,7 @@ export function enumerateActions(facts: DomFacts, opts: EnumerateOptions): Actio
     : optionIdx);
 
   facts.elements.forEach((el, i) => {
-    if (el.disabled || el.inputType === "password" || el.inputType === "file") return;
+    if (el.disabled || el.inputType === "file" || (el.inputType === "password" && !opts.privateFields)) return;
     if (el.role === "option" && !keptOptions.has(i)) return;
     // Toasts and status messages vanish on their own; their controls are not the screen's.
     if (el.inLive || el.hidden) return;
@@ -127,6 +129,21 @@ export function enumerateActions(facts: DomFacts, opts: EnumerateOptions): Actio
         payload: { locator: recipe, elementRole: el.role, submit: el.submit || undefined, inNav: el.inNav || undefined, linkPath: linkPath(el.href),
           // aria-expanded="false": a collapsed control that reveals a menu, dialog or panel
           opens: el.expanded === false || undefined },
+      });
+      return;
+    }
+
+    if (el.inputType === "password") {
+      // Gremlin never chooses a password: the agent gives the value, which is never stored.
+      add({
+        id: actionId("fill", recipe, "private"),
+        kind: "fill",
+        label: `Fill "${el.name || "password"}" (password: give the value to type)`,
+        risk: "safe",
+        payload: {
+          locator: recipe, value: "", elementRole: el.role, private: true,
+          field: { name: el.name || "password", inputType: el.inputType, role: el.role, required: el.required },
+        },
       });
       return;
     }
@@ -199,7 +216,7 @@ export function skippedActions(facts: DomFacts, opts: EnumerateOptions): { label
   const out: { label: string; reason: string }[] = [];
   for (const el of facts.elements) {
     if (el.disabled || (opts.hasDialog && !el.inDialog)) continue;
-    if (el.inputType === "password" || el.inputType === "file") {
+    if (el.inputType === "file" || (el.inputType === "password" && !opts.privateFields)) {
       out.push({ label: `Fill "${el.name || el.role}"`, reason: "private input" });
       continue;
     }

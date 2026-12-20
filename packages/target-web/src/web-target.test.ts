@@ -452,3 +452,31 @@ it("offers the controls of a screen whose whole content is a status region, but 
     await browser.close();
   }
 }, 15_000);
+
+it("types a password the agent gave into the field, while everything recorded holds only its token", async () => {
+  const { privateToken } = await import("@gremlin/core");
+  const server = createServer((_req, res) => {
+    res.writeHead(200, { "content-type": "text/html" });
+    res.end('<!doctype html><html lang="en"><body><main><h1>Sign in</h1><label>Password <input id="pw" type="password"></label><button>Sign in</button></main></body></html>');
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gremlin-pw-"));
+  const events: { type: string }[] = [];
+  const target = createWebTarget({ storeDir: dir, emit: (e) => events.push(e), writeSurface: () => {} });
+  const secret = "Agent-typed-Pass-42";
+  try {
+    await target.open({ url: origin, allowedOrigins: [origin], headed: false, vision: false, allowDestructive: false, perSurfaceActionCap: 20, privateFields: true, runId: "run-pw-target" });
+    const actions = await target.actions(await target.observe());
+    const field = actions.find((a) => (a.payload as { private?: boolean }).private)!;
+    expect(field.label).toBe('Fill "Password" (password: give the value to type)');
+    const token = privateToken("run-pw-target", secret);
+    await target.perform({ ...field, label: `Fill "Password" with ${token}`, payload: { ...(field.payload as object), value: token } }, "pw");
+    expect(await (target as unknown as { page: import("playwright").Page }).page.locator("#pw").inputValue()).toBe(secret);
+    expect(JSON.stringify(events)).not.toContain(secret);
+  } finally {
+    await target.close();
+    server.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}, 30_000);

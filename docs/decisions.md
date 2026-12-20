@@ -2386,3 +2386,18 @@ Found later in the same trial, and fixed (bugs in Gremlin, no change to the PRD)
 Open, for Danish to decide: password fields are never filled (PRD §5, "Gremlin does not guess
 credentials"), so the autonomous run's scenarios behind sign-up stalled and the agent typed its
 password one key at a time with `press`.
+
+## 20 Dec 2026: the agent types passwords in its sessions (agreed by Danish)
+
+Danish agreed that agent-typed passwords should work. PRD §5 "Gremlin does not guess credentials"
+still holds: Gremlin never chooses a password, and autonomous runs still never fill one. In an
+agent session a password field is a fill the agent must give the value for (a test password for an
+account it creates, or one the user gave it). The value stays in memory for the run; actions,
+events, steps and repro scripts carry `[private 1]`; the browser types the value; Gremlin's
+replays get it through `GREMLIN_PRIVATE` in the replay process's environment; a replay by hand or
+after a restart types a generated test password; `redact()` scrubs the value from any stored text
+as a second guard. PRD §15.4 "Passwords in agent sessions".
+
+Checked: the session refuses a password fill without a value; the resolved action holds only the
+token; the browser target types the real value while its events never contain it; a repro script
+holds only the token and reproduces 3 of 3 with the value from memory, 0 without it.

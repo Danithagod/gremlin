@@ -243,6 +243,10 @@ export interface TargetConfig {
   vision: boolean;
   allowDestructive: boolean;
   perSurfaceActionCap: number;
+  /** Agent sessions: password fields are offered as fills the agent must give a value for */
+  privateFields?: boolean;
+  /** The run, for private values typed in it */
+  runId?: string;
 }
 
 export interface ReproScripts {

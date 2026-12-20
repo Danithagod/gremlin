@@ -6,7 +6,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import type { DesignIssue, DesignReference, Finding, RunConfig, RunState, Verdict } from "@gremlin/core";
-import { RunStore, appendRunEvent, defaultBaseDir, isFinalRunState, isRunId, readRunEventsFrom, redactDeep, startedAtOfRunId } from "@gremlin/core";
+import { RunStore, appendRunEvent, defaultBaseDir, isFinalRunState, isRunId, privateValues, readRunEventsFrom, redactDeep, startedAtOfRunId } from "@gremlin/core";
 import { createBrain, modelConfigured, NO_MODEL_HELP, type ModelAdapter } from "@gremlin/brain";
 import {
   Engine, checkReadiness, defaultBudgets, addIgnoreRules, writeReport, AgentCommandError, type AgentCommand,
@@ -345,7 +345,7 @@ export class RunManager {
         config,
         store,
         brain,
-        verify: (spec, end) => verifyRepro(spec, 3, end),
+        verify: (spec, end) => verifyRepro(spec, 3, end, privateValues(store.runId)),
         target: (emit) =>
           createWebTarget({
             storeDir: store.root,
@@ -738,7 +738,7 @@ export class RunManager {
     if (!found?.finding.repro) return null;
     const spec = path.join(this.runsDir(), found.runId, found.finding.repro.scriptPath);
     if (!fs.existsSync(spec)) return null;
-    return verifyRepro(spec, 3);
+    return verifyRepro(spec, 3, Infinity, privateValues(found.runId));
   }
 
   writeReport(runId: string, fontDir: string): string | null {

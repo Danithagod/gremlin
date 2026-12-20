@@ -209,6 +209,8 @@ export class Engine {
         vision: config.vision,
         allowDestructive: config.allowDestructive,
         perSurfaceActionCap: config.budgets.perSurfaceActions,
+        privateFields: config.modes.includes("agent"),
+        runId: this.store.runId,
       });
       this.log(`Opened ${config.url}`);
       // Declared claims (gremlin.properties.json in the project), unless turned off (eval).

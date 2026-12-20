@@ -8,6 +8,7 @@
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import type { Action, FlagCheck, Severity, Signal, Surface, Target } from "@gremlin/core";
+import { privateToken } from "@gremlin/core";
 import type { StateGraph } from "./graph.js";
 import type { StepRecord } from "./steps.js";
 
@@ -219,7 +220,7 @@ export class AgentSession {
               throw new AgentCommandError("not-allowed", `${origin} is outside this session (it may open ${ctx.allowedOrigins.join(", ")}). Give a path on the app, e.g. /settings.`);
             }
           }
-          const action = await resolveAction(cmd, await currentActions());
+          const action = await resolveAction(cmd, await currentActions(), path.basename(ctx.storeRoot));
           try {
             return await perform(action);
           } catch (err) {
@@ -325,7 +326,7 @@ function navigate(key: "goto" | "reload", label: string, url?: string): Action {
 }
 
 /** The action an act command names: one from the screen's list (with a new value), or navigation. */
-export async function resolveAction(cmd: Extract<AgentCommand, { op: "act" }>, list: Action[]): Promise<Action> {
+export async function resolveAction(cmd: Extract<AgentCommand, { op: "act" }>, list: Action[], runId = ""): Promise<Action> {
   if (cmd.goto) return navigate("goto", `Open ${cmd.goto}`, cmd.goto);
   if (cmd.reload) return navigate("reload", "Reload the page");
   if (cmd.press) {
@@ -334,7 +335,15 @@ export async function resolveAction(cmd: Extract<AgentCommand, { op: "act" }>, l
   if (!cmd.actionId) throw new AgentCommandError("invalid-input", "Give actionId (from gremlin_observe), goto, reload or press.");
   const action = list.find((a) => a.id === cmd.actionId);
   if (!action) throw new AgentCommandError("invalid-input", `No action ${cmd.actionId} on this screen. Call gremlin_observe for the current list.`);
-  const payload = (action.payload ?? {}) as Record<string, unknown> & { field?: { name?: string } };
+  const payload = (action.payload ?? {}) as Record<string, unknown> & { field?: { name?: string }; private?: boolean };
+  if (action.kind === "fill" && payload.private) {
+    const name = payload.field?.name || "password";
+    if (!cmd.value) {
+      throw new AgentCommandError("invalid-input", `"${name}" is a password field: pass the password to type as value. Gremlin never chooses one, and keeps it out of everything it stores.`);
+    }
+    const token = privateToken(runId, cmd.value);
+    return { ...action, id: `${action.id}~${token}`, label: `Fill "${name}" with ${token}`, payload: { ...payload, value: token } };
+  }
   if (action.kind === "fill" && cmd.value !== undefined) {
     const name = payload.field?.name || "field";
     return { ...action, id: `${action.id}~${cmd.value}`, label: `Fill "${name}" with ${cmd.value}`, payload: { ...payload, value: cmd.value } };
