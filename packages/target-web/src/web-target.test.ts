@@ -536,3 +536,32 @@ it("does not call a preset dead for doing nothing the second time, but still cat
     fs.rmSync(dir, { recursive: true, force: true });
   }
 }, 30_000);
+
+it("does not report controls hidden behind an open menu that holds focus, but does report them otherwise", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gremlin-hidden-"));
+  const page = (popup: boolean) => `<html lang="en"><title>Hidden</title><body>
+    <header aria-hidden="true"><button>Home</button></header>
+    <main><h1>Orders</h1>${popup ? `<div role="listbox" aria-label="Severity"><div role="option" id="opt" tabindex="0" aria-selected="true">Any severity</div></div>
+    <script>document.getElementById("opt").focus()</script>` : ""}</main></body></html>`;
+  const server = createServer((req, res) => {
+    res.writeHead(200, { "content-type": "text/html" });
+    res.end(page(req.url === "/popup"));
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  if (!address || typeof address === "string") throw Error("No port assigned");
+  const origin = "http://127.0.0.1:" + address.port;
+  const target = createWebTarget({ storeDir: dir, emit: () => {}, writeSurface: () => {} });
+  const hiddenFocus = async (url: string) => {
+    const obs = await target.perform({ id: url, kind: "navigate", label: `Open ${url}`, risk: "safe", payload: { locator: { strategy: "css", css: "body" }, key: "goto", url } });
+    return obs.signals.some((s) => s.detector === "a11y.violation" && (s.data as { id?: string }).id === "aria-hidden-focus");
+  };
+  try {
+    await target.open({ url: origin, allowedOrigins: [origin], headed: false, vision: false, allowDestructive: false, perSurfaceActionCap: 30 });
+    expect(await hiddenFocus("/popup")).toBe(false);
+    expect(await hiddenFocus("/plain")).toBe(true);
+  } finally {
+    await target.close();
+    server.close();
+  }
+}, 30_000);

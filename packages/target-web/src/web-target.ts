@@ -1219,7 +1219,16 @@ export class WebTarget implements Target {
         if (!axe) return [];
         // Framework devtools on a dev server are not the app (an exclude that matches nothing is fine).
         const result = await axe.run({ exclude: [".tsqd-parent-container", ".ReactQueryDevtools"] }, { runOnly: { type: "tag", values: ["wcag2a", "wcag2aa"] } });
-        return result.violations.map((v) => {
+        // An open menu, listbox or dialog that holds focus hides the rest of the page from screen
+        // readers while it is open (Radix and others): focusable controls behind it are expected.
+        const popup = document.activeElement?.closest('[role="listbox"],[role="menu"],[role="dialog"],[role="alertdialog"]') ?? null;
+        const behindPopup = (v: { id: string; nodes: { target?: unknown }[] }) =>
+          !!popup && v.id === "aria-hidden-focus" && v.nodes.every((n) => {
+            const sel = Array.isArray(n.target) && typeof n.target[0] === "string" ? n.target[0] : null;
+            const el = sel ? document.querySelector(sel) : null;
+            return !el || !popup.contains(el);
+          });
+        return result.violations.filter((v) => !behindPopup(v as { id: string; nodes: { target?: unknown }[] })).map((v) => {
           const violation = v as { id: string; impact: string | null; help: string; nodes: { html: string; target?: unknown }[] };
           // The element's selector, so a replay can ask axe about that element and no other.
           return { id: violation.id, impact: violation.impact, help: violation.help, sample: violation.nodes[0]?.html?.slice(0, 160) ?? "", target: violation.nodes[0]?.target ?? null };
