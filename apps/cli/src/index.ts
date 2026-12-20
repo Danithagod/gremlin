@@ -18,8 +18,9 @@ import {
 import { createBrain, checkBrainConnection, modelConfigured, NO_MODEL_HELP } from "@gremlin/brain";
 import {
   Engine, defaultBudgets, precision, reviews, readProjectConfig, writeDesignConfig, loadDesignReference, suggestTokenFiles,
+  answers, checkBackend, checkReadiness, findDevServers,
 } from "@gremlin/engine";
-import { createWebTarget, verifyRepro } from "@gremlin/target-web";
+import { browserInstalled, createWebTarget, ensureBrowser, verifyRepro } from "@gremlin/target-web";
 import { RunManager, serveStudio, findServer, newToken, writeServerInfo, clearServerInfo } from "@gremlin/server";
 import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
@@ -86,6 +87,32 @@ async function recordCli(baseDir: string, runId: string, tool: string, text: str
   } catch {
     // best effort: the command already did its work
   }
+}
+
+/**
+ * The health checks Gremlin does itself (PRD §15.4), as lines for init and doctor: the browser
+ * (installed now if missing), and each dev server the project declares with the backends it
+ * proxies to, and whether each answers right now.
+ */
+async function healthLines(projectRoot: string): Promise<{ lines: string[]; appUrl: string | null }> {
+  const lines: string[] = [];
+  const ready = browserInstalled() || (await ensureBrowser((l) => console.log(l)));
+  lines.push(`Chromium: ${ready ? "ready" : "missing. Run: npx playwright install chromium"}`);
+  const servers = findDevServers(projectRoot);
+  let appUrl: string | null = null;
+  for (const s of servers) {
+    const url = `http://localhost:${s.port}/`;
+    appUrl ??= s.backends.length ? url : null;
+    lines.push(`App: ${s.file} serves ${url} (${(await answers(url)) ? "answering" : "not running yet"})`);
+    for (const b of s.backends) {
+      const problem = await checkBackend({ ...b, file: s.file });
+      const state = !problem ? "answering" : /does not answer/.test(problem.message) ? "not running yet" : "another app is on that port";
+      lines.push(`  its backend ${b.origin} for ${b.paths.join(", ")} (${state})`);
+    }
+  }
+  if (!servers.length) lines.push("App: no Vite or Create React App dev server config found here; Gremlin checks the URL it is given.");
+  lines.push("Before every run Gremlin checks these again and says what to start if something is down.");
+  return { lines, appUrl: appUrl ?? (servers[0] ? `http://localhost:${servers[0].port}/` : null) };
 }
 
 async function launchServer(baseDir: string, port: number): Promise<string> {
@@ -198,6 +225,14 @@ program
     }
 
     const cwd = process.cwd();
+    // Health checks first (PRD §15.4): the browser, the app, and the backends its dev server proxies to.
+    if (!browserInstalled()) await ensureBrowser((l) => console.log(l));
+    const problems = await checkReadiness(url, cwd);
+    if (problems.length) {
+      for (const p of problems) console.error(p.message);
+      process.exitCode = 1;
+      return;
+    }
     const baseDir = defaultBaseDir(cwd);
     const store = RunStore.newRun(baseDir);
     fs.mkdirSync(baseDir, { recursive: true });
@@ -291,6 +326,8 @@ program
     const token = newToken();
     const { url, port: bound } = await serveStudio(manager, { port, studioDir: dir, fontDir: fontDir(), token });
     writeServerInfo(baseDir, { url, port: bound, pid: process.pid, version: VERSION, token, startedAt: new Date().toISOString() });
+    // The browser runs need: installed (or registered) now, in the background.
+    void ensureBrowser((l) => console.log(l));
     const cleanup = () => clearServerInfo(baseDir);
     process.on("exit", cleanup);
     for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
@@ -355,10 +392,14 @@ program
     if (!opts.global && !fs.existsSync(path.join(dir, ".git"))) {
       console.log("Note: OpenCode finds opencode.json through the project's git repository. Run `git init` here first, or use --global.\n");
     }
+    const health = await healthLines(dir);
     console.log(
       [
+        "Checks:",
+        ...health.lines.map((l) => `  ${l}`),
+        "",
         "Then, in OpenCode, ask the agent to test your app, for example:",
-        '  "Use gremlin to test http://localhost:3000, then fix the confirmed bugs and replay them."',
+        `  "Use gremlin to test ${health.appUrl ?? "http://localhost:3000/"}, then fix the confirmed bugs and replay them."`,
         "",
         process.env.GREMLIN_LLM_API_KEY
           ? "Model: direct, with GREMLIN_LLM_API_KEY."
@@ -645,10 +686,8 @@ program
     const nodeMajor = Number(process.version.slice(1).split(".")[0]);
     console.log(`Node: ${process.version} ${nodeMajor >= 22 ? "ok" : "too old (need 22+)"}`);
 
-    // Browser install: try to find the Playwright Chromium.
-    const msPlaywright = path.join(process.env.LOCALAPPDATA ?? "", "ms-playwright");
-    const hasChromium = fs.existsSync(msPlaywright) && fs.readdirSync(msPlaywright).some((d) => d.startsWith("chromium"));
-    console.log(`Chromium: ${hasChromium ? "installed" : "missing — run: npx playwright install chromium"}`);
+    // The browser (installed now if missing) and the app's dev servers and backends.
+    for (const line of (await healthLines(process.cwd())).lines) console.log(line);
 
     const probe = await checkBrainConnection();
     console.log("Brain adapter: " + probe.kind);

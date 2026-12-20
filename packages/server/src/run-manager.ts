@@ -9,13 +9,13 @@ import type { DesignIssue, DesignReference, Finding, RunConfig, RunState, Verdic
 import { RunStore, appendRunEvent, defaultBaseDir, isFinalRunState, isRunId, readRunEventsFrom, redactDeep, startedAtOfRunId } from "@gremlin/core";
 import { createBrain, modelConfigured, NO_MODEL_HELP, type ModelAdapter } from "@gremlin/brain";
 import {
-  Engine, defaultBudgets, addIgnoreRules, writeReport, AgentCommandError, type AgentCommand,
+  Engine, checkReadiness, defaultBudgets, addIgnoreRules, writeReport, AgentCommandError, type AgentCommand,
   readProjectConfig, writeDesignConfig, loadDesignReference, suggestTokenFiles, type DesignConfig,
   loadDeclared, declareClaim, removeClaim, PROPERTIES_FILE, type DeclaredClaim, type DeclaredFile, type DeclaredOutcome,
   loadPlan, answerQuestions, replan, reviewPlan, PLAN_FILE, type Plan, type PlanResult, type PlanReview,
   acceptSystem, acceptVariant, loadAccepted, DESIGN_SYSTEM_FILE, DESIGN_MD, type LearnedSystem,
 } from "@gremlin/engine";
-import { createWebTarget, verifyRepro } from "@gremlin/target-web";
+import { browserInstalled, createWebTarget, ensureBrowser, verifyRepro } from "@gremlin/target-web";
 
 export interface RunSummary {
   runId: string;
@@ -87,6 +87,13 @@ export class BusyError extends Error {
   }
 }
 
+/**
+ * Thrown by startRun when the app is not ready to test (PRD §15.4): nothing answers at its URL,
+ * a backend its dev server proxies to is down, or the browser is still being installed. The
+ * message names what to start. The HTTP layer maps it to code "app-not-ready".
+ */
+export class AppNotReadyError extends Error {}
+
 /** Thrown by startRun when no model is configured: Gremlin never runs without one. */
 export class NoModelError extends Error {
   constructor() {
@@ -97,16 +104,20 @@ export class NoModelError extends Error {
 export interface RunManagerOptions {
   /** Tests only: a model adapter to use instead of one built from the environment. */
   adapter?: ModelAdapter;
+  /** Tests only: skip the app readiness check before a run. */
+  checkApp?: boolean;
 }
 
 export class RunManager {
   private baseDir: string;
   private live = new Map<string, LiveRun>();
   private adapter?: ModelAdapter;
+  private checkApp: boolean;
 
   constructor(baseDir = defaultBaseDir(process.cwd()), opts: RunManagerOptions = {}) {
     this.baseDir = baseDir;
     this.adapter = opts.adapter;
+    this.checkApp = opts.checkApp !== false;
     fs.mkdirSync(path.join(baseDir, "cache"), { recursive: true });
     fs.mkdirSync(path.join(baseDir, "evals"), { recursive: true });
   }
@@ -238,6 +249,16 @@ export class RunManager {
     planOnly?: boolean;
   }): Promise<RunSummary> {
     if (!this.modelAvailable()) throw new NoModelError();
+    // Health checks before every run and session (PRD §15.4), so nobody has to: the app and
+    // the backends its dev server proxies to must answer, and the browser must be installed.
+    if (this.checkApp) {
+      const problems = (await checkReadiness(input.url, path.dirname(this.baseDir))).map((p) => p.message);
+      if (!browserInstalled()) {
+        void ensureBrowser();
+        problems.push("Gremlin is installing the Chromium it drives (first time only, about a minute). Try again shortly.");
+      }
+      if (problems.length) throw new AppNotReadyError(problems.join(" "));
+    }
     const busy = [...this.live.values()].find((r) => !isFinalRunState(r.summary.state));
     if (busy) throw new BusyError(busy.summary.runId);
     const startUrl = new URL(input.url);

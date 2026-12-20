@@ -7,8 +7,8 @@ import { streamSSE } from "hono/streaming";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { resolveBrainKind } from "@gremlin/brain";
 import { isRunId, parseTargetUrl } from "@gremlin/core";
-import { BusyError, NoModelError, type RunManager } from "./run-manager.js";
-import { AgentCommandError, type AgentCommand } from "@gremlin/engine";
+import { AppNotReadyError, BusyError, NoModelError, type RunManager } from "./run-manager.js";
+import { AgentCommandError, checkReadiness, type AgentCommand } from "@gremlin/engine";
 
 export function createApp(manager: RunManager, opts: { studioDir?: string; fontDir?: string; token?: string } = {}) {
   const app = new Hono();
@@ -78,6 +78,7 @@ export function createApp(manager: RunManager, opts: { studioDir?: string; fontD
     } catch (err) {
       if (err instanceof BusyError) return c.json({ error: err.message, code: "busy", runId: err.runId }, 409);
       if (err instanceof NoModelError) return c.json({ error: err.message, code: "no-model" }, 412);
+      if (err instanceof AppNotReadyError) return c.json({ error: err.message, code: "app-not-ready" }, 412);
       const message = err instanceof Error ? err.message : String(err);
       return c.json({ error: `Could not start the run: ${message}`, code: "invalid-input" }, 400);
     }
@@ -139,7 +140,10 @@ export function createApp(manager: RunManager, opts: { studioDir?: string; fontD
     try {
       const res = await fetch(check.url, { redirect: "follow", signal: AbortSignal.timeout(4000) });
       await res.body?.cancel();
-      return c.json({ ok: res.status < 500, status: res.status, error: res.status < 500 ? undefined : `The app answered with an error (${res.status}).` });
+      if (res.status >= 500) return c.json({ ok: false, status: res.status, error: `The app answered with an error (${res.status}).` });
+      // The page answers; so must the backends its dev server sends requests to.
+      const backend = (await checkReadiness(check.url.toString(), manager.projectRoot())).find((p) => p.what === "backend");
+      return c.json({ ok: !backend, status: res.status, error: backend?.message });
     } catch {
       return c.json({ ok: false, error: "Nothing answered at this address. Check that the app is running." });
     }

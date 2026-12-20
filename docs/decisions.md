@@ -2273,3 +2273,36 @@ Found on the way: the agent ran `npx playwright install chromium`, which fetched
 1.66.1, downloaded Chromium build 1260 and deleted build 1259, which the repo's Playwright 1.66.0
 uses: Bun installs never register a project with Playwright's browser cache, so 1259 looked
 unused. Reinstalled 1259 from the repo's Playwright, which also registered it.
+
+## 20 Dec 2026: health checks before every run, done by Gremlin (asked by Danish)
+
+Danish: "whenever we initialize, all of these health checks should just happen. We cannot expect
+the user to be doing this." What we had been checking by hand on Voice-router: whether the web
+dev server ran, whether its backend on port 3000 ran, whether port 3000 was held by another app
+(the ultra-whisper site), and whether the Chromium build Playwright needs was there (an agent's
+`npx playwright install` had deleted one).
+
+What Gremlin does now (PRD §15.4, "Health checks"):
+
+- Before every run and session it checks the page, every local backend the app's dev server
+  proxies to (read from the project's Vite or Create React App config, matched by port), and
+  that a proxied health path is not 404 (another app on the port). It refuses to start with
+  `app-not-ready` and a message naming the file, the paths and the port to start, and creates
+  no run folder. Testing an app with its backend down only finds that the backend is down.
+- It installs and registers the Chromium its Playwright launches: when the server starts, at
+  `init`, `doctor` and before a run. `doctor` checked for any `chromium-*` folder before;
+  now it checks the executable this Playwright launches.
+- `gremlin init` and `gremlin doctor` print each dev server, its backends and whether each
+  answers; init's example prompt uses the app's real address. The Studio's address check
+  includes the backends.
+- The MCP instructions tell the agent to start what an `app-not-ready` answer names in its own
+  terminal and call again.
+
+Not done: Gremlin does not start the app's servers itself. It cannot know which command starts
+which server, and long-running processes belong in the developer's or the agent's terminal.
+
+Checked: on Voice-router, `doctor` lists `web/vite.config.ts` on 5173 and `docs/vite.config.ts`
+on 5174, both sending /health and /v1 to port 3000, and reports another app on that port while
+the ultra-whisper site holds it. Tests cover reading both proxy forms, a CRA proxy and skipped
+folders, matching by port, a backend that is down, another app on the port, the 412 with no run
+folder, and the Studio's check.

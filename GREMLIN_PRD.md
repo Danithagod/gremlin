@@ -1080,6 +1080,22 @@ token). `gremlin mcp` and a second `gremlin studio` find it there and attach; if
 agent starts is live in the Studio, and there is one browser and one run manager. One run at
 a time: a second start returns `busy`. If the port is taken, the server tries the next ten.
 
+**Health checks, done by Gremlin, never by hand.** Before every run and agent session
+(`gremlin_open`, `gremlin_run`, `gremlin run`, the Studio's Start) Gremlin checks, and refuses
+to start with code `app-not-ready` and a message naming what to start:
+- the page answers at its URL;
+- every local backend the app's dev server proxies to answers. The backends are read from the
+  project's own config (Vite `server.proxy`, Create React App `"proxy"`, two folders deep),
+  matched to the URL by port; only local addresses are probed;
+- the backend is this app's: when a proxied health path (`/health`, `/healthz`, `/status`,
+  ...) is 404, another app holds the port;
+- the Chromium this Playwright launches is installed. Gremlin installs it itself (when the
+  server starts, at `init` and `doctor`, and before a run) and registers it with Playwright's
+  browser cache, so another project's `playwright install` cannot delete it.
+`gremlin init` and `gremlin doctor` list each dev server, its backends and whether each answers;
+the Studio's address check (`GET /api/check`) includes the backends. The agent is told to start
+what an `app-not-ready` answer names in its own terminal, then call again.
+
 **Run states**, defined once in `packages/core`:
 
 ```

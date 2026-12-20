@@ -11,7 +11,8 @@ import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { afterEach, describe, expect, it } from "vitest";
-import { createApp, RunManager } from "./index.js";
+import http from "node:http";
+import { AppNotReadyError, createApp, RunManager } from "./index.js";
 import { AgentCommandError } from "@gremlin/engine";
 import { appendRunEvent } from "@gremlin/core";
 
@@ -401,11 +402,46 @@ describe("runs that never finished", () => {
   });
 });
 
+describe("health checks before a run (nobody should have to check by hand)", () => {
+  it("refuses to start when the app's backend is down, naming what to start, and starts once it answers", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "gremlin-ready-"));
+    tmpDirs.push(tmp);
+    const page = http.createServer((_q, r) => r.end("<h1>app</h1>"));
+    await new Promise<void>((r) => page.listen(0, "127.0.0.1", () => r()));
+    const appPort = (page.address() as { port: number }).port;
+    const probe = http.createServer();
+    await new Promise<void>((r) => probe.listen(0, "127.0.0.1", () => r()));
+    const backendPort = (probe.address() as { port: number }).port;
+    probe.close();
+    fs.mkdirSync(path.join(tmp, "web"), { recursive: true });
+    fs.writeFileSync(path.join(tmp, "web", "vite.config.ts"), `export default { server: { port: ${appPort}, proxy: { "/api": "http://127.0.0.1:${backendPort}" } } }`);
+    const manager = new RunManager(path.join(tmp, ".gremlin"), { adapter: standIn });
+    const app = createApp(manager, { token: TOKEN });
+    try {
+      const res = await app.request("http://127.0.0.1/api/runs", { ...post(TOKEN), body: JSON.stringify({ url: `http://127.0.0.1:${appPort}/`, modes: ["agent"] }) });
+      expect(res.status).toBe(412);
+      const body = (await res.json()) as { code: string; error: string };
+      expect(body.code).toBe("app-not-ready");
+      expect(body.error).toContain(`backend at http://127.0.0.1:${backendPort} does not answer (web/vite.config.ts sends /api there)`);
+      await expect(manager.startRun({ url: `http://127.0.0.1:${appPort}/`, modes: ["agent"] })).rejects.toBeInstanceOf(AppNotReadyError);
+      // No run folder for a run that never started.
+      expect(fs.existsSync(path.join(tmp, ".gremlin", "runs")) ? fs.readdirSync(path.join(tmp, ".gremlin", "runs")) : []).toEqual([]);
+      // The Studio's check says the same before anyone presses Start.
+      const check = (await (await app.request(`http://127.0.0.1/api/check?url=${encodeURIComponent(`http://127.0.0.1:${appPort}/`)}`)).json()) as { ok: boolean; error?: string };
+      expect(check.ok).toBe(false);
+      expect(check.error).toContain("does not answer");
+    } finally {
+      page.close();
+    }
+  });
+});
+
 describe("a session that cannot start", () => {
   it("rejects the pending agent command with the reason instead of hanging", async () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "gremlin-hang-"));
     tmpDirs.push(tmp);
-    const manager = new RunManager(path.join(tmp, ".gremlin"), { adapter: standIn });
+    // The app going away after the health check passed: skip the check to get there.
+    const manager = new RunManager(path.join(tmp, ".gremlin"), { adapter: standIn, checkApp: false });
     // Nothing listens on port 9; Chromium fails the navigation immediately.
     const summary = await manager.startRun({ url: "http://127.0.0.1:9/", modes: ["agent"], steps: 10, timeMs: 60_000, modelCalls: 5 });
     const started = Date.now();

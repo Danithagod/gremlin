@@ -25,6 +25,7 @@ export const ERROR_CODES = [
   "no-repro",
   "server-unavailable",
   "no-model",
+  "app-not-ready",
   "closed",
   "step-failed",
 ] as const;
@@ -594,6 +595,8 @@ export function createMcpServer(opts: McpOptions): McpServer {
         "(ask the user only what the code cannot tell); runs then test feature by feature in dependency order. The loop: gremlin_open with the app's local URL (give the user the studioUrl to watch live), " +
         "gremlin_observe, gremlin_act on the screens you changed, gremlin_flag anything wrong with a check Gremlin can test, gremlin_design on screens you changed to catch visual drift (fonts, spacing, colours, alignment), gremlin_finish, gremlin_wait, " +
         "gremlin_findings with status=confirmed, gremlin_finding for steps and the repro script, fix the code, then gremlin_replay to confirm the fix. " +
+        "Before every run and session Gremlin checks that the app and the backends its dev server proxies to answer; if gremlin_open or gremlin_run returns app-not-ready, " +
+        "start what it names in your own terminal (keep it running), wait until it answers, then call again. " +
         "gremlin_run instead lets Gremlin explore on its own with its model, following the plan. After a run, gremlin_design_system shows the design " +
         "Gremlin learned across screens and where screens drift from it; accept it to save DESIGN.md for the next screens you build.",
     },
