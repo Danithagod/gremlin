@@ -2211,7 +2211,7 @@ carries about 800 tokens of OpenCode's own context, mostly from its prompt cache
 file, as OpenCode's own CLI does. It never prints, logs or returns it (errors carry only an HTTP
 status), and never calls the endpoints that return provider settings, so the provider key stays
 inside OpenCode. The alternative, spawning `opencode api` per call, keeps the password out of
-Gremlin but costs a process start per call. Danish to confirm.
+Gremlin but costs a process start per call. Danish agreed to reading the service file (20 Dec).
 
 **Evals** (buggy-shop, 3 runs of 5 minutes each, each set from an empty answer cache so every
 first answer is asked live):
