@@ -192,8 +192,10 @@ describe("errors", () => {
     expect(errorCode(await call(client, "gremlin_finding", { runId: "no-such-run", findingId: "GR-001" }))).toBe("not-found");
     // An agent command for a run that does not exist is not-found, not a hang and not invalid-input.
     expect(errorCode(await call(client, "gremlin_observe", { runId: "no-such-run" }))).toBe("not-found");
-    // A run id that would be a path is simply no such run.
-    expect(errorCode(await call(client, "gremlin_status", { runId: "../../etc" }))).toBe("not-found");
+    // A run id that would be a path is refused before it reaches the server, saying what a run id is.
+    const asPath = await call(client, "gremlin_status", { runId: "../../etc" });
+    expect(errorCode(asPath)).toBe("invalid-input");
+    expect(JSON.stringify(asPath.content)).toMatch(/Not a run id/);
   });
 
   it("rejects arguments outside the schema", async () => {
