@@ -2421,3 +2421,12 @@ or print credentials to get further (CLI login tokens, .env values, password has
 databases); test with accounts created in the app or given by the user, and report what could not
 be reached. The first trial had read `data/auth.json` (user emails and roles); the second also
 saw password hashes there.
+
+## 20 Dec 2026: agents wrote their own browser scripts instead of using Gremlin
+
+Seen in Danish's manual OpenCode sessions on Voice-router: the agent wrote Playwright scripts in
+OpenCode's temp folder (a 22-page layout sweep of the docs app at two widths; earlier, sign-in and
+admin flows), loading Playwright from inside Gremlin's install. Harmless to the app, but none of it
+shows in the Studio, is kept as evidence, replays or reaches the report. The instructions now say to
+do all browser work through Gremlin, and how to check many pages (gremlin_act goto plus
+gremlin_design, or gremlin_run).
