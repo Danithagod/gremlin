@@ -77,6 +77,15 @@ export interface AgentSessionContext {
 }
 
 const MAX_ACTIONS = 120;
+
+/** How a command that failed reads in the Studio. */
+const REFUSED: Record<AgentCommand["op"], string> = {
+  observe: "Could not look at the screen",
+  act: "Could not act",
+  flag: "Could not flag",
+  design: "Could not check the design",
+  finish: "Could not finish",
+};
 const TEXT_CHARS = 6000;
 
 export class AgentSession {
@@ -140,6 +149,9 @@ export class AgentSession {
       return fresh;
     };
     const currentActions = async () => (actions ??= await ctx.target.actions(surface));
+    // Every command the agent sends shows in the Studio, not only the browser steps (an act
+    // is shown by its step events).
+    const activity = (tool: string, text: string, ok = true) => ctx.emit({ type: "agent.activity", tool, text, ok });
 
     const perform = async (action: Action): Promise<AgentActResult> => {
       const stepId = `ag_${String(steps + 1).padStart(3, "0")}_${randomUUID().slice(0, 4)}`;
@@ -178,12 +190,18 @@ export class AgentSession {
             const rel = path.join("agent", `${randomUUID().slice(0, 8)}.png`);
             if (await ctx.target.capture(path.join(ctx.storeRoot, rel))) screenshot = rel;
           }
+          const shown = list.filter((a) => a.risk !== "external").slice(0, MAX_ACTIONS);
+          const signals = newSignals();
+          activity(
+            "gremlin_observe",
+            `Looked at the screen: ${shown.length} action${shown.length === 1 ? "" : "s"}${signals.length ? `, ${signals.length} new signal${signals.length === 1 ? "" : "s"}` : ""}${screenshot ? ", with a screenshot" : ""}`,
+          );
           return {
             surfaceId: surface.id,
             url: urlOf(surface),
             text: surface.summary.slice(0, TEXT_CHARS),
-            actions: list.filter((a) => a.risk !== "external").slice(0, MAX_ACTIONS).map((a) => ({ id: a.id, label: a.label, kind: a.kind, risk: a.risk })),
-            signals: newSignals(),
+            actions: shown.map((a) => ({ id: a.id, label: a.label, kind: a.kind, risk: a.risk })),
+            signals,
             screenshot,
           } satisfies AgentObservation;
         }
@@ -228,12 +246,17 @@ export class AgentSession {
           ctx.addSignal(signal);
           ctx.emit({ type: "signal.raised", signal });
           heard = ctx.signals().length;
+          activity("gremlin_flag", `Flagged: ${cmd.title}`);
           return { flagged: true, stepId: lastStepId, note: "Recorded. Gremlin replays the steps three times in fresh browsers when the session finishes." };
         }
-        case "design":
+        case "design": {
           if (!ctx.reviewDesign) throw new AgentCommandError("invalid-input", "This target cannot measure design.");
-          return await ctx.reviewDesign(cmd.phone === true);
+          const review = await ctx.reviewDesign(cmd.phone === true);
+          activity("gremlin_design", `Checked the design${cmd.phone === true ? " at phone width" : ""}`);
+          return review;
+        }
         case "finish":
+          activity("gremlin_finish", "Finished the session: Gremlin now triages and replays what was found");
           return { finishing: true };
       }
     };
@@ -270,6 +293,8 @@ export class AgentSession {
       try {
         next.resolve(await handle(next.cmd));
       } catch (err) {
+        const message = (err instanceof Error ? err.message : String(err)).split("\n")[0]!.slice(0, 240);
+        activity(`gremlin_${next.cmd.op}`, `${REFUSED[next.cmd.op]}: ${message}`, false);
         next.reject(err);
       }
       if (this.closed) break;

@@ -103,6 +103,20 @@ export function createApp(manager: RunManager, opts: { studioDir?: string; fontD
     }
   });
 
+  // What the coding agent did with a run, from the MCP server after each tool (PRD §15.2):
+  // reading findings, replaying one, a verdict, a report. Shown in the Studio as it happens.
+  app.post("/api/runs/:id/activity", async (c) => {
+    const runId = runIdOf(c);
+    if (!runId) return noSuchRun(c);
+    const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    const tool = String(body.tool ?? "");
+    const text = String(body.text ?? "").replace(/\s+/g, " ").trim().slice(0, 300);
+    if (!/^gremlin[_ ][a-z_-]{2,40}$/.test(tool) || !text) {
+      return c.json({ error: "Send {tool: \"gremlin_…\", text: \"…\"}.", code: "invalid-input" }, 400);
+    }
+    return manager.recordActivity(runId, { tool, text, ok: body.ok !== false }) ? c.json({ ok: true }) : noSuchRun(c);
+  });
+
   app.get("/api/runs", (c) => c.json({ runs: manager.listRuns() }));
 
   // Onboarding: is a model configured? Never returns the key, only whether one is set.
@@ -141,6 +155,11 @@ export function createApp(manager: RunManager, opts: { studioDir?: string; fontD
     // Unknown runs 404 rather than holding an SSE stream open with pings forever.
     if (!runId || !manager.readSummary(runId)) return noSuchRun(c);
     const since = Number(c.req.query("since") ?? 0);
+    // A Studio coming back to a run it has already read asks only for events after the last
+    // seq it saw (activity recorded after the run finished, say).
+    const afterParam = c.req.query("after");
+    const after = afterParam !== undefined && Number.isFinite(Number(afterParam)) ? Number(afterParam) : null;
+    const fresh = (event: Record<string, unknown>) => after === null || Number(event.seq) > after;
     return streamSSE(c, async (stream) => {
       let seq = since;
       let closed = false;
@@ -149,20 +168,37 @@ export function createApp(manager: RunManager, opts: { studioDir?: string; fontD
         await stream.writeSSE({ data: JSON.stringify(event), event: "run" });
         seq += 1;
       };
-      for (const event of manager.events(runId, since)) await send(event);
+      // A run this server started streams from memory as it happens. Any other run (a CLI
+      // run, or one that finished before this server started) streams from its event log,
+      // followed as it grows, so the Studio shows every step either way.
+      const live = manager.isLive(runId);
+      let offset = 0;
+      if (live) {
+        for (const event of manager.events(runId, since)) if (fresh(event)) await send(event);
+      } else {
+        const read = manager.tailEvents(runId, 0);
+        offset = read.offset;
+        for (const event of read.events.slice(since)) if (fresh(event)) await send(event);
+      }
       // Replayed events predate verdicts recorded after the run finished. Send the
       // persisted findings too, so stamps show up when a finished run is reopened.
       for (const finding of manager.findings(runId)) await send({ type: "finding.updated", finding });
-      const unsubscribe = manager.subscribe(runId, (event) => void send(event));
+      const unsubscribe = live ? manager.subscribe(runId, (event) => void send(event)) : () => {};
       stream.onAbort(() => {
         closed = true;
         unsubscribe();
       });
-      // Keep the connection open; a comment every 15s keeps proxies from closing it.
-      for (let i = 0; i < 2400 && !closed; i++) {
-        await stream.sleep(15_000);
+      // Keep the connection open (a ping every 15 s keeps proxies from closing it) and read
+      // what a log-followed run added each second.
+      for (let tick = 1; tick <= 36_000 && !closed; tick++) {
+        await stream.sleep(1000);
         if (closed) break;
-        await stream.writeSSE({ event: "ping", data: String(seq) });
+        if (!live) {
+          const read = manager.tailEvents(runId, offset);
+          offset = read.offset;
+          for (const event of read.events) await send(event);
+        }
+        if (tick % 15 === 0) await stream.writeSSE({ event: "ping", data: String(seq) });
       }
     });
   });

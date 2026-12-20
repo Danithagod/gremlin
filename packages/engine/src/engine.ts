@@ -91,6 +91,16 @@ export class Engine {
     this.agent?.abort("stop requested");
   }
 
+  /**
+   * Record an event in this run while its log is open (the server's agent activity, say).
+   * False once the run has closed its log; the caller appends to the finished run instead.
+   */
+  record(event: Record<string, unknown> & { type: string }): boolean {
+    if (!this.store.isOpen()) return false;
+    this.emit(event);
+    return true;
+  }
+
   private emit(event: Record<string, unknown> & { type: string }): void {
     // Replay steps (reset + replay the shortest path to a surface) are navigation overhead,
     // not exploration actions: they still appear in the log and flight recorder, but must
@@ -99,9 +109,10 @@ export class Engine {
     if (event.type === "budget.updated") event.used = {
       steps: this.count, timeMs: Date.now() - this.startedAt, modelCalls: this.brain.budget().used,
     };
-    const safe = redactDeep(event);
-    this.store.append(safe as never);
-    this.onEvent?.(safe);
+    // Listeners (the Studio's live stream) get the event as written, seq and time included,
+    // so a viewer can resume after the last seq it saw.
+    const written = this.store.append(redactDeep(event) as never) as unknown as Record<string, unknown>;
+    this.onEvent?.(written);
   }
   private log(message: string, level: "info" | "warn" | "error" = "info"): void {
     this.emit({ type: "log", level, message });

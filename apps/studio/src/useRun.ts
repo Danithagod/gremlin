@@ -93,6 +93,8 @@ export const EMPTY: RunState = {
 interface Entry {
   state: RunState;
   source: EventSource | null;
+  /** The highest seq applied, so a closed stream resumes after it instead of replaying */
+  lastSeq: number;
   queue: Record<string, unknown>[];
   scheduled: boolean;
   listeners: Set<() => void>;
@@ -124,7 +126,9 @@ function schedule(entry: Entry) {
 }
 
 function connect(runId: string, entry: Entry) {
-  const source = new EventSource(`/api/runs/${runId}/events`);
+  // Coming back to a run already read: only what came after (the agent's activity after the
+  // run finished, say). The first connection reads the whole log.
+  const source = new EventSource(`/api/runs/${runId}/events${entry.lastSeq ? `?after=${entry.lastSeq}` : ""}`);
   entry.source = source;
   source.onopen = () => {
     entry.state = { ...entry.state, connected: true };
@@ -132,7 +136,10 @@ function connect(runId: string, entry: Entry) {
   };
   source.addEventListener("run", ((event: MessageEvent) => {
     try {
-      entry.queue.push(JSON.parse(event.data) as Record<string, unknown>);
+      const parsed = JSON.parse(event.data) as Record<string, unknown>;
+      const seq = Number(parsed.seq);
+      if (Number.isFinite(seq) && seq > entry.lastSeq) entry.lastSeq = seq;
+      entry.queue.push(parsed);
       schedule(entry);
     } catch {
       // A malformed event is skipped; the next one still applies.
@@ -163,8 +170,11 @@ function release(runId: string) {
 function subscribe(runId: string, listener: () => void): () => void {
   let entry = entries.get(runId);
   if (!entry) {
-    entry = { state: EMPTY, source: null, queue: [], scheduled: false, listeners: new Set() };
+    entry = { state: EMPTY, source: null, lastSeq: 0, queue: [], scheduled: false, listeners: new Set() };
     entries.set(runId, entry);
+    connect(runId, entry);
+  } else if (!entry.source) {
+    // A finished run's stream was closed when nobody looked; reopen it for what came since.
     connect(runId, entry);
   }
   const e = entry;
@@ -391,6 +401,18 @@ export function reduce(s: RunState, evt: Record<string, unknown>): RunState {
     }
     case "log":
       return { ...s, logs: [...s.logs.slice(-400), String(evt.message)] };
+    case "agent.activity": {
+      // What the coding agent (an MCP tool) or a person at the CLI did. The same line again
+      // (waiting on a run, say) counts up instead of filling the feed.
+      const who = String(evt.tool ?? "").startsWith("gremlin_") ? "Agent" : "CLI";
+      const line = `${who}: ${String(evt.text ?? "")}`;
+      const last = s.logs.at(-1) ?? "";
+      const repeat = /^(.*) \(×(\d+)\)$/.exec(last);
+      if (last === line || repeat?.[1] === line) {
+        return { ...s, logs: [...s.logs.slice(0, -1), `${line} (×${repeat ? Number(repeat[2]) + 1 : 2})`] };
+      }
+      return { ...s, logs: [...s.logs.slice(-400), line] };
+    }
     default:
       return s;
   }

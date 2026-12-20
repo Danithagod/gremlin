@@ -2231,3 +2231,45 @@ Neither OpenCode's prompt layout nor its headers explain it (both checked on the
 7 to 8k); what OpenCode adds to the request, or which model it is routed to, cannot be seen.
 Three runs a route are too few to separate them. The direct path stays the one the evals, the
 README numbers and the video use; the OpenCode path is for people who have OpenCode and no key.
+
+## 20 Dec 2026: the Studio shows every step the agent or the CLI takes (asked by Danish)
+
+Danish, testing Voice-router through OpenCode: the Studio and the CLI are not in sync; every step
+the agent or the CLI takes should show in the server and the Studio. What was missing:
+
+- **Agent commands without events.** An agent session emitted events for acts and flags only.
+  Looking at the screen, a refused action, a design check and finishing left no trace, so the
+  Studio sat still while the agent worked.
+- **Tools after a run.** Reading the findings or one finding, replaying, verdicts, stopping
+  and the report changed nothing in the Studio.
+- **CLI runs.** `gremlin run` runs in its own process. The Studio read its log once and did not
+  follow it, so a CLI run looked frozen until it was reopened.
+- **Live events without seq.** The engine passed events to listeners before the store stamped
+  them, so the live stream had no seq (or time) and a viewer could not resume after one.
+
+What changed:
+
+- A new event, `agent.activity` `{tool, text, ok}` (§8.3). The agent session emits it for
+  every command it runs (an act is shown by its step events) and for every command it refuses.
+- `POST /api/runs/:id/activity` (token required): the MCP server reports wait, findings,
+  finding, replay, verdict, stop and report after each one. `gremlin replay` and `gremlin
+  report` do the same, through the server when one runs, else straight into the run's log.
+  Status polls are not recorded; `gremlin_wait` is one line per call, and the Studio counts a
+  repeated line up (×2) instead of repeating it.
+- On a finished run the event is appended to its log, continuing its seq, and streamed to
+  anyone watching.
+- The events stream follows the log of any run this server is not running, once a second, so
+  CLI runs and later activity show as they happen; `?after=<seq>` resumes after a seq. The
+  Studio reopens a finished run's stream with it when the run is shown again.
+- The engine hands listeners the event as written (seq, at, runId).
+
+Checked: an agent session over MCP against the demo shop, with the model through OpenCode and a
+stream open like the Studio's. All 12 commands arrived in order on the stream, from the first
+look at the screen to the report, the refused action marked failed. New tests cover the
+session's activity, the route (token, bad tool, unknown run), following a log another process
+appends to, and resuming after a seq.
+
+Found on the way: the agent ran `npx playwright install chromium`, which fetched Playwright
+1.66.1, downloaded Chromium build 1260 and deleted build 1259, which the repo's Playwright 1.66.0
+uses: Bun installs never register a project with Playwright's browser cache, so 1259 looked
+unused. Reinstalled 1259 from the repo's Playwright, which also registered it.

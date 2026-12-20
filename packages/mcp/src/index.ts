@@ -480,6 +480,18 @@ class Backend {
   async findings(runId: string): Promise<Finding[]> {
     return (await this.call<{ findings: Finding[] }>("GET", `/api/runs/${encodeURIComponent(runId)}/findings`)).findings;
   }
+
+  /**
+   * Tell the server what the agent just did with a run, so the Studio shows it (session
+   * commands are recorded by the session itself). Never fails the tool that called it.
+   */
+  async activity(runId: string, tool: string, text: string, ok = true): Promise<void> {
+    try {
+      await this.call("POST", `/api/runs/${encodeURIComponent(runId)}/activity`, { tool, text, ok });
+    } catch {
+      // an older server without the route, or one that went away: the tool's answer stands
+    }
+  }
 }
 
 // ---------------------------------------------------------------- helpers
@@ -1127,6 +1139,11 @@ export function createMcpServer(opts: McpOptions): McpServer {
           summary = await backend.summary(runId);
         }
         const data = { ...statusFrom(summary, await backend.findings(runId), backend.studioUrl), timedOut: !isFinal(stateOf(summary)) };
+        await backend.activity(
+          runId,
+          "gremlin_wait",
+          data.timedOut ? `Waited for the run: still ${data.state}` : `Waited for the run: ${data.state}, ${data.findings.confirmed} confirmed`,
+        );
         return ok(
           data.timedOut
             ? `Run ${runId} is still ${data.state}. Call gremlin_wait again.`
@@ -1171,6 +1188,7 @@ export function createMcpServer(opts: McpOptions): McpServer {
             verdict: f.verdict?.decision ?? null,
           })),
         };
+        await backend.activity(runId, "gremlin_findings", `Read the findings${status ? ` (${status})` : ""}: ${data.total}`);
         return ok(`${data.total} matching findings in run ${runId}.`, data);
       } catch (err) {
         return fail(err);
@@ -1228,6 +1246,7 @@ export function createMcpServer(opts: McpOptions): McpServer {
           `Check a fix: ${data.check.tool}`,
           data.reproScript ? `Repro script: ${data.reproScript}` : "",
         ].filter(Boolean).join("\n");
+        await backend.activity(runId, "gremlin_finding", `Opened ${f.id} to fix it: steps, reproduction script${data.suspects.length ? `, ${data.suspects.length} suspect file${data.suspects.length === 1 ? "" : "s"}` : ""}`);
         return ok(text, data);
       } catch (err) {
         return fail(err);
@@ -1260,6 +1279,7 @@ export function createMcpServer(opts: McpOptions): McpServer {
           flaky: `${findingId} reproduced ${r.reproduced} of ${r.attempts}: intermittent.`,
           inconclusive: `${findingId} could not be replayed; the script did not finish.`,
         }[result];
+        await backend.activity(runId, "gremlin_replay", `Replayed ${findingId}: ${say.slice(findingId.length + 1)}`, result !== "inconclusive");
         return ok(say, data);
       } catch (err) {
         return fail(err);
@@ -1285,6 +1305,7 @@ export function createMcpServer(opts: McpOptions): McpServer {
           severityOverride,
           ignoreSimilar,
         });
+        await backend.activity(runId, "gremlin_verdict", `Marked ${findingId} as ${decision}${note ? `: ${note}` : ""}`);
         return ok(`Recorded: ${findingId} is ${decision}.`, { runId, findingId, decision, recorded: true as const });
       } catch (err) {
         return fail(err);
@@ -1305,6 +1326,7 @@ export function createMcpServer(opts: McpOptions): McpServer {
       try {
         const r = await backend.call<{ ok: boolean; summary: RunSummary }>("POST", `/api/runs/${encodeURIComponent(runId)}/stop`);
         const data = { runId, state: stateOf(r.summary), stopped: r.ok };
+        if (r.ok) await backend.activity(runId, "gremlin_stop", "Asked the run to stop");
         return ok(r.ok ? `Run ${runId} is stopping.` : `Run ${runId} had already ended (${data.state}).`, data);
       } catch (err) {
         return fail(err);
@@ -1354,6 +1376,7 @@ export function createMcpServer(opts: McpOptions): McpServer {
         await requireFinal(backend, runId, "Write the report");
         const r = await backend.call<{ htmlPath: string; url: string }>("POST", `/api/runs/${encodeURIComponent(runId)}/report`);
         const data = { runId, htmlPath: r.htmlPath, url: `${backend.studioUrl.replace(/\/$/, "")}${r.url}` };
+        await backend.activity(runId, "gremlin_report", "Wrote the report");
         return ok(`Report written: ${data.htmlPath}`, data);
       } catch (err) {
         return fail(err);

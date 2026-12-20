@@ -6,7 +6,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import type { DesignIssue, DesignReference, Finding, RunConfig, RunState, Verdict } from "@gremlin/core";
-import { RunStore, defaultBaseDir, isFinalRunState, isRunId, redactDeep, startedAtOfRunId } from "@gremlin/core";
+import { RunStore, appendRunEvent, defaultBaseDir, isFinalRunState, isRunId, readRunEventsFrom, redactDeep, startedAtOfRunId } from "@gremlin/core";
 import { createBrain, modelConfigured, NO_MODEL_HELP, type ModelAdapter } from "@gremlin/brain";
 import {
   Engine, defaultBudgets, addIgnoreRules, writeReport, AgentCommandError, type AgentCommand,
@@ -396,6 +396,34 @@ export class RunManager {
       .filter((l) => l.trim())
       .map((l) => JSON.parse(l) as Record<string, unknown>)
       .slice(since);
+  }
+
+  /** True for a run this server started (going, or finished since the server started). */
+  isLive(runId: string): boolean {
+    return this.live.has(runId);
+  }
+
+  /**
+   * A run's event log from a byte offset, for following a run this server is not running (a
+   * CLI run, or activity appended after the run finished) as its log grows.
+   */
+  tailEvents(runId: string, offset: number): { events: Record<string, unknown>[]; offset: number } {
+    if (!isRunId(runId)) return { events: [], offset };
+    return readRunEventsFrom(path.join(this.runsDir(), runId, "events.jsonl"), offset);
+  }
+
+  /**
+   * Record what the coding agent (or a person at the CLI) did with a run, so the Studio shows
+   * it: through the engine while the run is going, appended to its event log once it ended.
+   */
+  recordActivity(runId: string, activity: { tool: string; text: string; ok?: boolean }): boolean {
+    if (!isRunId(runId) || !this.readSummary(runId)) return false;
+    const event = { type: "agent.activity", tool: activity.tool, text: activity.text, ok: activity.ok !== false };
+    const live = this.live.get(runId);
+    if (live?.engine?.record(event)) return true;
+    const written = appendRunEvent(path.join(this.runsDir(), runId), event as never);
+    if (written && live) this.broadcast(live, written as unknown as Record<string, unknown>);
+    return written !== null;
   }
 
   subscribe(runId: string, send: (event: Record<string, unknown>) => void): () => void {

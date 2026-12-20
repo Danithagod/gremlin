@@ -13,6 +13,7 @@ import { spawn } from "node:child_process";
 import { afterEach, describe, expect, it } from "vitest";
 import { createApp, RunManager } from "./index.js";
 import { AgentCommandError } from "@gremlin/engine";
+import { appendRunEvent } from "@gremlin/core";
 
 const tmpDirs: string[] = [];
 afterEach(() => {
@@ -184,6 +185,76 @@ describe("report export", () => {
     const after = await app.request(`http://127.0.0.1/api/report/${legit}`);
     expect(after.status).toBe(302);
     expect(after.headers.get("location")).toBe(`/artifacts/${legit}/report.html`);
+  });
+});
+
+describe("the Studio shows every step the agent or the CLI takes", () => {
+  /** Read SSE "run" events from a stream until `want` match or the time runs out. */
+  async function readRunEvents(res: Response, want: (events: Record<string, unknown>[]) => boolean, ms = 5000) {
+    const reader = res.body!.getReader();
+    const decoder = new TextDecoder();
+    const events: Record<string, unknown>[] = [];
+    let buf = "";
+    const until = Date.now() + ms;
+    while (Date.now() < until && !want(events)) {
+      const next = await Promise.race([reader.read(), new Promise<null>((r) => setTimeout(() => r(null), until - Date.now()))]);
+      if (!next || next.done) break;
+      buf += decoder.decode(next.value, { stream: true });
+      let cut: number;
+      while ((cut = buf.indexOf("\n\n")) >= 0) {
+        const block = buf.slice(0, cut);
+        buf = buf.slice(cut + 2);
+        if (!/^event: run$/m.test(block)) continue;
+        const data = block.split("\n").filter((l) => l.startsWith("data: ")).map((l) => l.slice(6)).join("\n");
+        events.push(JSON.parse(data) as Record<string, unknown>);
+      }
+    }
+    await reader.cancel();
+    return events;
+  }
+
+  function withLog(baseDir: string, runId: string) {
+    const file = path.join(baseDir, "runs", runId, "events.jsonl");
+    fs.writeFileSync(file, [
+      { type: "run.started", runId, seq: 1, at: 1 },
+      { type: "step.completed", runId, seq: 2, at: 2, stepId: "ag_001", actionLabel: "Reload the page" },
+    ].map((e) => JSON.stringify(e)).join("\n") + "\n");
+    return file;
+  }
+
+  it("records the agent's activity on a finished run with the token, continuing its seq", async () => {
+    const { baseDir, legit } = fixture();
+    const file = withLog(baseDir, legit);
+    const app = createApp(new RunManager(baseDir), { token: TOKEN });
+    const send = (body: unknown, token?: string, run = legit) =>
+      app.request(`http://127.0.0.1/api/runs/${run}/activity`, { ...post(token), body: JSON.stringify(body) });
+
+    expect((await send({ tool: "gremlin_replay", text: "Replayed GR-001" })).status).toBe(403);
+    expect((await send({ tool: "rm -rf", text: "x" }, TOKEN)).status).toBe(400);
+    expect((await send({ tool: "gremlin_replay", text: "" }, TOKEN)).status).toBe(400);
+    expect((await send({ tool: "gremlin_replay", text: "x" }, TOKEN, "2026-12-17T10-00-00-000Z-zzzzzz")).status).toBe(404);
+    expect((await send({ tool: "gremlin_replay", text: "Replayed GR-001 no longer reproduces (0 of 3). The fix holds." }, TOKEN)).status).toBe(200);
+
+    const last = JSON.parse(fs.readFileSync(file, "utf8").trim().split("\n").at(-1)!) as Record<string, unknown>;
+    expect(last).toMatchObject({ type: "agent.activity", tool: "gremlin_replay", ok: true, seq: 3, runId: legit });
+  });
+
+  it("follows the log of a run this server is not running (a CLI run), and resumes after a seq", async () => {
+    const { baseDir, legit } = fixture();
+    withLog(baseDir, legit);
+    const app = createApp(new RunManager(baseDir), { token: TOKEN });
+
+    // The whole log first, then what another process appends while the Studio watches.
+    const watching = await app.request(`http://127.0.0.1/api/runs/${legit}/events`);
+    setTimeout(() => appendRunEvent(path.join(baseDir, "runs", legit), { type: "agent.activity", tool: "gremlin replay", text: "Replayed GR-001 from the CLI", ok: true } as never), 300);
+    const seen = await readRunEvents(watching, (events) => events.some((e) => e.type === "agent.activity"));
+    expect(seen.map((e) => e.seq)).toEqual([1, 2, 3]);
+    expect(seen[2]).toMatchObject({ tool: "gremlin replay", text: "Replayed GR-001 from the CLI" });
+
+    // Coming back after seq 2: only the new event, not the replayed log.
+    const resumed = await app.request(`http://127.0.0.1/api/runs/${legit}/events?after=2`);
+    const fresh = await readRunEvents(resumed, (events) => events.length >= 1, 1500);
+    expect(fresh.map((e) => e.seq)).toEqual([3]);
   });
 });
 

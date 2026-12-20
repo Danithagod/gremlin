@@ -87,6 +87,19 @@ export interface MetricSampledEvent extends BaseEvent {
   iteration: number;
   metrics: Record<string, number>;
 }
+/**
+ * Something the coding agent (over MCP) or a person at the CLI did with a run, recorded so the
+ * Studio shows every step either one takes, not only the browser steps: looking at the screen,
+ * a refused action, a design check, reading or replaying findings, a verdict, a report.
+ */
+export interface AgentActivityEvent extends BaseEvent {
+  type: "agent.activity";
+  /** The MCP tool or CLI command, e.g. "gremlin_observe" or "gremlin replay" */
+  tool: string;
+  /** One line for people, e.g. "Looked at the screen: 14 actions, 2 new signals" */
+  text: string;
+  ok: boolean;
+}
 export interface LogEvent extends BaseEvent {
   type: "log";
   level: "info" | "warn" | "error";
@@ -136,6 +149,7 @@ export type RunEvent =
   | ModelCallEvent
   | BudgetUpdatedEvent
   | MetricSampledEvent
+  | AgentActivityEvent
   | LogEvent;
 
 export function makeEvent<T extends Omit<BaseEvent, "seq" | "at">>(

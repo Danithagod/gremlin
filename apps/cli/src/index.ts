@@ -7,7 +7,9 @@ import process from "node:process";
 import { Command } from "commander";
 import {
   RunStore,
+  appendRunEvent,
   defaultBaseDir,
+  isRunId,
   redact,
   type Budgets,
   type ModeName,
@@ -62,6 +64,30 @@ function openInBrowser(url: string): void {
  * Start this project's server in the background (for the MCP server, or studio --detach),
  * logging to .gremlin/server.log, and wait until it answers.
  */
+/**
+ * Record a CLI command in a run's log so the Studio shows it: through the project's server
+ * when one is running (it streams it at once), else straight into the run's event log, which
+ * the Studio follows. Never changes the command's own result.
+ */
+async function recordCli(baseDir: string, runId: string, tool: string, text: string, ok = true): Promise<void> {
+  if (!isRunId(runId)) return;
+  try {
+    const info = await findServer(baseDir);
+    if (info) {
+      const res = await fetch(new URL(`/api/runs/${encodeURIComponent(runId)}/activity`, info.url), {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-gremlin-token": info.token },
+        body: JSON.stringify({ tool, text, ok }),
+        signal: AbortSignal.timeout(3000),
+      });
+      if (res.ok) return;
+    }
+    appendRunEvent(path.join(baseDir, "runs", runId), { type: "agent.activity", tool, text, ok } as never);
+  } catch {
+    // best effort: the command already did its work
+  }
+}
+
 async function launchServer(baseDir: string, port: number): Promise<string> {
   fs.mkdirSync(baseDir, { recursive: true });
   const log = fs.openSync(path.join(baseDir, "server.log"), "a");
@@ -404,6 +430,7 @@ program
       return;
     }
     console.log(`Report written to ${out}`);
+    await recordCli(defaultBaseDir(process.cwd()), runId, "gremlin report", "Wrote the report from the CLI");
     if (opts.open) {
       openInBrowser(out);
     }
@@ -432,6 +459,13 @@ program
     console.log(`Replaying ${findingId} three times in fresh browser contexts…`);
     const result = await verifyRepro(spec, 3);
     console.log(`Reproduced ${result.reproduced} of ${result.attempts} attempts.`);
+    await recordCli(
+      baseDir,
+      runId,
+      "gremlin replay",
+      `Replayed ${findingId} from the CLI: reproduced ${result.reproduced} of ${result.attempts}${result.attempts && !result.reproduced ? ", the fix holds" : ""}`,
+      result.attempts > 0,
+    );
     if (result.reproduced < result.attempts) {
       console.log(result.output.slice(-1500));
     }

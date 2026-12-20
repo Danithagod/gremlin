@@ -415,6 +415,7 @@ The run log is a newline-delimited JSON file. Every event has `type`, `runId`, `
 | `model.call` | Every Brain request, including cache hits |
 | `budget.updated` | Step, time or model budget changes |
 | `metric.sampled` | Soak mode samples |
+| `agent.activity` | The coding agent or a person at the CLI did something with the run: looked at the screen, had an action refused, flagged, checked the design, finished, waited, read the findings or one finding, replayed, gave a verdict, stopped the run, wrote the report. `{tool, text, ok}`; an act is its own step events. Appended to a finished run's log too, so the Studio shows every step either one takes |
 | `property.proposed` / `property.retired` | (v2) The model writes a property; a property is dropped as unbound or judged wrong |
 | `property.checked` | (v2) A property is evaluated at a step: held, violated or unknown, with probe values. Sampled for the Studio; every violation is emitted |
 | `log` | Human-readable progress lines |
@@ -1048,7 +1049,10 @@ origin is listed in `GREMLIN_ALLOW_ORIGINS`.
 POST /api/runs                      start a run
 GET  /api/runs                      list runs
 GET  /api/runs/:id                  run summary
-GET  /api/runs/:id/events           server-sent events; supports resuming from a sequence number
+GET  /api/runs/:id/events           server-sent events; ?after=<seq> resumes after a sequence number. A run this
+                                    server is not running (a CLI run, a finished one) streams from its log,
+                                    followed as it grows
+POST /api/runs/:id/activity         what the agent did with a run, from the MCP server after each tool: {tool, text, ok}
 POST /api/runs/:id/stop             stop a run
 GET  /api/runs/:id/graph            surfaces and edges
 GET  /api/runs/:id/findings         findings
