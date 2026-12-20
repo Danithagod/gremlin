@@ -101,7 +101,10 @@ const norm = (dir: string) => {
 };
 
 export class AgentFeed {
+  /** For comparing (lower case on Windows) */
   private readonly dir: string;
+  /** As written, for OpenCode's queries: its directory filter matches case */
+  private readonly rawDir: string;
   /** The project folder as it appears in paths (plain or JSON-escaped), shown as "./" */
   private readonly prefix: RegExp;
   private service: OpencodeService | null = null;
@@ -113,6 +116,10 @@ export class AgentFeed {
   /** Session ids by whether they work in this project's folder */
   private ours = new Map<string, boolean>();
   private current: string | null = null;
+  /** Sessions whose history before the Studio started has been read */
+  private backfilled = new Set<string>();
+  /** When each session's first live event arrived */
+  private firstLive = new Map<string, number>();
   private listeners = new Set<(u: AgentUpdate) => void>();
   private dirty = new Set<string>();
   private sessionDirty = false;
@@ -121,6 +128,7 @@ export class AgentFeed {
   constructor(projectDir: string, private readonly env: NodeJS.ProcessEnv = process.env) {
     this.dir = norm(projectDir);
     const raw = path.resolve(projectDir).replace(/[\\/]+$/, "");
+    this.rawDir = raw;
     const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     const forms = [raw, raw.replace(/\\/g, "\\\\"), raw.replace(/\\/g, "/")].map(esc);
     this.prefix = new RegExp(`(${forms.join("|")})(\\\\\\\\|\\\\|/)?`, "gi");
@@ -207,7 +215,7 @@ export class AgentFeed {
   /** The folder's latest session, so the Studio knows whether the agent is working before any event. */
   private async loadSessions(service: OpencodeService): Promise<void> {
     try {
-      const res = await fetch(`${service.url}/api/session?directory=${encodeURIComponent(this.dir)}&limit=3`, {
+      const res = await fetch(`${service.url}/api/session?directory=${encodeURIComponent(this.rawDir)}&limit=3`, {
         headers: { authorization: auth(service) },
         signal: AbortSignal.timeout(5000),
       });
@@ -217,22 +225,114 @@ export class AgentFeed {
       for (const s of [...list].reverse()) {
         if (!s?.id || !this.inFolder(s.location?.directory)) continue;
         this.ours.set(s.id, true);
-        const busy = typeof s.time?.busy === "number" && !(typeof s.time?.idle === "number" && s.time.idle >= s.time.busy);
-        this.sessions.set(s.id, {
-          id: s.id,
-          title: clean(s.title ?? s.id, 120),
-          model: s.model ? `${s.model.providerID}/${s.model.id}` : null,
-          busySince: busy ? s.time!.busy! : null,
-          idleAt: typeof s.time?.idle === "number" ? s.time.idle : null,
-          outcome: s.outcome ?? null,
-          tokens: tokensOf(s.tokens),
-          cost: s.cost ?? 0,
-        });
-        if (!this.current || busy || (this.sessions.get(this.current)?.busySince == null)) this.current = s.id;
+        const known = this.fromOc(s);
+        if (!this.current || known.busySince != null || this.sessions.get(this.current)?.busySince == null) this.current = s.id;
       }
       this.markSession();
     } catch {
       // The stream still works without the list.
+    }
+  }
+
+  /** A session's title, model and whether it works now, from OpenCode's record of it. */
+  private fromOc(s: OcSession): AgentSession {
+    const busy = typeof s.time?.busy === "number" && !(typeof s.time?.idle === "number" && s.time.idle >= s.time.busy);
+    const prev = this.sessions.get(s.id);
+    const next: AgentSession = {
+      id: s.id,
+      title: clean(s.title ?? prev?.title ?? s.id, 120),
+      model: s.model ? `${s.model.providerID}/${s.model.id}` : prev?.model ?? null,
+      busySince: busy ? s.time!.busy! : null,
+      idleAt: typeof s.time?.idle === "number" ? s.time.idle : null,
+      outcome: s.outcome ?? null,
+      tokens: Math.max(tokensOf(s.tokens), prev?.tokens ?? 0),
+      cost: Math.max(s.cost ?? 0, prev?.cost ?? 0),
+    };
+    this.sessions.set(s.id, next);
+    return next;
+  }
+
+  /** A session first seen through an event (it began before the Studio): read its record once. */
+  private async fetchSession(id: string): Promise<void> {
+    const service = this.service;
+    if (!service) return;
+    try {
+      const res = await fetch(`${service.url}/api/session/${encodeURIComponent(id)}?location[directory]=${encodeURIComponent(this.rawDir)}`, {
+        headers: { authorization: auth(service) },
+        signal: AbortSignal.timeout(5000),
+      });
+      if (!res.ok) return;
+      const body = (await res.json()) as OcSession | { data?: OcSession };
+      const s = "data" in body && body.data ? body.data : (body as OcSession);
+      if (!s?.id) return;
+      const prev = this.sessions.get(id);
+      const next = this.fromOc(s);
+      // Events seen since are newer than the record: keep what they said.
+      if (prev?.busySince != null && next.busySince == null && !next.idleAt) next.busySince = prev.busySince;
+      if (prev?.outcome && !s.outcome) next.outcome = prev.outcome;
+      this.markSession();
+    } catch {
+      // The panel still shows the events.
+    }
+  }
+
+  /**
+   * The session's finished messages from before the first live event (the Studio usually starts a
+   * few seconds into a session): the prompt, thoughts, messages and tool calls, ahead of the live ones.
+   */
+  private async backfill(id: string): Promise<void> {
+    const service = this.service;
+    if (!service || this.backfilled.has(id)) return;
+    this.backfilled.add(id);
+    try {
+      const res = await fetch(`${service.url}/api/session/${encodeURIComponent(id)}/message?location[directory]=${encodeURIComponent(this.rawDir)}`, {
+        headers: { authorization: auth(service) },
+        signal: AbortSignal.timeout(8000),
+      });
+      if (!res.ok) return;
+      const body = (await res.json()) as OcMessage[] | { data?: OcMessage[] };
+      const list = (Array.isArray(body) ? body : body.data ?? []).filter((m) => m && typeof m.time?.created === "number");
+      const before = this.firstLive.get(id) ?? Date.now();
+      const old: AgentItem[] = [];
+      for (const m of [...list].sort((a, b) => a.time!.created! - b.time!.created!)) {
+        if (m.time!.created! >= before || this.items.has(`${m.id}:h0`)) continue;
+        const at = m.time!.created!;
+        const end = m.time?.completed;
+        if (m.type === "user") {
+          const text = (m.content ?? []).filter((c) => c.type === "text").map((c) => c.text ?? "").join("\n") || m.text || "";
+          if (text.trim()) old.push({ id: `${m.id}:h0`, kind: "user", text: this.rel(clean(text)), at });
+          continue;
+        }
+        if (m.type !== "assistant" || !end || end >= before) continue;
+        (m.content ?? []).forEach((c, n) => {
+          const hid = `${m.id}:h${n}`;
+          if (c.type === "reasoning" || c.type === "text") {
+            if (c.text?.trim()) old.push({ id: hid, kind: c.type === "reasoning" ? "thinking" : "text", text: this.rel(clean(c.text)), at, endedAt: end });
+          } else if (c.type === "tool") {
+            const input = c.state?.input;
+            const code = (input as { code?: unknown } | undefined)?.code;
+            const calls = typeof code === "string" ? gremlinCalls(code) : [];
+            old.push({
+              id: c.id ? String(c.id) : hid,
+              kind: "tool",
+              name: String(c.name ?? "tool"),
+              text: this.rel(toolInput(String(c.name ?? "tool"), input)),
+              status: c.state?.status === "error" || c.state?.status === "failed" ? "failed" : "done",
+              output: this.rel(clean(outputText((c.state ?? {}) as Record<string, unknown>), MAX_OUTPUT)),
+              ...(calls.length ? { gremlin: calls.map((tool) => ({ tool, status: "completed" })) } : {}),
+              at,
+              endedAt: end,
+            });
+          }
+        });
+      }
+      if (!old.length) return;
+      const live = [...this.items.entries()].filter(([key]) => !old.some((o) => o.id === key));
+      this.items = new Map([...old.map((o) => [o.id, o] as const), ...live].slice(-MAX_ITEMS));
+      const state = this.snapshot();
+      for (const fn of this.listeners) fn({ type: "state", state });
+    } catch {
+      // The live entries still show.
     }
   }
 
@@ -257,6 +357,10 @@ export class AgentFeed {
     if (!sid) return;
     const d = e.data ?? {};
     const at = typeof e.created === "number" ? e.created : Date.now();
+    if (!this.firstLive.has(sid)) {
+      this.firstLive.set(sid, at);
+      void this.backfill(sid);
+    }
     const session = this.session(sid, at);
     switch (e.type) {
       case "session.created":
@@ -341,7 +445,8 @@ export class AgentFeed {
         const item = this.items.get(String(d.id));
         const calls = (d.metadata as { toolCalls?: { tool?: string; status?: string }[] } | undefined)?.toolCalls;
         if (item && Array.isArray(calls) && calls.length) {
-          item.gremlin = calls.map((c) => ({ tool: String(c.tool ?? "tool"), status: String(c.status ?? "") }));
+          // Code mode names them by server: "gremlin.gremlin_act" → "gremlin_act".
+          item.gremlin = calls.map((c) => ({ tool: String(c.tool ?? "tool").replace(/^.*?(gremlin_[a-z_]+)$/, "$1"), status: String(c.status ?? "") }));
           this.mark(item);
         }
         return;
@@ -367,8 +472,9 @@ export class AgentFeed {
     if (!s) {
       s = { id, title: id, model: null, busySince: null, idleAt: null, outcome: null, tokens: 0, cost: 0 };
       this.sessions.set(id, s);
-      if (!this.current) this.current = id;
+      this.current = id;
       void at;
+      void this.fetchSession(id);
     }
     return s;
   }
@@ -433,6 +539,14 @@ interface OcEvent {
     location?: { directory?: string };
     model?: { id: string; providerID: string };
   };
+}
+
+interface OcMessage {
+  id: string;
+  type?: string;
+  text?: string;
+  time?: { created?: number; completed?: number };
+  content?: { type?: string; id?: string; name?: string; text?: string; state?: { status?: string; input?: unknown; content?: unknown; error?: unknown } }[];
 }
 
 interface OcSession {

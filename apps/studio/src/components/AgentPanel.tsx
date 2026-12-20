@@ -18,12 +18,19 @@ const TOOL_ICONS: Record<string, LucideIcon> = {
 
 const TOOL_NAMES: Record<string, string> = { shell: "Shell", bash: "Shell", read: "Read", write: "Write", edit: "Edit", grep: "Search", glob: "Files", search: "Tools", execute: "Script", webfetch: "Web" };
 
-/** Gremlin's own name for a tool call: "gremlin_observe" → "observe". */
-const short = (tool: string) => tool.replace(/^gremlin_/, "");
+/** Gremlin's own name for a tool call: "gremlin.gremlin_observe" → "observe". */
+const short = (tool: string) => tool.replace(/^.*?gremlin_/, "");
+
+/** What a Gremlin call did, from its result: the action, the finding, or the page. */
+function gremlinSummary(output = ""): string {
+  const pick = (key: string) => new RegExp(`"${key}":"((?:[^"\\\\]|\\\\.)*)"`).exec(output)?.[1]?.replace(/\\"/g, '"');
+  return pick("actionLabel") ?? pick("title") ?? pick("studioUrl") ?? pick("url") ?? "";
+}
 
 function ToolRow({ item }: { item: AgentItem }) {
   const [open, setOpen] = useState(false);
-  const gremlin = item.gremlin?.filter((g) => g.tool.startsWith("gremlin_")) ?? [];
+  const gremlin = item.gremlin?.filter((g) => g.tool.includes("gremlin_")) ?? [];
+  const did = gremlin.length ? gremlinSummary(item.output) : "";
   const Icon = gremlin.length ? Code2 : (TOOL_ICONS[item.name ?? ""] ?? Code2);
   const name = gremlin.length ? "Gremlin" : (TOOL_NAMES[item.name ?? ""] ?? item.name ?? "Tool");
   const took = item.endedAt ? item.endedAt - item.at : null;
@@ -57,6 +64,7 @@ function ToolRow({ item }: { item: AgentItem }) {
             )}
           </span>
           {!gremlin.length && item.text && <span className="mt-0.5 line-clamp-2 block font-mono text-[11px] leading-snug text-muted-foreground [overflow-wrap:anywhere]">{item.text}</span>}
+          {did && <span className="mt-0.5 line-clamp-1 block text-[12px] leading-snug text-foreground/85 [overflow-wrap:anywhere]">{did}</span>}
         </span>
         <span className="flex shrink-0 items-center gap-1 text-[11px] text-muted-foreground tabular-nums">
           {took != null && <span>{took < 1000 ? `${took} ms` : `${(took / 1000).toFixed(1)} s`}</span>}
@@ -101,6 +109,8 @@ function ThinkingRow({ item }: { item: AgentItem }) {
 }
 
 const Row = memo(function Row({ item }: { item: AgentItem }) {
+  // A call that began before the Studio did, with nothing to show: skip it.
+  if (item.kind === "tool" && (item.name ?? "tool") === "tool" && !item.text && !item.gremlin?.length) return null;
   if (item.kind === "tool") return <ToolRow item={item} />;
   if (item.kind === "thinking") return <ThinkingRow item={item} />;
   if (item.kind === "user") {
