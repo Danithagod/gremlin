@@ -1,12 +1,16 @@
 # Gremlin
 
-An exploratory tester for web apps that coding agents drive while you build. Point it at a
-URL; it maps the app, asks what it cannot know, plans the features and the scenarios most
-likely to break, then explores like a hostile, tireless user. It learns the app's design
-system from its own screens and flags components drawn slightly wrong. Every finding comes
-back with evidence, a Playwright script that reproduces it, and a brief a coding agent can
-fix from: suspect files, a hypothesis to test, and the command that checks the fix. You
-review findings in a local Studio and stamp each one as a real bug or not.
+An exploratory tester for web apps that coding agents drive while you build. Your agent
+(OpenCode, over MCP) starts the app's dev servers, opens each screen through Gremlin's real
+browser, acts on it the way a user would, and flags what is wrong as a check. Gremlin watches
+every step (errors, failed requests, dead controls, layout, accessibility, design) and
+replays each flagged bug three times in fresh browsers before anyone sees it. It can also run
+on its own: map the app, ask what it cannot know, plan the scenarios most likely to break, and
+explore like a hostile, tireless user. It learns the app's design system from its own screens
+and flags components drawn slightly wrong. Every finding comes back with evidence, a
+Playwright script that reproduces it, and a brief a coding agent can fix from: suspect files,
+a hypothesis to test, and the command that checks the fix. You watch the agent work and review
+findings in a local Studio, and stamp each one as a real bug or not.
 
 > Release a gremlin into your app. Come back to a verified list of what it broke.
 
@@ -26,7 +30,12 @@ Built for the Fireworks Ultra-fast Buildathon (Indie track) on Nexus Auto with o
 | Studio: launch, live run, flight recorder, state map, degradation, review with verdicts, ledger | ✅ |
 | `gremlin report <runId>` static HTML | ✅ |
 | `gremlin eval` against the planted bugs | ✅ (keyed on the verified repro check — see Results) |
-| MCP server (`gremlin mcp`) | ✅ registered in OpenCode; agent can run, read, replay |
+| MCP server (`gremlin mcp`), set up by `gremlin init` | ✅ registered in OpenCode; the agent drives sessions, runs, reads, replays |
+| Agent sessions: `gremlin_open`, `gremlin_observe`, `gremlin_act`, `gremlin_flag`, `gremlin_finish` | ✅ every flagged bug replayed 3 times in fresh browsers |
+| The agent starts the app's own dev servers and backends first (`gremlin_app`) | ✅ only `npm run <script>` inside the project |
+| Passwords the agent types are kept as `[private n]`, never stored or logged | ✅ |
+| Studio Agent tab: the coding agent's live session (prompt, reasoning, Gremlin calls) | ✅ through OpenCode's background server |
+| MCP inputs checked before they reach the server (ids, paths, one step per call, size limits) | ✅ |
 | Mission mode (Brain-proposed journeys) | ✅ built |
 | Brain: `direct`, `opencode`, `off` adapters | ✅ direct verified live with a key; `opencode` verified live through OpenCode's background server, no key; code-only fallback works |
 | Verdict loop: per-detector precision, triage calibration examples, "ignore similar findings" | ✅ |
@@ -75,22 +84,70 @@ node --env-file=.env apps/cli/dist/index.js eval --time 5m
 succeeds, and which model served it. A run needs a model; only `gremlin eval --brain off`
 runs code-only, to measure what the model adds.
 
-For a coding agent (MCP), the loop is plan first, then test, then fix from the brief:
+### With your coding agent
 
-1. `gremlin_plan` with the URL: explores briefly and returns the plan and its questions. The
-   agent answers from the code and the conversation (`answers`), asking you only what it
-   cannot know. A "yes" that names a rule becomes a declared claim checked on every run.
-2. `gremlin_run`, then `gremlin_wait`: the run follows the plan (coverage, scenarios,
-   chaos, soak, the design pass, verification).
-3. `gremlin_findings`, then `gremlin_finding` for each: the brief (claim, feature, suspect
-   files with lines, hypothesis, check), then evidence paths.
-4. After a fix, `gremlin_replay` re-runs the reproduction three times: `fixed` or not.
-5. `gremlin_design_system`: the learned variants and drift with crop pairs; `accept` writes
-   `gremlin.design.json` and `DESIGN.md` into the project, `variant` keeps a drift on purpose.
+Gremlin is not on npm yet: pack it from this repo and install the tarball into your app, so
+`npx gremlin-test` finds this local copy.
+
+```bash
+bun run pack                                          # writes .pack/gremlin-test-0.1.0.tgz
+cd path/to/your-app
+npm i -D path/to/gremlin/.pack/gremlin-test-0.1.0.tgz
+npx playwright install chromium                       # once, if Chromium is not installed
+npx gremlin-test init                                 # adds Gremlin to OpenCode as an MCP server
+npx gremlin-test studio                               # optional: watch the agent in the Studio
+```
+
+Then ask the agent, for example: "Use gremlin to test http://localhost:5173/, then fix the
+confirmed bugs and replay them." Gremlin's MCP instructions give the agent this loop:
+
+1. **Set up.** `gremlin_app` names the app and every dev server and backend the project
+   declares; the agent starts the ones that are not answering (`npm run <script>` inside the
+   project only).
+2. **Plan.** `gremlin_plan` explores briefly and returns the plan and its questions. The agent
+   answers from the code (`answers`), asking you only what it cannot know. A "yes" that names a
+   rule becomes a declared claim checked on every run.
+3. **Test every screen.** `gremlin_open`, `gremlin_observe`, then `gremlin_act` through what a
+   user does there; `gremlin_design` reviews the screen's design. Passwords the agent types are
+   kept as `[private n]`: the browser types the real value, nothing stores it.
+4. **Flag.** `gremlin_flag` states each bug as a check Gremlin can test, on the step where the
+   agent saw it.
+5. **Confirm.** `gremlin_finish` and `gremlin_wait`: every flag is replayed three times in fresh
+   browsers. `gremlin_findings` and `gremlin_finding` give each finding's evidence and brief
+   (claim, suspect files with lines, hypothesis, check); the agent records `gremlin_verdict`.
+6. **Report and fix.** `gremlin_report` gives the Studio report link. After a fix,
+   `gremlin_replay` re-runs the reproduction three times: `fixed` or not.
+
+Instead of driving the browser itself, the agent can start a full automatic run with
+`gremlin_run` (coverage, scenarios, chaos, soak, the design pass, verification).
+`gremlin_design_system` shows the learned variants and drift with crop pairs; `accept` writes
+`gremlin.design.json` and `DESIGN.md` into the project, `variant` keeps a drift on purpose.
 
 ## Results (honest, measured)
 
-### Current code (18 Dec): plan, design system, brief
+### The same agent with and without Gremlin (20 Dec)
+
+One agent (OpenCode 2.6.4, `opencode run --auto`, `nexus-fireworks/auto`), one app Gremlin was
+not tuned on (Danish's Voice-router: web app, docs site and API, run locally), the same prompt
+to test the UI and review the app. For the second run the Gremlin MCP server was switched on
+and the prompt asked the agent to use Gremlin and the Studio; nothing else changed.
+
+| | Without Gremlin | With Gremlin |
+|---|---|---|
+| Time / cost | 10.6 min / $0.59 | 38.7 min / $0.45 |
+| How it saw the UI | Installed Playwright in a temp folder and wrote four scripts | About 100 actions, 116 observations and 29 design reviews through Gremlin |
+| Bugs reported | 9 | 18 confirmed + 4 leads |
+| Replayed to confirm | none | every confirmed bug, 3 of 3, in fresh browsers |
+| Found only by this run | 6 (four from reading code) | 15 confirmed |
+
+Without Gremlin the agent was fast and good at bugs that code reading finds, but it checked
+numbers instead of looking: it reported "no horizontal overflow at 1440px or 390px" on public
+pages and "no page errors" on the docs, and missed the docs overflow at phone width and the
+white-on-beige code blocks on every docs page. With Gremlin the agent missed one behaviour that
+looked intended (an "Add credits" button that mints free credits). One run of each; details and
+caveats in [`docs/with-and-without-gremlin.md`](docs/with-and-without-gremlin.md).
+
+### Planted bugs (18–19 Dec): plan, design system, brief
 
 All runs on `buggy-shop`, Nexus Auto (`auto`, open models only), `gremlin eval` defaults
 (5 min, explore + plan + chaos + soak). Each phase now shares those 5 minutes with planning,
@@ -252,10 +309,12 @@ packages/core       types, events, fingerprinting, run store, redaction
 packages/target-web Playwright target, detectors, settle, axe, metrics, verification
 packages/brain      the only place model calls happen; adapters, tasks, budget, cache, ledger
 packages/engine     explore/chaos/soak, frontier, graph, findings pipeline, repro, report, eval
-packages/server     local HTTP API + SSE, run manager, verdicts
-apps/cli            the gremlin command
+packages/server     local HTTP API + SSE, run manager, verdicts, agent sessions, the agent feed
+packages/mcp        the MCP server coding agents use (21 tools); talks to the local server
+apps/cli            the gremlin command (run, studio, stop, init, report, replay, eval, mcp, doctor)
 apps/studio         React Studio (shadcn/ui, Gremlin brand theme, light + dark)
 apps/buggy-shop     demo app: 14 detector bugs (B), held-out functional bugs (F), 6 design drifts (D)
+apps/buggy-ledger   second demo app: a shared-expenses tracker with planted functional bugs (F)
 ```
 
 Principles kept: no Playwright import outside `target-web`; every Brain call behind one
@@ -273,7 +332,13 @@ ship with the verdict stamp.
 ## Limitations
 
 - Chromium only. Web apps only.
-- The Studio is a local desktop tool; no auth, binds to 127.0.0.1 only.
+- For apps you own. Only local addresses can be tested unless you list an origin in
+  `GREMLIN_ALLOW_ORIGINS`. Actions that look destructive (delete, pay, sign out) are skipped
+  unless you pass `--allow-destructive`.
+- The Studio is a local desktop tool with no user accounts: it binds to 127.0.0.1, checks the
+  Host header, and every change needs the server's own token.
+- A model is required: OpenCode's background server or `GREMLIN_LLM_API_KEY`. Only
+  `gremlin eval --brain off` runs code-only, to measure what the model adds.
 - Verification runs the generated script three times; `flaky` and `not-reproduced` are real
   outcomes, not errors.
 - Screenshots are stored at viewport size, not downscaled to 1280 px (no native image

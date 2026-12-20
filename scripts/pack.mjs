@@ -112,9 +112,9 @@ npx gremlin-test init            # adds Gremlin to OpenCode as an MCP server
 npx gremlin-test studio          # the Studio: start runs, watch them live
 \`\`\`
 
-The model key is read from \`GREMLIN_LLM_API_KEY\` (the environment, or this project's \`.env\`).
-Without it Gremlin runs on its detectors alone. Runs are written to \`.gremlin/\`: add it to
-\`.gitignore\`.
+Gremlin needs a model: OpenCode's background server (\`opencode service start\`) with an open
+model such as \`nexus-fireworks/auto\`, or a key in \`GREMLIN_LLM_API_KEY\` (the environment, or
+this project's \`.env\`). Runs are written to \`.gremlin/\`: add it to \`.gitignore\`.
 
 Only local addresses can be tested, unless you list an origin in \`GREMLIN_ALLOW_ORIGINS\`.
 Gremlin is for apps you own.
