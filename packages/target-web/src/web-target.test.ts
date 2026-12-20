@@ -29,6 +29,14 @@ it("checks only visible clipped text and overlapping peers, and mobile-sized tar
       <a href="#x">Page link</a><a href="#y">Another link</a>
       <div style="position:fixed;inset:0;background:rgba(0,0,0,.6)"><button>Panel action</button><a href="#z">Panel link</a></div>`);
     expect((await page.evaluate(inspectLayout)).overlaps).toEqual([]);
+    // A button inside a field that keeps its text clear of it is fine; text under it is not.
+    const inset = (pad: number) => `<div style="position:relative;width:300px">
+      <input id="q" style="box-sizing:border-box;width:300px;height:40px;padding-right:${pad}px">
+      <button id="go" style="position:absolute;right:4px;top:4px;width:64px;height:32px">Check</button></div>`;
+    await page.setContent(inset(76));
+    expect((await page.evaluate(inspectLayout)).overlaps).toEqual([]);
+    await page.setContent(inset(4));
+    expect((await page.evaluate(inspectLayout)).overlaps).toEqual(["input#q / button#go"]);
   } finally {
     await browser.close();
   }

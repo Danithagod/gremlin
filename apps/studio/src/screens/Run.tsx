@@ -169,9 +169,11 @@ function RunHeader({
           <span className="sm:hidden">{shortLabel}</span>
           <span className="hidden sm:inline">{label}</span>
         </span>
-        <span className="shrink-0 font-normal tabular-nums opacity-80">
+        {/* Full ink (it was faded below readable contrast); the budget only while it still applies:
+            past it the run is triaging and replaying, and "5:11 of 5:00" reads as an error. */}
+        <span className="shrink-0 font-normal tabular-nums">
           · {clock(elapsed)}
-          {budgetMs ? <span className="hidden md:inline"> of {clock(budgetMs)}</span> : null}
+          {budgetMs && !finished && elapsed < budgetMs ? <span className="hidden md:inline"> of {clock(budgetMs)}</span> : null}
         </span>
       </span>
       {!finished && (
@@ -630,7 +632,14 @@ export function Run({ runId, active, summary, missing, headerSlot, onBack, onOpe
   const toolButton = "flex h-8 items-center gap-1.5 rounded-[10px] border-[1.5px] border-input bg-card px-2 text-[12.5px] whitespace-nowrap outline-none hover:border-ring focus-visible:ring-2 focus-visible:ring-ring aria-pressed:bg-muted sm:px-2.5 sm:text-[13px]";
   const toolbar = (
     <div role="group" aria-label="Stage controls" className="flex flex-wrap items-center gap-1.5 sm:gap-2">
-      <button type="button" aria-pressed={selectedStep < 0 && !finding} onClick={follow} className={toolButton}>
+      {/* A real toggle: on follows the newest step; a click while on stays on the step in view. */}
+      <button
+        type="button"
+        aria-pressed={selectedStep < 0 && !finding}
+        title={selectedStep < 0 && !finding ? "Stay on this step" : "Follow the newest step"}
+        onClick={() => (selectedStep < 0 && !finding ? setSelectedStep(Math.max(0, getRunState(runId).steps.length - 1)) : follow())}
+        className={toolButton}
+      >
         <Icon name="eye" className="size-4" /> {finished ? "Latest step" : "Follow agent"}
       </button>
       <button type="button" aria-pressed={recorderOn} onClick={() => setRecorderOn((v) => !v)} className={toolButton}>

@@ -327,7 +327,6 @@ export function Launch({ onStarted, onOpenRun }: { onStarted: (run: RunSummary) 
                       type="button"
                       role="radio"
                       aria-checked={preset === p.id}
-                      aria-pressed={preset === p.id}
                       onClick={() => choosePreset(p.id)}
                       className="flex h-10 items-center justify-center gap-1.5 rounded-[10px] text-[13.5px] outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     >

@@ -316,6 +316,7 @@
   }
   .segmented > [aria-selected="true"],
   .segmented > [aria-pressed="true"],
+  .segmented > [aria-checked="true"],
   .segmented > [aria-current="page"] {
     background: var(--card);
     box-shadow: 0 1px 3px rgba(60, 55, 45, 0.12);
@@ -323,6 +324,7 @@
   }
   .dark .segmented > [aria-selected="true"],
   .dark .segmented > [aria-pressed="true"],
+  .dark .segmented > [aria-checked="true"],
   .dark .segmented > [aria-current="page"] {
     background: var(--accent);
   }
