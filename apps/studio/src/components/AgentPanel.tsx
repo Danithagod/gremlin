@@ -1,0 +1,227 @@
+import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Brain, CheckCircle2, ChevronRight, Code2, FileText, Globe, Loader2, MessageSquare, Search, Terminal, User, XCircle, type LucideIcon } from "lucide-react";
+import { duration, useAgent, useSince, type AgentItem } from "@/useAgent";
+import { cn } from "@/lib/utils";
+
+const TOOL_ICONS: Record<string, LucideIcon> = {
+  shell: Terminal,
+  bash: Terminal,
+  read: FileText,
+  write: FileText,
+  edit: FileText,
+  grep: Search,
+  glob: Search,
+  search: Search,
+  execute: Code2,
+  webfetch: Globe,
+};
+
+const TOOL_NAMES: Record<string, string> = { shell: "Shell", bash: "Shell", read: "Read", write: "Write", edit: "Edit", grep: "Search", glob: "Files", search: "Tools", execute: "Script", webfetch: "Web" };
+
+/** Gremlin's own name for a tool call: "gremlin_observe" → "observe". */
+const short = (tool: string) => tool.replace(/^gremlin_/, "");
+
+function ToolRow({ item }: { item: AgentItem }) {
+  const [open, setOpen] = useState(false);
+  const gremlin = item.gremlin?.filter((g) => g.tool.startsWith("gremlin_")) ?? [];
+  const Icon = gremlin.length ? Code2 : (TOOL_ICONS[item.name ?? ""] ?? Code2);
+  const name = gremlin.length ? "Gremlin" : (TOOL_NAMES[item.name ?? ""] ?? item.name ?? "Tool");
+  const took = item.endedAt ? item.endedAt - item.at : null;
+  const running = item.status === "running";
+  return (
+    <div className={cn("rounded-[10px] border-[1.5px] bg-card", gremlin.length ? "border-primer" : "border-border")}>
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
+        className="flex w-full min-w-0 items-start gap-2 px-2.5 py-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        <Icon className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+        <span className="min-w-0 flex-1">
+          <span className="flex items-center gap-1.5 text-[12px] font-semibold">
+            {name}
+            {gremlin.length > 0 && (
+              <span className="flex min-w-0 flex-wrap gap-1 font-normal">
+                {gremlin.map((g, i) => (
+                  <span
+                    key={i}
+                    className={cn(
+                      "rounded-[6px] px-1.5 py-px font-mono text-[10.5px]",
+                      g.status === "running" ? "bg-primer/60 text-foreground" : g.status === "error" ? "bg-destructive/15 text-destructive" : g.status === "queued" ? "bg-muted text-muted-foreground" : "bg-muted text-foreground",
+                    )}
+                  >
+                    {short(g.tool)}
+                  </span>
+                ))}
+              </span>
+            )}
+          </span>
+          {!gremlin.length && item.text && <span className="mt-0.5 line-clamp-2 block font-mono text-[11px] leading-snug text-muted-foreground [overflow-wrap:anywhere]">{item.text}</span>}
+        </span>
+        <span className="flex shrink-0 items-center gap-1 text-[11px] text-muted-foreground tabular-nums">
+          {took != null && <span>{took < 1000 ? `${took} ms` : `${(took / 1000).toFixed(1)} s`}</span>}
+          {running ? <Loader2 className="size-3.5 animate-spin" aria-label="Running" /> : item.status === "failed" ? <XCircle className="size-3.5 text-destructive" aria-label="Failed" /> : <CheckCircle2 className="size-3.5 text-success" aria-label="Done" />}
+          <ChevronRight className={cn("size-3.5 transition-transform", open && "rotate-90")} aria-hidden />
+        </span>
+      </button>
+      {open && (
+        <div className="space-y-2 border-t-[1.5px] border-border px-2.5 py-2">
+          {item.text && <pre className="max-h-48 overflow-auto font-mono text-[11px] leading-snug whitespace-pre-wrap [overflow-wrap:anywhere]">{item.text}</pre>}
+          {item.output ? (
+            <pre className="max-h-56 overflow-auto rounded-[8px] bg-muted p-2 font-mono text-[11px] leading-snug whitespace-pre-wrap text-muted-foreground [overflow-wrap:anywhere]">{item.output}</pre>
+          ) : running ? (
+            <p className="text-[11.5px] text-muted-foreground">Waiting for the result…</p>
+          ) : null}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function ThinkingRow({ item }: { item: AgentItem }) {
+  const [open, setOpen] = useState(false);
+  const long = item.text.length > 280;
+  return (
+    <div className="flex items-start gap-2 px-0.5">
+      <Brain className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+      <div className="min-w-0 flex-1">
+        <span className="annotation">{item.streaming ? "Thinking" : "Thought"}</span>
+        <p className={cn("mt-0.5 text-[12.5px] leading-relaxed whitespace-pre-wrap text-muted-foreground italic [overflow-wrap:anywhere]", !open && !item.streaming && long && "line-clamp-4")}>
+          {item.text}
+          {item.streaming && <span className="ml-0.5 inline-block h-3 w-1.5 animate-pulse bg-muted-foreground/60 align-middle" aria-hidden />}
+        </p>
+        {long && !item.streaming && (
+          <button type="button" onClick={() => setOpen((v) => !v)} className="mt-0.5 text-[11.5px] font-semibold text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
+            {open ? "Show less" : "Show all"}
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+const Row = memo(function Row({ item }: { item: AgentItem }) {
+  if (item.kind === "tool") return <ToolRow item={item} />;
+  if (item.kind === "thinking") return <ThinkingRow item={item} />;
+  if (item.kind === "user") {
+    return (
+      <div className="rounded-[10px] bg-muted px-2.5 py-2">
+        <span className="annotation flex items-center gap-1">
+          <User className="size-3" aria-hidden /> You
+        </span>
+        <p className="mt-1 line-clamp-6 text-[12.5px] leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]">{item.text}</p>
+      </div>
+    );
+  }
+  return (
+    <div className="flex items-start gap-2 px-0.5">
+      <MessageSquare className="mt-0.5 size-3.5 shrink-0 text-foreground" aria-hidden />
+      <p className="min-w-0 flex-1 text-[13px] leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]">
+        {item.text}
+        {item.streaming && <span className="ml-0.5 inline-block h-3 w-1.5 animate-pulse bg-foreground/60 align-middle" aria-hidden />}
+      </p>
+    </div>
+  );
+});
+
+/**
+ * The coding agent's session, live: its reasoning, its messages and every tool call, from
+ * OpenCode's server. Without it, Gremlin's own activity lines (the agent's Gremlin calls).
+ */
+export function AgentPanel({ fallback = [] }: { fallback?: string[] }) {
+  const agent = useAgent();
+  const session = agent.session;
+  const working = session?.busySince != null;
+  const elapsed = useSince(session?.busySince ?? null);
+  const scroller = useRef<HTMLDivElement>(null);
+  const [pinned, setPinned] = useState(true);
+  const count = agent.items.length;
+  const last = agent.items.at(-1);
+  const lastLength = last ? last.text.length + (last.output?.length ?? 0) : 0;
+
+  // Stay on the newest entry while following; scrolling up stops following.
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    if (el && pinned) el.scrollTop = el.scrollHeight;
+  }, [count, lastLength, pinned]);
+  useEffect(() => {
+    const el = scroller.current;
+    if (!el) return;
+    const onScroll = () => setPinned(el.scrollHeight - el.scrollTop - el.clientHeight < 48);
+    el.addEventListener("scroll", onScroll, { passive: true });
+    return () => el.removeEventListener("scroll", onScroll);
+  }, []);
+
+  const live = agent.source === "opencode" && agent.connected;
+  return (
+    <div className="flex h-full min-h-0 flex-col">
+      <div className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 px-1.5 pt-1 pb-2">
+        <span className={cn("size-2 shrink-0 rounded-full", working ? "blink-dot bg-success" : live ? "bg-stone" : "bg-input")} />
+        <span className="text-[13px] font-semibold">{working ? `Working · ${duration(elapsed)}` : session ? (session.outcome === "interrupted" ? "Stopped" : "Idle") : live ? "No session yet" : "Not connected"}</span>
+        {session && <span className="min-w-0 flex-1 truncate text-[12.5px] text-muted-foreground" title={session.title}>{session.title}</span>}
+        {session && (session.tokens > 0 || session.model) && (
+          <span className="w-full truncate text-[11.5px] text-muted-foreground tabular-nums">
+            {session.model ?? ""}
+            {session.tokens > 0 ? ` · ${Math.round(session.tokens / 1000)}k tokens` : ""}
+          </span>
+        )}
+      </div>
+      <div ref={scroller} className="relative min-h-0 flex-1 space-y-2 overflow-y-auto px-1 pb-2">
+        {count > 0 ? (
+          agent.items.map((item) => <Row key={item.id} item={item} />)
+        ) : (
+          <div className="space-y-2 px-1.5 py-2 text-[12.5px] leading-relaxed text-muted-foreground">
+            <p>
+              {live
+                ? "When the coding agent works in this project, its thinking and every step it takes stream here as they happen."
+                : "OpenCode's background server is not running, so only the agent's Gremlin calls show here. Start it with opencode service start to see the agent's thinking too."}
+            </p>
+            {fallback.length > 0 && (
+              <ul className="space-y-1">
+                {fallback.slice(-40).map((line, i) => (
+                  <li key={i} className="flex items-start gap-2 text-foreground">
+                    <span className="mt-1.5 size-1.5 shrink-0 rounded-full bg-primer" />
+                    <span className="[overflow-wrap:anywhere]">{line}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
+      </div>
+      {!pinned && count > 0 && (
+        <button
+          type="button"
+          onClick={() => setPinned(true)}
+          className="mx-auto -mt-9 mb-1.5 flex h-7 items-center gap-1 rounded-[10px] border-[1.5px] border-border bg-card px-2.5 text-[12px] font-semibold shadow-soft outline-none hover:border-ring focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          Jump to latest
+        </button>
+      )}
+    </div>
+  );
+}
+
+/** The header's agent pill: working, and for how long, from the session's real state. */
+export function AgentStatus({ onOpen }: { onOpen?: () => void }) {
+  const agent = useAgent();
+  const session = agent.session;
+  const working = session?.busySince != null;
+  const elapsed = useSince(session?.busySince ?? null);
+  if (!agent.connected || !session) return null;
+  return (
+    <button
+      type="button"
+      onClick={onOpen}
+      title={session.title}
+      className={cn(
+        "inline-flex h-8 shrink-0 items-center gap-1.5 rounded-[10px] px-2 text-[12px] font-semibold whitespace-nowrap outline-none focus-visible:ring-2 focus-visible:ring-ring sm:px-3 sm:text-[13px]",
+        working ? "bg-primer/35 text-foreground dark:bg-primer/20" : "bg-muted text-muted-foreground",
+      )}
+    >
+      <span className={cn("size-[7px] shrink-0 rounded-full", working ? "blink-dot bg-success" : "bg-stone")} />
+      <span className="hidden sm:inline">Agent</span>
+      <span className="tabular-nums">{working ? `working · ${duration(elapsed)}` : "idle"}</span>
+    </button>
+  );
+}

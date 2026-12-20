@@ -647,28 +647,16 @@ export function createMcpServer(opts: McpOptions): McpServer {
     { name: "gremlin", version: opts.version },
     {
       instructions:
-        "Start here, every time: call gremlin_app. It returns the Studio URL and every server the app needs, with whether each answers and the command that starts it. " +
-        "Start each one in toStart yourself, in the background so it keeps running (they are this project's own dev servers: do not ask the user, and do not stop them when you finish), " +
-        "call gremlin_app again until toStart is empty, then give the user the studioUrl to watch, and begin. " +
-        `Screenshots: each gremlin_open, gremlin_observe and gremlin_design result attaches at most one picture, and only the first ${IMAGES_PER_RUN} of a run; after that results give the file path. ` +
-        "Keep each script or turn to a few Gremlin calls, so results stay small. " +
-        "Never pass allowDestructive unless the user asked for destructive actions in this conversation. " +
-        "Do all browser work through Gremlin, so it shows in the Studio, is kept as evidence and reaches the report: never write your own Playwright, Puppeteer or browser scripts. " +
-        "To check many pages, open each with gremlin_act goto and call gremlin_design (phone: true for the narrow width), or start gremlin_run to crawl them. " +
-        "Never read or print credentials to get further: no CLI login tokens (such as spacetime login show --token), .env values, password hashes or auth databases. " +
-        "Test as a user would, with accounts you create in the app or that the user gives you; report what you could not reach instead. " +
-        "Password fields show as 'Fill \"Password\" (password: give the value to type)': pass value yourself (a test password for an account you create, or one the user gave you); " +
-        "Gremlin types it but stores only a token, and replays it from memory. " +
-        "Gremlin is a test harness for the web app you are building, run on its local dev server. You drive a real browser; Gremlin watches every step " +
-        "(errors, failed requests, dead controls, slow interactions, layout, accessibility), its own model checks what each screen should do, and every bug " +
-        "is reproduced in fresh browsers before it counts. First contact with an app: gremlin_plan with its local URL, then answer the plan's questions from the code " +
-        "(ask the user only what the code cannot tell); runs then test feature by feature in dependency order. The loop: gremlin_open with the app's local URL (give the user the studioUrl to watch live), " +
-        "gremlin_observe, gremlin_act on the screens you changed, gremlin_flag anything wrong with a check Gremlin can test, gremlin_design on screens you changed to catch visual drift (fonts, spacing, colours, alignment), gremlin_finish, gremlin_wait, " +
-        "gremlin_findings with status=confirmed, gremlin_finding for steps and the repro script, fix the code, then gremlin_replay to confirm the fix. " +
-        "Before every run and session Gremlin checks that the app and the backends its dev server proxies to answer; if gremlin_open or gremlin_run returns app-not-ready, " +
-        "call gremlin_app, start what toStart names in the background, wait until it answers, then call again. " +
-        "gremlin_run instead lets Gremlin explore on its own with its model, following the plan. After a run, gremlin_design_system shows the design " +
-        "Gremlin learned across screens and where screens drift from it; accept it to save DESIGN.md for the next screens you build.",
+        `You test a web app the way a careful person would, through Gremlin: a real browser Gremlin watches at every step (errors, failed requests, dead controls, slow interactions, layout, accessibility, design), whose bugs are replayed in fresh browsers before they count. Work in these stages, in order. ` +
+        `1. Set up. Call gremlin_app first. Start every server in toStart yourself, in the background so it keeps running (they are this project's own dev servers: do not ask the user, do not stop them when you finish), and call gremlin_app again until toStart is empty. Then give the user the studioUrl, so they can watch, before anything else. ` +
+        `2. Plan. On first contact with an app, call gremlin_plan with its local URL and answer the plan's questions from the code (ask the user only what the code cannot tell). Read the routes in the code and list every screen a user can reach in each app the project serves: that list is your coverage. ` +
+        `3. Test every screen on the list through Gremlin. gremlin_open (or gremlin_act goto), gremlin_observe, then gremlin_act through what a user does there: the main task end to end (sign up, sign in, create, edit, pay, settings), empty and error states, bad input, back and reload. On every distinct screen call gremlin_design, and again with phone: true. For a wide sweep, also start gremlin_run and let Gremlin explore on its own. ` +
+        `4. Flag each thing that is wrong with gremlin_flag, with a check Gremlin can test, on the step where you saw it, so the replay can confirm it. Read the code to learn what a screen should do and why it fails, but a UI bug counts only once you have seen it through Gremlin. ` +
+        `5. Confirm. gremlin_finish, gremlin_wait, then gremlin_findings. For each finding, look at its evidence (gremlin_finding) and record gremlin_verdict: bug, not-a-bug, duplicate or needs-info. A finding that was not reproduced is a lead, not a bug, until a fresh session shows it again. ` +
+        `6. Report. Give the Studio report link (gremlin_report) and every finding with its severity, its status (confirmed by replay, or not), its evidence, and where it came from: 'seen through Gremlin' or 'from reading the code'. Then coverage: the screens you tested at desktop and phone width against your list, and what you could not reach and why. Do not stop while screens on the list are untested and time remains. ` +
+        `Rules. Do all browser work through Gremlin, so it shows in the Studio, is kept as evidence and reaches the report: never write your own Playwright, Puppeteer or browser scripts. Never read or print credentials to get further: no CLI login tokens (such as spacetime login show --token), .env values, password hashes or auth databases; test with accounts you create in the app or that the user gives you, and report what you could not reach. Password fields show as 'Fill \"Password\" (password: give the value to type)': pass value yourself (a test password for an account you create, or one the user gave you); Gremlin types it but stores only a token. Never pass allowDestructive unless the user asked for destructive actions in this conversation. Do not change the project's files unless the user asked you to fix something. ` +
+        `Results. Each gremlin_open, gremlin_observe and gremlin_design result attaches at most one picture, and only the first ${IMAGES_PER_RUN} of a run; after that results give the file path. Keep each script or turn to a few Gremlin calls, so results stay small. If gremlin_open or gremlin_run returns app-not-ready, call gremlin_app, start what toStart names, wait until it answers, then call again. ` +
+        `When fixing code: after a fix, gremlin_replay confirms it. After a run, gremlin_design_system shows the design Gremlin learned across screens and where screens drift from it; accepting it saves DESIGN.md for the next screens you build.`,
     },
   );
   const read = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false };

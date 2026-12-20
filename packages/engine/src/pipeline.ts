@@ -416,6 +416,11 @@ export async function runFindingsPipeline(opts: PipelineOptions): Promise<Findin
   const serial = toVerify.filter(wroteToServer);
   const parallel = toVerify.filter((f) => !wroteToServer(f));
   if (toVerify.length) opts.emit({ type: "phase.changed", phase: "verify" });
+  // Replay progress for the Studio: which finding is replaying, and how many are done.
+  let replaysDone = 0;
+  const replaying = new Set<string>();
+  const progress = () => opts.emit({ type: "verify.progress", done: replaysDone, total: toVerify.length, replaying: [...replaying] });
+  if (toVerify.length) progress();
   const tried = new Set<string>();
   const retries: Finding[] = [];
   const statusOf = (r: { attempts: number; reproduced: number }): Finding["status"] =>
@@ -430,7 +435,11 @@ export async function runFindingsPipeline(opts: PipelineOptions): Promise<Findin
         tried.add(finding.id);
         const abs = path.join(store.root, finding.repro!.scriptPath);
         opts.log("Verifying " + finding.id + " in three fresh browser contexts");
+        replaying.add(finding.id);
+        progress();
         const result = await opts.verify(abs);
+        replaying.delete(finding.id);
+        replaysDone++;
         const status = statusOf(result);
         opts.log(
           result.attempts === 0 && result.output
@@ -445,6 +454,7 @@ export async function runFindingsPipeline(opts: PipelineOptions): Promise<Findin
         finding.status = status;
         if (finding.status === "not-reproduced") finding.confidence = Math.max(0, finding.confidence / 2);
         opts.emit({ type: "finding.updated", finding: snapshot(finding) });
+        progress();
       }
     });
   };

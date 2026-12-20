@@ -7,6 +7,8 @@ import type { RunSummary } from "@/types";
 import { Input } from "@/components/ui/input";
 import { GremlinMark } from "@/components/GremlinMark";
 import { PlanCheck } from "@/components/PlanCheck";
+import { AgentPanel } from "@/components/AgentPanel";
+import { useAgent } from "@/useAgent";
 import { Icon } from "@/components/icons";
 import { cn } from "@/lib/utils";
 
@@ -144,8 +146,33 @@ export function Launch({ onStarted, onOpenRun }: { onStarted: (run: RunSummary) 
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
 
   const queryClient = useQueryClient();
-  const runsQuery = useQuery({ queryKey: ["runs"], queryFn: api.runs });
+  // Checked every few seconds, so a run the agent starts shows up, and opens, by itself.
+  const runsQuery = useQuery({ queryKey: ["runs"], queryFn: api.runs, refetchInterval: 4000 });
   const runs = runsQuery.data ?? [];
+  const agent = useAgent();
+  const working = agent.session?.busySince != null;
+  const [side, setSide] = useState<"history" | "agent">("history");
+  // The agent at work: show its session; a click on the header pill does too.
+  useEffect(() => {
+    if (working) setSide("agent");
+  }, [working]);
+  useEffect(() => {
+    const open = () => setSide("agent");
+    window.addEventListener("gremlin:agent", open);
+    return () => window.removeEventListener("gremlin:agent", open);
+  }, []);
+  // Follow the agent: a live run that starts while this screen is open opens by itself.
+  const seenRuns = useRef<Set<string> | null>(null);
+  useEffect(() => {
+    if (!runsQuery.isSuccess) return;
+    if (!seenRuns.current) {
+      seenRuns.current = new Set(runs.map((r) => r.runId));
+      return;
+    }
+    const fresh = runs.find((r) => r.status === "running" && !seenRuns.current!.has(r.runId));
+    for (const r of runs) seenRuns.current.add(r.runId);
+    if (fresh) onOpenRun(fresh.runId);
+  }, [runs, runsQuery.isSuccess, onOpenRun]);
   const model = useQuery({ queryKey: ["status"], queryFn: api.status, staleTime: Infinity }).data ?? null;
   const modelOn = model != null && model.brain !== "off";
   const firstTime = runsQuery.isSuccess && runs.length === 0;
@@ -214,7 +241,7 @@ export function Launch({ onStarted, onOpenRun }: { onStarted: (run: RunSummary) 
 
   return (
     <main className="flex min-h-0 flex-1 flex-col overflow-y-auto lg:overflow-hidden">
-      <div className="grid gap-2 sm:gap-3 lg:h-full lg:grid-cols-[minmax(0,1fr)_380px]">
+      <div className="grid gap-2 sm:gap-3 lg:h-full lg:grid-cols-[minmax(0,1fr)_420px] xl:grid-cols-[minmax(0,1fr)_480px]">
         {/* The one thing to do here: point it at an app and release it. */}
         <section className="board rise-in flex min-w-0 flex-col p-2 lg:overflow-y-auto" style={stagger(0)}>
           <div className="m-auto flex w-full max-w-[620px] flex-col gap-5 px-3.5 py-6 sm:gap-7 sm:px-6 sm:py-10">
@@ -418,8 +445,20 @@ export function Launch({ onStarted, onOpenRun }: { onStarted: (run: RunSummary) 
         </section>
 
         {/* Side column: run history, or on first use, how it works. */}
-        <section aria-label={firstTime ? "How it works" : "Run history"} className="board rise-in flex min-w-0 flex-col p-2 lg:h-full lg:min-h-0" style={stagger(1)}>
-          {firstTime ? (
+        <section aria-label={side === "agent" ? "Agent" : firstTime ? "How it works" : "Run history"} className="board rise-in flex min-w-0 flex-col p-2 lg:h-full lg:min-h-0" style={stagger(1)}>
+          <div role="tablist" aria-label="Side panel" className="segmented mb-2 grid shrink-0 grid-cols-2">
+            <button type="button" role="tab" aria-selected={side === "history"} onClick={() => setSide("history")} className="flex h-8 items-center justify-center gap-1.5 rounded-[10px] text-[13px] font-semibold outline-none focus-visible:ring-2 focus-visible:ring-ring">
+              {firstTime ? "How it works" : "Runs"}
+            </button>
+            <button type="button" role="tab" aria-selected={side === "agent"} onClick={() => setSide("agent")} className="flex h-8 items-center justify-center gap-1.5 rounded-[10px] text-[13px] font-semibold outline-none focus-visible:ring-2 focus-visible:ring-ring">
+              <span className={cn("size-[7px] rounded-full", working ? "blink-dot bg-success" : "bg-stone/50")} /> Agent
+            </button>
+          </div>
+          {side === "agent" ? (
+            <div className="flex min-h-[320px] flex-1 flex-col lg:min-h-0">
+              <AgentPanel />
+            </div>
+          ) : firstTime ? (
             <div className="flex flex-col gap-5 p-3.5 sm:p-4">
               <div>
                 <h2 className="text-[17px] leading-none font-bold">How it works</h2>

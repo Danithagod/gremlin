@@ -10,15 +10,11 @@ interface Props {
   runId: string;
   step: StepView | null;
   finding: FindingView | null;
-  showBefore: boolean;
-  onToggle: () => void;
   emptyHint?: string;
   /** Controls in the activity header (pause, follow, recorder) */
   toolbar?: ReactNode;
   /** Address of the screen shown, if known */
   url?: string;
-  /** The agent's latest lines, newest last; shown over the screen while it works */
-  feed?: string[];
   live?: boolean;
 }
 
@@ -47,35 +43,24 @@ function useLoadedShot(src: string | null): { shown: string | null; failed: bool
   return { shown: src ? shown : null, failed: src != null && failed === src };
 }
 
-/** The activity area: what the gremlin sees, in a browser frame, with its running commentary. */
-export function Stage({ runId, step, finding, showBefore, onToggle, emptyHint, toolbar, url, feed = [], live = false }: Props) {
+/** The activity area: what the gremlin sees, in a browser frame. The agent's own commentary has its panel. */
+export function Stage({ runId, step, finding, emptyHint, toolbar, url, live = false }: Props) {
   const evidence = finding?.evidence ?? [];
-  // Evidence screenshots are stored as steps/<id>/after.png without a note field, so pick
-  // the first after.png and derive its before.png sibling; fall back to the finding's step.
+  // Evidence screenshots are stored as steps/<id>/after.png; fall back to the finding's step.
   const shots = evidence.filter((e) => e.kind === "screenshot").map((e) => e.path);
   const evidenceAfter = shots.find((p) => /after\.png$/i.test(p)) ?? shots[0] ?? null;
-  const evidenceBefore = shots.find((p) => /before\.png$/i.test(p)) ?? (evidenceAfter && /after\.png$/i.test(evidenceAfter) ? evidenceAfter.replace(/after\.png$/i, "before.png") : null);
   const stepFallback = finding?.stepIds?.[0] ? `steps/${finding.stepIds[0]}` : null;
-  const shot = finding
-    ? showBefore
-      ? (evidenceBefore ?? (stepFallback ? `${stepFallback}/before.png` : null))
-      : (evidenceAfter ?? (stepFallback ? `${stepFallback}/after.png` : null))
-    : showBefore
-      ? step?.screenshotBefore
-      : step?.screenshotAfter;
+  const shot = finding ? (evidenceAfter ?? (stepFallback ? `${stepFallback}/after.png` : null)) : step?.screenshotAfter;
 
   const heading = finding ? `${finding.id} · ${finding.title}` : step ? step.actionLabel : "Waiting for the first step";
-  const caption = finding ? `${finding.id} · ${showBefore ? "before" : "after"}` : step ? `${step.actionLabel}${showBefore ? " · before" : ""}` : "Waiting for the first step";
+  const caption = finding ? finding.id : step ? step.actionLabel : "Waiting for the first step";
   const loaded = useLoadedShot(shot ? artifactUrl(runId, shot) : null);
   // While following a live run, the browser itself streams into the stage; step
-  // screenshots are for looking back. "Before" always shows the stored screenshot.
+  // screenshots are for looking back.
   const [streamEnded, setStreamEnded] = useState(false);
   const [streamReady, setStreamReady] = useState(false);
-  const streaming = live && !showBefore && !streamEnded;
+  const streaming = live && !streamEnded;
   const streamShown = streaming && streamReady;
-  const lines = feed.slice(-4);
-  // Keys by position in the whole feed, so a new line updates the box in place.
-  const offset = feed.length - lines.length;
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -90,21 +75,6 @@ export function Stage({ runId, step, finding, showBefore, onToggle, emptyHint, t
             {step.durationMs} ms · settle {step.settleMs} ms
           </span>
         )}
-        <div role="group" aria-label="Before or after" className="segmented">
-          {([false, true] as const).map((before) => (
-            <button
-              key={String(before)}
-              type="button"
-              aria-pressed={showBefore === before}
-              onClick={() => {
-                if (showBefore !== before) onToggle();
-              }}
-              className="h-7 rounded-[10px] px-2.5 text-[12.5px] outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            >
-              {before ? "Before" : "After"}
-            </button>
-          ))}
-        </div>
         {toolbar}
       </div>
 
@@ -115,7 +85,6 @@ export function Stage({ runId, step, finding, showBefore, onToggle, emptyHint, t
           <span className="ml-1 min-w-0 max-w-[460px] flex-1 truncate rounded-[8px] bg-card px-2.5 py-1 font-mono text-[11.5px] text-muted-foreground sm:text-[12px]">
             {url || "about:blank"}
           </span>
-          <span className="ml-auto hidden font-mono text-[11.5px] text-muted-foreground sm:inline">Space flips before/after</span>
         </div>
 
         <div className="stage-bg relative flex min-h-[180px] flex-1 items-center justify-center overflow-hidden p-2.5 sm:min-h-[200px] sm:p-4">
@@ -148,20 +117,6 @@ export function Stage({ runId, step, finding, showBefore, onToggle, emptyHint, t
             </div>
           )}
 
-          {lines.length > 0 && (
-            <div className="absolute bottom-2.5 left-2.5 hidden w-[340px] max-w-[calc(100%-1.25rem)] flex-col gap-1 rounded-[14px] border-[1.5px] border-border bg-card/95 px-3.5 py-3 shadow-soft sm:bottom-3 sm:left-3 md:flex">
-              <span className="annotation">Agent</span>
-              {lines.map((line, i) => {
-                const latest = i === lines.length - 1;
-                return (
-                  <span key={offset + i} className={cn("flex items-start gap-2 text-[12.5px] leading-snug", latest ? "font-semibold text-foreground" : "text-muted-foreground")}>
-                    <span className={cn("mt-1.5 size-1.5 shrink-0 rounded-full", latest ? "bg-foreground" : "bg-primer")} />
-                    <span className="line-clamp-2 [overflow-wrap:anywhere]">{line}</span>
-                  </span>
-                );
-              })}
-            </div>
-          )}
         </div>
       </div>
     </div>

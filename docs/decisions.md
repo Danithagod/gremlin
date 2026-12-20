@@ -2454,3 +2454,27 @@ Gremlin's own faults, fixed:
 Left as is: SpacetimeDB (port 3001) was down and `gremlin_app` could not know it (no proxy entry);
 the agent found it from console errors and started it. One model false positive ("Google sign-in
 clears the email"), which the agent marked not-a-bug.
+
+## 20 Dec 2026: the agent's session in the Studio, a staged prompt, and a cleaner run screen (asked for by Danish)
+
+Danish's review of the Studio during a live session: show what the agent is doing and thinking,
+not only its Gremlin calls; show in the header that it is working and for how long; keep run state
+honest ("verify" while the agent was still working); remove before/after and the shortcuts; stop
+the agent trace from covering the screen; a wider side panel with an agent panel.
+
+- Agent feed (packages/server/src/agent-feed.ts): the Studio server follows OpenCode's event stream
+  (`GET /api/event` on its background server, password from its service file, held in memory and
+  never sent to the browser) for sessions in this project's folder: the user's prompt, reasoning and
+  messages as they stream, each tool call with its input, Gremlin calls inside code-mode scripts,
+  result and status, and when the session starts and stops working. Every text goes through
+  `redact()` plus a token pattern, is cut short, and shows project paths as "./". Served as
+  `GET /api/agent` and `GET /api/agent/events` (SSE, batched every 150 ms). Without OpenCode the
+  panel shows Gremlin's own activity lines.
+- Studio: an Agent tab beside Findings in a wider side panel (run screen and launch screen), a header
+  pill "Agent working · m:ss" from the session's real busy time, phases named in words, and replay
+  progress ("Replaying findings · 3 of 11", from a new `verify.progress` event). The launch screen
+  opens a run the agent starts. Removed: the before/after switch, the Space key, the Shortcuts menu
+  and the letter shortcuts (Escape still closes a detail), and the agent lines drawn over the stage.
+- MCP instructions rewritten as six stages (set up, plan with a coverage list of screens, test every
+  screen through Gremlin at desktop and phone width, flag with checks, confirm with verdicts, report
+  with each finding's source "seen through Gremlin" or "from reading the code" and coverage).

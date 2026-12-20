@@ -3,6 +3,7 @@
 import net from "node:net";
 import { serve } from "@hono/node-server";
 import { createApp } from "./app.js";
+import { AgentFeed } from "./agent-feed.js";
 import type { RunManager } from "./run-manager.js";
 
 export interface ServeOptions {
@@ -44,14 +45,17 @@ function inUse(port: number): Promise<boolean> {
 }
 
 export async function serveStudio(manager: RunManager, opts: ServeOptions): Promise<{ url: string; port: number; close: () => void }> {
-  const app = createApp(manager, { studioDir: opts.studioDir, fontDir: opts.fontDir, token: opts.token });
+  // The coding agent's session in this project, live (OpenCode's server, when it runs).
+  const agent = new AgentFeed(manager.projectRoot());
+  const app = createApp(manager, { studioDir: opts.studioDir, fontDir: opts.fontDir, token: opts.token, agent });
   const tries = Math.max(1, opts.portTries ?? 10);
   let lastError: unknown;
   for (let i = 0; i < tries; i++) {
     if (await inUse(opts.port + i)) continue;
     try {
       const { port, close } = await listen(app, opts.port + i);
-      return { url: `http://127.0.0.1:${port}/`, port, close };
+      agent.start();
+      return { url: `http://127.0.0.1:${port}/`, port, close: () => { agent.stop(); close(); } };
     } catch (err) {
       lastError = err;
       if ((err as NodeJS.ErrnoException).code !== "EADDRINUSE") throw err;

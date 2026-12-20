@@ -12,6 +12,8 @@ export interface RunState {
   designSystem: DesignSystemView | null;
   surfaces: SurfaceView[];
   phase: string;
+  /** Replays in the verify phase, as they go */
+  verify: { done: number; total: number; replaying: string[] } | null;
   logs: string[];
   modelCalls: number;
   providerEvents: number;
@@ -65,6 +67,7 @@ export const EMPTY: RunState = {
   designSystem: null,
   surfaces: [],
   phase: "launch",
+  verify: null,
   logs: [],
   modelCalls: 0,
   providerEvents: 0,
@@ -311,6 +314,8 @@ export function reduce(s: RunState, evt: Record<string, unknown>): RunState {
     }
     case "phase.changed":
       return { ...s, phase: String(evt.phase) };
+    case "verify.progress":
+      return { ...s, verify: { done: Number(evt.done) || 0, total: Number(evt.total) || 0, replaying: Array.isArray(evt.replaying) ? evt.replaying.map(String) : [] } };
     case "surface.discovered":
       return {
         ...s,

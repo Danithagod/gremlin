@@ -32,6 +32,13 @@ export interface PhaseChangedEvent extends BaseEvent {
   type: "phase.changed";
   phase: Phase;
 }
+/** Replays in the verify phase: how many are done, and which are running now */
+export interface VerifyProgressEvent extends BaseEvent {
+  type: "verify.progress";
+  done: number;
+  total: number;
+  replaying: string[];
+}
 export interface SurfaceDiscoveredEvent extends BaseEvent {
   type: "surface.discovered";
   surfaceId: string;
@@ -140,6 +147,7 @@ export type RunEvent =
   | RunCompletedEvent
   | RunStoppedEvent
   | PhaseChangedEvent
+  | VerifyProgressEvent
   | SurfaceDiscoveredEvent
   | StepStartedEvent
   | StepCompletedEvent

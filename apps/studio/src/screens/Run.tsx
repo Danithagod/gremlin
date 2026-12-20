@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, Loader2, XCircle } from "lucide-react";
@@ -11,11 +11,11 @@ import { FlightRecorder } from "@/components/FlightRecorder";
 import { FindingsPanel, tabOf, type PanelTab } from "@/components/FindingsPanel";
 import { Inspector } from "@/components/Inspector";
 import { Stage } from "@/components/Stage";
+import { AgentPanel } from "@/components/AgentPanel";
 import { GremlinMark } from "@/components/GremlinMark";
 import { Icon } from "@/components/icons";
 import type { FindingView, ReviewDraft, RunSummary, StepView } from "@/types";
 import { Button } from "@/components/ui/button";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 
 interface Props {
@@ -33,20 +33,22 @@ interface Props {
 type Panel = "review" | "map" | "degradation";
 
 const RECORDER_KEY = "gremlin-recorder";
-const NO_LINES: string[] = [];
 
-const SHORTCUTS: [string[], string][] = [
-  [["J", "K"], "next and previous finding"],
-  [["B"], "mark as a bug"],
-  [["C"], "clear: not a bug"],
-  [["D"], "duplicate"],
-  [["N"], "needs more info"],
-  [["1–4"], "severity"],
-  [["Space"], "flip before and after"],
-  [["←", "→"], "step back and forward"],
-  [["R"], "replay the finding"],
-  [["Esc"], "close the detail"],
-];
+/** What each phase is called in the header. */
+const PHASES: Record<string, string> = {
+  launch: "Starting",
+  agent: "Agent session",
+  explore: "Exploring",
+  plan: "Planning",
+  mission: "Testing the plan",
+  exercise: "Exercising",
+  chaos: "Chaos",
+  soak: "Soak",
+  design: "Design check",
+  triage: "Triaging findings",
+  verify: "Replaying findings",
+  report: "Writing the report",
+};
 
 const clock = (ms: number) => Math.floor(ms / 60000) + ":" + String(Math.floor(ms / 1000) % 60).padStart(2, "0");
 
@@ -108,16 +110,17 @@ function RunHeader({
   stopping: boolean;
   onStop: () => void;
 }) {
-  const { phase, elapsedMs, budgetMs } = useRunSelect(runId, (s) => ({ phase: s.phase, elapsedMs: s.elapsedMs, budgetMs: s.budgets?.timeMs }), shallow);
+  const { phase, elapsedMs, budgetMs, verify } = useRunSelect(runId, (s) => ({ phase: s.phase, elapsedMs: s.elapsedMs, budgetMs: s.budgets?.timeMs, verify: s.verify }), shallow);
   const [exporting, setExporting] = useState(false);
   const target = summary?.url ?? "";
   const elapsed = elapsedMs || (summary?.endedAt ? summary.endedAt - summary.startedAt : 0);
   const failed = runStatus === "failed";
   const tone = !finished ? "bg-primer/35 text-foreground dark:bg-primer/20" : failed ? "bg-destructive/15 text-destructive" : "bg-muted text-muted-foreground";
+  const named = PHASES[phase] ?? phase.charAt(0).toUpperCase() + phase.slice(1);
   const label = !finished
-    ? phase === "launch"
-      ? "Starting"
-      : phase.charAt(0).toUpperCase() + phase.slice(1)
+    ? phase === "verify" && verify?.total
+      ? `${named} · ${Math.min(verify.done + (verify.replaying.length ? 1 : 0), verify.total)} of ${verify.total}`
+      : named
     : failed
       ? "Run failed"
       : runStatus === "stopped"
@@ -209,8 +212,6 @@ function Activity({
   runId,
   selectedStep,
   finding,
-  showBefore,
-  onToggle,
   failed,
   finished,
   toolbar,
@@ -218,29 +219,23 @@ function Activity({
   runId: string;
   selectedStep: number;
   finding: FindingView | null;
-  showBefore: boolean;
-  onToggle: () => void;
   failed: boolean;
   finished: boolean;
   toolbar: ReactNode;
 }) {
   const step = useRunSelect(runId, (s) => (finding ? s.steps.find((x) => x.stepId === finding.stepIds[0]) ?? null : pickStep(s, selectedStep)));
-  const feed = useRunSelect(runId, (s) => (finding ? NO_LINES : s.logs));
   const url = useRunSelect(runId, (s) => {
     const at = (id?: string) => s.surfaces.find((x) => x.surfaceId === id)?.url ?? "";
-    return step ? at(showBefore ? step.surfaceId : step.afterSurfaceId) || at(step.surfaceId) : "";
+    return step ? at(step.afterSurfaceId) || at(step.surfaceId) : "";
   });
   return (
     <Stage
       runId={runId}
       step={step}
       finding={finding}
-      showBefore={showBefore}
-      onToggle={onToggle}
       emptyHint={failed ? "The run failed before it could capture a screen." : undefined}
       toolbar={toolbar}
       url={url}
-      feed={feed}
       live={!finished && selectedStep < 0 && !finding}
     />
   );
@@ -417,9 +412,16 @@ export function Run({ runId, active, summary, missing, headerSlot, onBack, onOpe
   const core = useRunSelect(runId, (s) => ({ finished: s.finished, status: s.status, error: s.error, findings: s.findings }), shallow);
   const [selectedStep, setSelectedStep] = useState(-1);
   const [selectedFinding, setSelectedFinding] = useState<string | null>(null);
-  const [showBefore, setShowBefore] = useState(false);
+  // The side panel: findings, or the coding agent's live session.
+  const [side, setSide] = useState<"findings" | "agent">("findings");
+  useEffect(() => {
+    const open = () => setSide("agent");
+    window.addEventListener("gremlin:agent", open);
+    return () => window.removeEventListener("gremlin:agent", open);
+  }, []);
+  const agentLines = useRunSelect(runId, (s) => s.logs.filter((l) => l.startsWith("Agent: ")), shallow);
   const [replays, setReplays] = useState<Record<string, string>>({});
-  const [visible, setVisible] = useState<FindingView[]>([]);
+  const [, setVisible] = useState<FindingView[]>([]);
   const [drafts, setDrafts] = useState<Record<string, ReviewDraft>>({});
   const [panel, setPanel] = useState<Panel>("review");
   const [stopping, setStopping] = useState(false);
@@ -501,7 +503,7 @@ export function Run({ runId, active, summary, missing, headerSlot, onBack, onOpe
     setPanel("review");
     setSelectedFinding(id);
     setDetail("finding");
-    setShowBefore(false);
+    setSide("findings");
     const f = findings.find((x) => x.id === id);
     if (f) setTab(tabOf(f));
     if (f?.stepIds[0]) {
@@ -515,7 +517,7 @@ export function Run({ runId, active, summary, missing, headerSlot, onBack, onOpe
     setSelectedStep(index);
     setSelectedFinding(null);
     setDetail("step");
-    setShowBefore(false);
+    setSide("findings");
     setPanel("review");
   };
 
@@ -528,26 +530,7 @@ export function Run({ runId, active, summary, missing, headerSlot, onBack, onOpe
   const follow = () => {
     setSelectedStep(-1);
     setSelectedFinding(null);
-    setShowBefore(false);
     if (detail === "finding") setDetail(null);
-  };
-
-  const stepBy = (delta: number) => {
-    const count = getRunState(runId).steps.length;
-    if (!count) return;
-    setSelectedStep((cur) => {
-      const base = cur < 0 ? count - 1 : cur;
-      return Math.max(0, Math.min(count - 1, base + delta));
-    });
-    setSelectedFinding(null);
-    setShowBefore(false);
-  };
-
-  const moveFinding = (delta: number) => {
-    if (!visible.length) return;
-    const idx = visible.findIndex((f) => f.id === selectedFinding);
-    const nextIdx = idx < 0 ? (delta > 0 ? 0 : visible.length - 1) : (idx + delta + visible.length) % visible.length;
-    selectFinding(visible[nextIdx].id);
   };
 
   const verdict = async (decision: string) => {
@@ -604,78 +587,17 @@ export function Run({ runId, active, summary, missing, headerSlot, onBack, onOpe
     }
   };
 
-  // Keyboard shortcuts. Ignore keys while typing in a field.
+  // Escape closes the detail, or goes back from the map or loops. No other keys.
   useEffect(() => {
     if (!active) return;
     const onKey = (e: KeyboardEvent) => {
-      const el = e.target as HTMLElement;
-      if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || el?.closest("input, textarea, select, [contenteditable], [role=combobox], [role=listbox]")) return;
-      if (e.key === " " && el?.closest("button,a") && el.matches(":focus-visible")) return;
-      if (panel !== "review") {
-        if (e.key === "Escape") setPanel("review");
-        return;
-      }
-      if (e.key === "Escape" && detail) {
-        closeDetail();
-        return;
-      }
-      if (finding && /^[1-4]$/.test(e.key)) {
-        const levels = ["critical", "high", "medium", "low"] as const;
-        const severityOverride = levels[Number(e.key) - 1];
-        editDraft({ severityOverride });
-        toast.info(`${finding.id} · ${severityOverride}. Stamp a verdict to save.`);
-        return;
-      }
-      switch (e.key) {
-        case "j":
-        case "J":
-          moveFinding(1);
-          break;
-        case "k":
-        case "K":
-          moveFinding(-1);
-          break;
-        case "ArrowLeft":
-          stepBy(-1);
-          e.preventDefault();
-          break;
-        case "ArrowRight":
-          stepBy(1);
-          e.preventDefault();
-          break;
-        case " ":
-          setShowBefore((v) => !v);
-          e.preventDefault();
-          break;
-        case "b":
-        case "B":
-          void verdict("bug");
-          break;
-        case "c":
-        case "C":
-          void verdict("not-a-bug");
-          break;
-        case "d":
-        case "D":
-          void verdict("duplicate");
-          break;
-        case "n":
-        case "N":
-          void verdict("needs-info");
-          break;
-        case "r":
-        case "R":
-          void replay();
-          break;
-        default:
-          break;
-      }
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      if (panel !== "review") setPanel("review");
+      else if (detail) closeDetail();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   });
-
-  const onToggleBefore = useCallback(() => setShowBefore((v) => !v), []);
 
   if (missing) {
     return (
@@ -705,29 +627,6 @@ export function Run({ runId, active, summary, missing, headerSlot, onBack, onOpe
       <button type="button" aria-pressed={recorderOn} onClick={() => setRecorderOn((v) => !v)} className={toolButton}>
         <Icon name="recorder" className="size-4" /> Recorder {recorderOn ? "on" : "off"}
       </button>
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <button type="button" aria-label="Keyboard shortcuts" className={toolButton}>
-            Shortcuts
-          </button>
-        </TooltipTrigger>
-        <TooltipContent side="bottom" align="end" className="max-w-[calc(100vw-24px)] p-3">
-          <dl className="grid grid-cols-[auto_1fr] items-center gap-x-3 gap-y-1.5 text-[12px]">
-            {SHORTCUTS.map(([keys, what]) => (
-              <div key={what} className="contents">
-                <dt className="flex gap-1">
-                  {keys.map((k) => (
-                    <kbd key={k} className="keycap">
-                      {k}
-                    </kbd>
-                  ))}
-                </dt>
-                <dd>{what}</dd>
-              </div>
-            ))}
-          </dl>
-        </TooltipContent>
-      </Tooltip>
     </div>
   );
 
@@ -791,8 +690,6 @@ export function Run({ runId, active, summary, missing, headerSlot, onBack, onOpe
               runId={runId}
               selectedStep={selectedStep}
               finding={finding}
-              showBefore={showBefore}
-              onToggle={onToggleBefore}
               failed={failed}
               finished={finished}
               toolbar={toolbar}
@@ -825,7 +722,20 @@ export function Run({ runId, active, summary, missing, headerSlot, onBack, onOpe
           )}
         </div>
 
-        <aside aria-label="Findings and report" className="board flex h-[540px] w-full shrink-0 flex-col p-2 sm:h-[620px] lg:h-auto lg:min-h-0 lg:w-[392px] lg:shrink xl:w-[420px]">
+        <aside aria-label="Findings and agent" className="board flex h-[540px] w-full shrink-0 flex-col p-2 sm:h-[620px] lg:h-auto lg:min-h-0 lg:w-[440px] lg:shrink xl:w-[500px] 2xl:w-[560px]">
+          <div role="tablist" aria-label="Side panel" className="segmented mb-2 grid shrink-0 grid-cols-2">
+            <button type="button" role="tab" aria-selected={side === "findings"} onClick={() => setSide("findings")} className="flex h-8 items-center justify-center gap-1.5 rounded-[10px] text-[13px] font-semibold outline-none focus-visible:ring-2 focus-visible:ring-ring">
+              <Icon name="bug" className="size-4" /> Findings
+              {findings.length > 0 && <span className="font-normal text-muted-foreground tabular-nums">{findings.length}</span>}
+            </button>
+            <button type="button" role="tab" aria-selected={side === "agent"} onClick={() => setSide("agent")} className="flex h-8 items-center justify-center gap-1.5 rounded-[10px] text-[13px] font-semibold outline-none focus-visible:ring-2 focus-visible:ring-ring">
+              <Icon name="eye" className="size-4" /> Agent
+            </button>
+          </div>
+          <div className={cn("flex min-h-0 flex-1 flex-col", side !== "agent" && "hidden")}>
+            <AgentPanel fallback={agentLines} />
+          </div>
+          <div className={cn("flex min-h-0 flex-1 flex-col", side !== "findings" && "hidden")}>
           <RunPanel
             runId={runId}
             summary={summary}
@@ -842,6 +752,7 @@ export function Run({ runId, active, summary, missing, headerSlot, onBack, onOpe
             detailTitle={finding ? `${finding.id} · ${finding.category}` : pinnedStep ? `Step ${selectedStep + 1}` : ""}
             onCloseDetail={closeDetail}
           />
+          </div>
         </aside>
       </div>
     </main>

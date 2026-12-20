@@ -8,9 +8,10 @@ import { serveStatic } from "@hono/node-server/serve-static";
 import { resolveBrainKind } from "@gremlin/brain";
 import { isRunId, parseTargetUrl } from "@gremlin/core";
 import { AppNotReadyError, BusyError, NoModelError, type RunManager } from "./run-manager.js";
+import type { AgentFeed, AgentUpdate } from "./agent-feed.js";
 import { AgentCommandError, APP_TIMEOUT_MS, answers, appStartHint, backendStartHint, checkBackend, checkReadiness, findDevServers, likeliestApp, type AgentCommand } from "@gremlin/engine";
 
-export function createApp(manager: RunManager, opts: { studioDir?: string; fontDir?: string; token?: string } = {}) {
+export function createApp(manager: RunManager, opts: { studioDir?: string; fontDir?: string; token?: string; agent?: AgentFeed } = {}) {
   const app = new Hono();
 
   // Local server, local names only: a Host that is not 127.0.0.1, localhost or [::1] (a
@@ -124,6 +125,37 @@ export function createApp(manager: RunManager, opts: { studioDir?: string; fontD
   // Where Gremlin is pointed (PRD §15.4), and every dev server the project declares with its
   // backends and whether each answers now: what must be running before a run. Only the
   // project's own local addresses are probed.
+  // The coding agent's session: what it is doing and thinking, as it happens (agent-feed.ts).
+  app.get("/api/agent", (c) => c.json(opts.agent?.snapshot() ?? { source: "none", connected: false, session: null, items: [] }));
+  app.get("/api/agent/events", (c) => {
+    const feed = opts.agent;
+    return streamSSE(c, async (stream) => {
+      let closed = false;
+      const queue: AgentUpdate[] = [{ type: "state", state: feed?.snapshot() ?? { source: "none", connected: false, session: null, items: [] } }];
+      let wake: (() => void) | null = null;
+      const unsubscribe = feed?.subscribe((u) => {
+        queue.push(u);
+        wake?.();
+      }) ?? (() => {});
+      stream.onAbort(() => {
+        closed = true;
+        unsubscribe();
+        wake?.();
+      });
+      let idle = 0;
+      while (!closed) {
+        while (queue.length && !closed) await stream.writeSSE({ event: "agent", data: JSON.stringify(queue.shift()) });
+        // Wait for the next update, or ping every 15 s so proxies keep the connection.
+        const got = await Promise.race([
+          new Promise<boolean>((r) => { wake = () => r(true); }),
+          stream.sleep(15_000).then(() => false),
+        ]);
+        wake = null;
+        if (!got && !closed && ++idle) await stream.writeSSE({ event: "ping", data: "" });
+      }
+    });
+  });
+
   app.get("/api/target", async (c) => {
     const found = findDevServers(manager.projectRoot());
     const likely = likeliestApp(found);

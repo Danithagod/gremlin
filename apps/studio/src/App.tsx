@@ -4,6 +4,7 @@ import { Toaster } from "@/components/ui/sonner";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { GremlinMark } from "@/components/GremlinMark";
 import { Icon } from "@/components/icons";
+import { AgentStatus } from "@/components/AgentPanel";
 import { api } from "./api";
 import { cn } from "./lib/utils";
 import { Launch } from "./screens/Launch";
@@ -103,6 +104,9 @@ export default function App() {
         >
           {view.kind === "launch" && <span className="hidden text-[14px] text-muted-foreground md:inline">exploratory tester for web apps</span>}
         </div>
+
+        {/* The coding agent: working, and for how long. Opens its panel. */}
+        <AgentStatus onOpen={() => window.dispatchEvent(new CustomEvent("gremlin:agent"))} />
 
         <Tooltip>
           <TooltipTrigger asChild>
