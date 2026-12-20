@@ -2519,3 +2519,23 @@ Left for later, recorded in the audit report: the rest of the leads (among them 
 `.gremlin/target.json` skipping the local-address check, report numbers interpolated raw, the
 design-reference and trim containment, Windows bare commands found in the project folder first)
 and the MCP tool annotations, which the audit did not reach.
+
+## 21 Dec 2026: the Studio opens on the agent's session while the agent works (asked for by Danish)
+
+Danish opened the Studio while his coding agent was already working in the project and got the
+start form ("Release a gremlin into your app"), with the agent's session tucked into the side
+panel, below the fold on a narrower window. That reads as if nothing is happening. The start
+screen now leads with what the agent is doing:
+
+- While an OpenCode session in this project is working, or went idle less than 10 minutes ago
+  (an agent that just asked the user something), the main area is the agent's session: its
+  prompt, reasoning, messages and tool calls, with its real working time, under "Your agent is
+  testing" (or "is waiting", "was stopped", from the session's real state). A live run shows
+  as a "Live in the browser" row. The form is behind "Start a run yourself"; "Back to the
+  agent" returns. The header's agent pill also returns to it.
+- The screen waits for the agent's state and the run list (or 1.5 s at most) before it draws,
+  so the form no longer flashes up first. Once drawn, a dropped connection does not blank it.
+- Following moved from the start screen into the app: opened while a run is live, the Studio
+  goes straight to that run; a run that starts later opens from the start screen, or from a
+  finished run the Studio was following (the agent's plan run ends, its session starts). It
+  never leaves a live run or the ledger, nor a run someone opened from the history themselves.

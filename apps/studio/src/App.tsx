@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Toaster } from "@/components/ui/sonner";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -31,6 +31,9 @@ function searchForView(view: View): string {
 
 export default function App() {
   const [view, setView] = useState<View>(() => viewFromLocation());
+  // Follow the agent: open each run it starts. Off once someone opens a run from the history,
+  // so a run they chose to read is not taken away from them.
+  const [follow, setFollow] = useState(() => viewFromLocation().kind === "launch");
   // The run and ledger screens render their navigation and actions into the top bar.
   const [headerSlot, setHeaderSlot] = useState<HTMLDivElement | null>(null);
   const [dark, setDark] = useState(() => {
@@ -78,6 +81,34 @@ export default function App() {
   const summary = summaryQuery.data ?? null;
   const summaryMissing = summaryQuery.isError;
 
+  // Every few seconds, so a run started from anywhere (the agent, the CLI) shows up.
+  const runsQuery = useQuery({ queryKey: ["runs"], queryFn: api.runs, refetchInterval: 4000 });
+  const seenRuns = useRef<Set<string> | null>(null);
+  useEffect(() => {
+    const runs = runsQuery.data;
+    if (!runs) return;
+    const live = runs.filter((r) => r.status === "running").sort((a, b) => b.startedAt - a.startedAt);
+    if (!seenRuns.current) {
+      seenRuns.current = new Set(runs.map((r) => r.runId));
+      // Opened while something is running: show it, rather than the start screen.
+      if (view.kind === "launch" && live[0]) {
+        setFollow(true);
+        setView({ kind: "run", runId: live[0].runId });
+      }
+      return;
+    }
+    const fresh = live.find((r) => !seenRuns.current!.has(r.runId));
+    for (const r of runs) seenRuns.current.add(r.runId);
+    if (!fresh) return;
+    // A new run opens from the start screen, or from a finished run the Studio was following
+    // (the agent's plan run ends, its session starts). Never over a live run or the ledger.
+    const current = view.kind === "run" ? runs.find((r) => r.runId === view.runId) : null;
+    if (view.kind === "launch" || (view.kind === "run" && follow && current?.status !== "running")) {
+      setFollow(true);
+      setView({ kind: "run", runId: fresh.runId });
+    }
+  }, [runsQuery.data, view, follow]);
+
   // One locked screen on large displays: the window never scrolls. Long content scrolls
   // inside its own panel. On smaller screens the shell stays fixed too; each view scrolls
   // inside its main area, and the top bar gives the view controls their own row.
@@ -85,7 +116,10 @@ export default function App() {
     <div className="flex h-svh flex-col gap-2 overflow-hidden p-2 sm:gap-3 sm:p-3">
       <header className="board z-30 flex min-h-[48px] shrink-0 flex-wrap items-center gap-x-2 gap-y-2 py-1.5 pr-2 pl-2.5 sm:min-h-[52px] sm:gap-x-3 sm:pl-3">
         <button
-          onClick={() => setView({ kind: "launch" })}
+          onClick={() => {
+            setFollow(true);
+            setView({ kind: "launch" });
+          }}
           className="gremlin-hover flex items-center gap-2 rounded-[10px] px-1 py-1 outline-none focus-visible:ring-2 focus-visible:ring-ring sm:gap-2.5"
           aria-label="Gremlin — back to launch"
         >
@@ -135,7 +169,19 @@ export default function App() {
         </Tooltip>
       </header>
 
-      {view.kind === "launch" && <Launch onStarted={(run) => setView({ kind: "run", runId: run.runId })} onOpenRun={(runId) => setView({ kind: "run", runId })} />}
+      {view.kind === "launch" && (
+        <Launch
+          ready={runsQuery.isSuccess || runsQuery.isError}
+          onStarted={(run) => {
+            setFollow(true);
+            setView({ kind: "run", runId: run.runId });
+          }}
+          onOpenRun={(runId, followed = false) => {
+            setFollow(followed);
+            setView({ kind: "run", runId });
+          }}
+        />
+      )}
       {view.kind !== "launch" && (
         // The run stays mounted under its ledger, so its selection, tab and scroll position
         // are still there on the way back.

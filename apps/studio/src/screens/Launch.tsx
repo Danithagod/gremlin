@@ -8,6 +8,7 @@ import { Input } from "@/components/ui/input";
 import { GremlinMark } from "@/components/GremlinMark";
 import { PlanCheck } from "@/components/PlanCheck";
 import { AgentPanel } from "@/components/AgentPanel";
+import { AgentHome } from "@/components/AgentHome";
 import { useAgent } from "@/useAgent";
 import { Icon } from "@/components/icons";
 import { cn } from "@/lib/utils";
@@ -117,7 +118,10 @@ const POINTED: Record<string, string> = {
   cli: "set by gremlin run",
 };
 
-export function Launch({ onStarted, onOpenRun }: { onStarted: (run: RunSummary) => void; onOpenRun: (runId: string) => void }) {
+/** An agent that stopped this recently is likely waiting on the user, not done: keep its session up. */
+const RECENT_IDLE_MS = 10 * 60_000;
+
+export function Launch({ ready, onStarted, onOpenRun }: { ready: boolean; onStarted: (run: RunSummary) => void; onOpenRun: (runId: string, followed?: boolean) => void }) {
   // The address comes from the project's target (chosen at start, or where the agent pointed
   // it), never a built-in default. It follows the target until someone types here.
   const [url, setUrl] = useState("");
@@ -150,29 +154,41 @@ export function Launch({ onStarted, onOpenRun }: { onStarted: (run: RunSummary) 
   const runsQuery = useQuery({ queryKey: ["runs"], queryFn: api.runs, refetchInterval: 4000 });
   const runs = runsQuery.data ?? [];
   const agent = useAgent();
-  const working = agent.session?.busySince != null;
+  const session = agent.connected ? agent.session : null;
+  const working = session?.busySince != null;
+  // While a coding agent works in this project, this screen shows what it is doing; the form
+  // is for starting a run yourself (decision, 21 Dec 2026). A session that went idle a few
+  // minutes ago is likely waiting on the user, so it stays. Once shown, the agent's session
+  // stays up for this visit until someone chooses to start a run themselves.
+  const recentlyIdle = session != null && !working && session.idleAt != null && Date.now() - session.idleAt < RECENT_IDLE_MS;
+  const [shownAgent, setShownAgent] = useState(false);
+  const [manual, setManual] = useState(false);
+  useEffect(() => {
+    if (working || recentlyIdle) setShownAgent(true);
+  }, [working, recentlyIdle]);
+  const agentHome = !manual && session != null && (working || recentlyIdle || shownAgent);
   const [side, setSide] = useState<"history" | "agent">("history");
-  // The agent at work: show its session; a click on the header pill does too.
+  // The header's agent pill: back to the agent's session.
   useEffect(() => {
-    if (working) setSide("agent");
-  }, [working]);
-  useEffect(() => {
-    const open = () => setSide("agent");
+    const open = () => {
+      if (session) setManual(false);
+      setSide("agent");
+    };
     window.addEventListener("gremlin:agent", open);
     return () => window.removeEventListener("gremlin:agent", open);
-  }, []);
-  // Follow the agent: a live run that starts while this screen is open opens by itself.
-  const seenRuns = useRef<Set<string> | null>(null);
+  }, [session]);
+  // Decide what to show only once the agent's state and the run list are in, so the start form
+  // never flashes up before the agent's session (or a live run the app opens instead).
+  // Settled once, it stays: a dropped connection later must not blank the screen.
+  const [settled, setSettled] = useState(false);
   useEffect(() => {
-    if (!runsQuery.isSuccess) return;
-    if (!seenRuns.current) {
-      seenRuns.current = new Set(runs.map((r) => r.runId));
-      return;
-    }
-    const fresh = runs.find((r) => r.status === "running" && !seenRuns.current!.has(r.runId));
-    for (const r of runs) seenRuns.current.add(r.runId);
-    if (fresh) onOpenRun(fresh.runId);
-  }, [runs, runsQuery.isSuccess, onOpenRun]);
+    if (agent.linked && ready) setSettled(true);
+  }, [agent.linked, ready]);
+  useEffect(() => {
+    const t = setTimeout(() => setSettled(true), 1500);
+    return () => clearTimeout(t);
+  }, []);
+  const live = runs.filter((r) => r.status === "running").sort((a, b) => b.startedAt - a.startedAt)[0] ?? null;
   const model = useQuery({ queryKey: ["status"], queryFn: api.status, staleTime: Infinity }).data ?? null;
   const modelOn = model != null && model.brain !== "off";
   const firstTime = runsQuery.isSuccess && runs.length === 0;
@@ -239,13 +255,34 @@ export function Launch({ onStarted, onOpenRun }: { onStarted: (run: RunSummary) 
   const chosen = MODES.filter((m) => modes.includes(m.id)).map((m) => m.label.toLowerCase());
   const presetInfo = PRESETS.find((p) => p.id === preset);
 
+  if (!settled) return <main className="flex min-h-0 flex-1" aria-busy="true" />;
+
+  const sideView = agentHome ? "history" : side;
   return (
     <main className="flex min-h-0 flex-1 flex-col overflow-y-auto lg:overflow-hidden">
       <div className="grid gap-2 sm:gap-3 lg:h-full lg:grid-cols-[minmax(0,1fr)_420px] xl:grid-cols-[minmax(0,1fr)_480px]">
-        {/* The one thing to do here: point it at an app and release it. */}
+        {agentHome ? (
+          <AgentHome
+            live={live}
+            onOpenRun={(runId) => onOpenRun(runId, true)}
+            onStartYourself={() => setManual(true)}
+            style={stagger(0)}
+          />
+        ) : (
+        /* The one thing to do here: point it at an app and release it. */
         <section className="board rise-in flex min-w-0 flex-col p-2 lg:overflow-y-auto" style={stagger(0)}>
           <div className="m-auto flex w-full max-w-[620px] flex-col gap-5 px-3.5 py-6 sm:gap-7 sm:px-6 sm:py-10">
             <div className="flex flex-col gap-2.5">
+              {manual && session && (
+                <button
+                  type="button"
+                  onClick={() => setManual(false)}
+                  className="-ml-1 inline-flex w-fit items-center gap-1.5 rounded-[8px] px-1 py-0.5 text-[13px] font-semibold text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  <span className={cn("size-[7px] rounded-full", working ? "blink-dot bg-success" : "bg-stone")} />
+                  Back to the agent
+                </button>
+              )}
               <h1 className="text-[26px] leading-[1.08] font-medium text-balance uppercase sm:text-[32px] lg:text-[36px]">Release a gremlin into your app</h1>
               <p className="text-[14px] leading-relaxed text-muted-foreground sm:text-[15px]">
                 It clicks through your app like a curious, slightly malicious user and brings back what broke, each problem replayed before you see
@@ -442,18 +479,19 @@ export function Launch({ onStarted, onOpenRun }: { onStarted: (run: RunSummary) 
             </form>
           </div>
         </section>
+        )}
 
-        {/* Side column: run history, or on first use, how it works. */}
-        <section aria-label={side === "agent" ? "Agent" : firstTime ? "How it works" : "Run history"} className="board rise-in flex min-w-0 flex-col p-2 lg:h-full lg:min-h-0" style={stagger(1)}>
-          <div role="tablist" aria-label="Side panel" className="segmented mb-2 grid shrink-0 grid-cols-2">
-            <button type="button" role="tab" aria-selected={side === "history"} onClick={() => setSide("history")} className="flex h-8 items-center justify-center gap-1.5 rounded-[10px] text-[13px] font-semibold outline-none focus-visible:ring-2 focus-visible:ring-ring">
+        {/* Side column: run history, or on first use, how it works; beside the form, the agent too. */}
+        <section aria-label={sideView === "agent" ? "Agent" : firstTime ? "How it works" : "Run history"} className="board rise-in flex min-w-0 flex-col p-2 lg:h-full lg:min-h-0" style={stagger(1)}>
+          <div role="tablist" aria-label="Side panel" className={cn("segmented mb-2 grid shrink-0 grid-cols-2", agentHome && "hidden")}>
+            <button type="button" role="tab" aria-selected={sideView === "history"} onClick={() => setSide("history")} className="flex h-8 items-center justify-center gap-1.5 rounded-[10px] text-[13px] font-semibold outline-none focus-visible:ring-2 focus-visible:ring-ring">
               {firstTime ? "How it works" : "Runs"}
             </button>
-            <button type="button" role="tab" aria-selected={side === "agent"} onClick={() => setSide("agent")} className="flex h-8 items-center justify-center gap-1.5 rounded-[10px] text-[13px] font-semibold outline-none focus-visible:ring-2 focus-visible:ring-ring">
+            <button type="button" role="tab" aria-selected={sideView === "agent"} onClick={() => setSide("agent")} className="flex h-8 items-center justify-center gap-1.5 rounded-[10px] text-[13px] font-semibold outline-none focus-visible:ring-2 focus-visible:ring-ring">
               <span className={cn("size-[7px] rounded-full", working ? "blink-dot bg-success" : "bg-stone/50")} /> Agent
             </button>
           </div>
-          {side === "agent" ? (
+          {sideView === "agent" ? (
             <div className="flex min-h-[320px] flex-1 flex-col lg:min-h-0">
               <AgentPanel />
             </div>
@@ -492,7 +530,8 @@ export function Launch({ onStarted, onOpenRun }: { onStarted: (run: RunSummary) 
                             onClick={() => {
                               setUrl(list[0]!.url);
                               setCheck({ state: "idle" });
-                              document.getElementById("url")?.focus();
+                              setManual(true);
+                              setTimeout(() => document.getElementById("url")?.focus(), 0);
                             }}
                           >
                             Test again
