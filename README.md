@@ -121,7 +121,10 @@ confirmed bugs and replay them." Gremlin's MCP instructions give the agent this 
    `gremlin_replay` re-runs the reproduction three times: `fixed` or not. In the Studio, **Fix
    with your agent** on a finding or design issue sends it to the agent's OpenCode session (with
    an optional note), opens the agent's panel to watch it work, and shows whether the replay
-   after the fix still reproduces it; **Fix again** tells the agent it did not hold.
+   after the fix still reproduces it; **Fix again** tells the agent it did not hold. **Settle**
+   accepts a fix; **Not yet** sends the agent a follow-up in your words. Opening a design issue
+   focuses the stage on its page with the measured elements in a glowing frame, and **Look again**
+   shoots that section of the app as it is now, beside what Gremlin measured.
 
 Instead of driving the browser itself, the agent can start a full automatic run with
 `gremlin_run` (coverage, scenarios, chaos, soak, the design pass, verification).

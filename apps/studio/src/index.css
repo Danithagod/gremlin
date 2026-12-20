@@ -390,6 +390,25 @@
   }
 }
 
+/* Focus on a design issue: a frame around each measured element. It pulses three times when
+   it appears, then holds; while the agent works on the fix it keeps pulsing. */
+@keyframes focus-glow {
+  0%, 100% { box-shadow: 0 0 0 2px var(--destructive), 0 0 0 5px color-mix(in oklab, var(--destructive) 28%, transparent), 0 0 22px 4px color-mix(in oklab, var(--destructive) 38%, transparent); }
+  50% { box-shadow: 0 0 0 2px var(--destructive), 0 0 0 9px color-mix(in oklab, var(--destructive) 16%, transparent), 0 0 34px 10px color-mix(in oklab, var(--destructive) 26%, transparent); }
+}
+.focus-glow {
+  border-radius: 6px;
+  pointer-events: none;
+  box-shadow: 0 0 0 2px var(--destructive), 0 0 0 5px color-mix(in oklab, var(--destructive) 28%, transparent), 0 0 22px 4px color-mix(in oklab, var(--destructive) 38%, transparent);
+  animation: focus-glow 1.4s ease-in-out 3;
+}
+.focus-glow-live {
+  animation-iteration-count: infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .focus-glow { animation: none; }
+}
+
 @keyframes blink-dot {
   0%,
   100% {

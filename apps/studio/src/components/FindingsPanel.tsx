@@ -74,9 +74,11 @@ interface Props {
   plan: PlanView | null;
   planResult: PlanResultView | null;
   designSystem: DesignSystemView | null;
+  /** The design issue open in the Design tab, for the stage to focus on (null when none) */
+  onFocusDesign?: (issue: DesignIssueView | null) => void;
 }
 
-export function FindingsPanel({ findings, selectedId, tab, onTab, onVisible, onSelect, detail, detailTitle, onCloseDetail, report, runId, design, plan, planResult, designSystem }: Props) {
+export function FindingsPanel({ findings, selectedId, tab, onTab, onVisible, onSelect, detail, detailTitle, onCloseDetail, report, runId, design, plan, planResult, designSystem, onFocusDesign }: Props) {
   const [severity, setSeverity] = useState("all");
   const counts = useMemo(() => {
     const c = { bugs: 0, review: 0, cleared: 0 };
@@ -159,7 +161,7 @@ export function FindingsPanel({ findings, selectedId, tab, onTab, onVisible, onS
       ) : tab === "plan" ? (
         <PlanPanel plan={plan} result={planResult} onFinding={onSelect} />
       ) : tab === "design" ? (
-        <DesignList runId={runId} issues={design} system={designSystem} />
+        <DesignList runId={runId} issues={design} system={designSystem} onFocus={onFocusDesign} />
       ) : (
         <>
           <div className="flex items-center gap-2 px-1 pt-2.5 pb-2 sm:pt-3">
@@ -238,13 +240,18 @@ const DESIGN_TAG: Record<DesignIssueView["severity"], string> = {
  * Design issues: each rests on measured facts the model cited, shown with the numbers and an
  * outlined crop. What the model saw with nothing measured behind it is listed apart, as opinion.
  */
-function DesignList({ runId, issues, system }: { runId: string; issues: DesignIssueView[]; system: DesignSystemView | null }) {
+function DesignList({ runId, issues, system, onFocus }: { runId: string; issues: DesignIssueView[]; system: DesignSystemView | null; onFocus?: (issue: DesignIssueView | null) => void }) {
   const measured = useMemo(
     () => issues.filter((i) => i.basis === "measured").sort((a, b) => (SEVERITY_ORDER[a.severity] ?? 9) - (SEVERITY_ORDER[b.severity] ?? 9)),
     [issues],
   );
   const opinions = issues.filter((i) => i.basis === "opinion");
   const [open, setOpen] = useState<string | null>(null);
+  const openIssue = open ? (measured.find((d) => d.id === open) ?? null) : null;
+  useEffect(() => {
+    onFocus?.(openIssue);
+  }, [onFocus, openIssue]);
+  useEffect(() => () => onFocus?.(null), [onFocus]);
   // The learned system on disk for this run, and whether the project already has an accepted one.
   const [onDisk, setOnDisk] = useState<{ has: boolean; accepted: boolean } | null>(null);
   const [acceptState, setAcceptState] = useState<{ busy: boolean; note: string | null; error: boolean; done: boolean }>({ busy: false, note: null, error: false, done: false });

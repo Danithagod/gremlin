@@ -110,6 +110,10 @@ export interface BudgetView {
 export interface FixRecordView {
   sentAt?: number;
   replay?: { at: number; attempts: number; reproduced: number };
+  /** When the person settled for the fix; null when they took that back */
+  settledAt?: number | null;
+  /** The latest Look again: a fresh shot of the measured section */
+  look?: { at: number; path: string; region: { x: number; y: number; width: number; height: number } };
 }
 
 export interface DesignIssueView {
@@ -123,7 +127,7 @@ export interface DesignIssueView {
   /** Every page the same measurements were taken on; `url` is the first */
   pages?: string[];
   viewports: string[];
-  facts: { id: string; kind: string; message: string; value: string; expected: string; basis: "tokens" | "page"; selector: string; sample: string; token?: string }[];
+  facts: { id: string; kind: string; message: string; value: string; expected: string; basis: "tokens" | "page"; selector: string; sample: string; token?: string; boxes?: { x: number; y: number; w: number; h: number }[] }[];
   /** The token pair (or token) all its measurements share: fix it once there */
   token?: string;
   crop: string | null;

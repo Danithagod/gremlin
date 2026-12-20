@@ -646,3 +646,65 @@ describe("the Fix button", () => {
     expect(((await (await fix({ kind: "finding", id: "GR-002" })).json()) as { prompt: string }).prompt).toContain("The last fix did not hold: the replay still reproduced it 3 of 3 times.");
   });
 });
+
+describe("following up, settling and looking again", () => {
+  function setup(appUrl = "http://127.0.0.1:3000/") {
+    const { tmp, baseDir, legit } = fixture();
+    const run = path.join(baseDir, "runs", legit);
+    fs.writeFileSync(path.join(run, "run.json"), JSON.stringify({ runId: legit, config: { url: appUrl }, totals: { steps: 1, surfaces: 1, signals: 0, findings: 0, modelCalls: 0, durationMs: 1 } }));
+    fs.writeFileSync(path.join(run, "findings.json"), JSON.stringify({ findings: [{
+      id: "GR-002", title: "Save does nothing", category: "functional", severity: "high", confidence: 0.9, status: "confirmed", expected: "e", actual: "a",
+      steps: [], stepIds: [], signalIds: [], detectors: [], evidence: [], repro: { scriptPath: "repro/GR-002.spec.ts", attempts: 3, reproduced: 3 }, dedupeKey: "k",
+    }] }));
+    const issue = (id: string, url: string) => ({
+      id, title: "Near-miss blue", severity: "medium", basis: "measured", why: "", fix: "", url, viewports: ["400x300"], crop: null, shot: "design/x-400x300.png",
+      facts: [{ id: "f1", kind: "color", message: "m", value: "", expected: "", basis: "page", selector: "#b", sample: "", boxes: [{ x: 20, y: 30, w: 100, h: 40 }], count: 1 }],
+    });
+    fs.writeFileSync(path.join(run, "design.json"), JSON.stringify({ issues: [issue("DS-001", appUrl), issue("DS-002", "http://elsewhere.example/")] }));
+    const sent: string[] = [];
+    const agent = { prompt: async (text: string) => (sent.push(text), { ok: true, sessionId: "ses_1" }) };
+    const app = createApp(new RunManager(baseDir), { token: TOKEN, fontDir: path.join(tmp, "no-such-fonts"), agent: agent as never });
+    const send = (route: string, body: unknown) =>
+      app.request(`http://127.0.0.1/api/runs/${legit}${route}`, { method: "POST", headers: { "content-type": "application/json", "x-gremlin-token": TOKEN }, body: JSON.stringify(body) });
+    return { send, sent, run };
+  }
+
+  it("sends a follow-up in the person's words, with what it is about and how to check", async () => {
+    const { send, sent } = setup();
+    expect((await send("/fix", { kind: "finding", id: "GR-002", followUp: true, note: "  " })).status).toBe(400);
+    const res = await send("/fix", { kind: "finding", id: "GR-002", followUp: true, note: "The button is fine now, but the toast still says Error." });
+    expect(res.status).toBe(200);
+    expect(sent[0]).toMatch(/^About Gremlin finding GR-002 from run .* \("Save does nothing"\), which you are fixing:\nThe button is fine now, but the toast still says Error\.\n\nWhen it is done, confirm it with gremlin_replay/);
+  });
+
+  it("settles for a fix, and takes that back", async () => {
+    const { send, run } = setup();
+    expect((await send("/fix/settle", { id: "GR-002" })).status).toBe(400);
+    expect((await send("/fix/settle", { id: "GR-002", settled: true })).status).toBe(200);
+    expect(typeof JSON.parse(fs.readFileSync(path.join(run, "fixes.json"), "utf8"))["GR-002"].settledAt).toBe("number");
+    await send("/fix/settle", { id: "GR-002", settled: false });
+    expect(JSON.parse(fs.readFileSync(path.join(run, "fixes.json"), "utf8"))["GR-002"].settledAt).toBeNull();
+  });
+
+  it("looks again only on the run's own app, and keeps the fresh shot of the section", async () => {
+    const page = http.createServer((_req, res) => {
+      res.setHeader("content-type", "text/html");
+      res.end('<body style="margin:0;background:#fff"><button id="b" style="position:absolute;left:20px;top:30px;width:100px;height:40px;background:#3b82f6">Save</button></body>');
+    });
+    await new Promise<void>((r) => page.listen(0, "127.0.0.1", r));
+    try {
+      const appUrl = `http://127.0.0.1:${(page.address() as { port: number }).port}/`;
+      const { send, run } = setup(appUrl);
+      expect((await send("/design/DS-002/look", {})).status).toBe(403);
+      expect((await send("/design/DS-404/look", {})).status).toBe(404);
+      const res = await send("/design/DS-001/look", {});
+      const body = (await res.json()) as { look: { path: string; region: { x: number; y: number; width: number; height: number } } };
+      expect(res.status, JSON.stringify(body)).toBe(200);
+      expect(body.look.region).toEqual({ x: 0, y: 0, width: 168, height: 118 });
+      const png = fs.readFileSync(path.join(run, body.look.path));
+      expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([168, 118]);
+    } finally {
+      page.close();
+    }
+  }, 60_000);
+});

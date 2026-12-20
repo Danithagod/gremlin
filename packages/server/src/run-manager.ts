@@ -15,7 +15,7 @@ import {
   loadPlan, answerQuestions, replan, reviewPlan, PLAN_FILE, type Plan, type PlanResult, type PlanReview,
   acceptSystem, acceptVariant, loadAccepted, DESIGN_SYSTEM_FILE, DESIGN_MD, type LearnedSystem,
 } from "@gremlin/engine";
-import { browserInstalled, createWebTarget, ensureBrowser, verifyRepro } from "@gremlin/target-web";
+import { browserInstalled, createWebTarget, ensureBrowser, lookAgain, regionOf, verifyRepro } from "@gremlin/target-web";
 
 export interface RunSummary {
   runId: string;
@@ -754,6 +754,41 @@ export class RunManager {
 
   recordFixSent(runId: string, id: string): void {
     this.noteFix(runId, id, { sentAt: Date.now() });
+  }
+
+  /** The person settles for a fix (accepts it), or takes that back. */
+  settleFix(runId: string, id: string, settled: boolean): FixRecord | null {
+    if (!isRunId(runId) || !fs.existsSync(path.join(this.runsDir(), runId))) return null;
+    this.noteFix(runId, id, { settledAt: settled ? Date.now() : null });
+    return this.fixes(runId)[id] ?? null;
+  }
+
+  /**
+   * "Look again" at a design issue (decisions, 21 Dec 2026): a fresh shot of the section it was
+   * measured in, from the page as it is now, kept in the run folder beside the original.
+   * Only the run's own origin; the run's saved session when it had one.
+   */
+  async lookAgainAt(runId: string, issueId: string): Promise<FixRecord["look"] | "no-issue" | "no-region" | "other-origin"> {
+    const issue = this.designIssues(runId).find((d) => d.id === issueId);
+    if (!issue) return "no-issue";
+    const folder = path.join(this.runsDir(), runId);
+    const config = readJson<{ config?: { url?: string; authFile?: string } }>(path.join(folder, "run.json"))?.config;
+    let origin: string;
+    try {
+      origin = new URL(config?.url ?? "").origin;
+      if (new URL(issue.url).origin !== origin) return "other-origin";
+    } catch {
+      return "other-origin";
+    }
+    const vp = /(\d+)x(\d+)\.png$/.exec(issue.shot ?? "") ?? /^(\d+)x(\d+)$/.exec(issue.viewports[0] ?? "");
+    const viewport = vp ? { width: Number(vp[1]), height: Number(vp[2]) } : { width: 1280, height: 800 };
+    const region = regionOf(issue.facts.map((f) => f.boxes ?? []), viewport.width);
+    if (!region) return "no-region";
+    const rel = path.join("design", "look", `${issueId}-${Date.now()}.png`);
+    const shot = await lookAgain({ url: issue.url, viewport, region, outFile: path.join(folder, rel), origin, storageState: config?.authFile });
+    const look = { at: Date.now(), path: rel.split(path.sep).join("/"), region: shot.region };
+    this.noteFix(runId, issueId, { look });
+    return look;
   }
 
   private noteFix(runId: string, id: string, patch: FixRecord): void {

@@ -6,7 +6,7 @@ import { Hono, type Context } from "hono";
 import { streamSSE } from "hono/streaming";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { resolveBrainKind } from "@gremlin/brain";
-import { designFixPrompt, findingFixPrompt, isRunId, parseTargetUrl } from "@gremlin/core";
+import { designFixPrompt, findingFixPrompt, followUpPrompt, isRunId, parseTargetUrl } from "@gremlin/core";
 import { AppNotReadyError, BusyError, NoModelError, type RunManager } from "./run-manager.js";
 import type { AgentFeed, AgentUpdate } from "./agent-feed.js";
 import { AgentCommandError, APP_TIMEOUT_MS, answers, appStartHint, backendStartHint, checkBackend, checkReadiness, findDevServers, likeliestApp, type AgentCommand } from "@gremlin/engine";
@@ -485,8 +485,16 @@ export function createApp(manager: RunManager, opts: { studioDir?: string; fontD
       return c.json({ error: 'Send {kind: "finding" | "design", id, note?, send?}.', code: "invalid-input" }, 400);
     }
     const note = body.note as string | undefined;
+    const followUp = body.followUp === true;
+    if (followUp && !note?.trim()) return c.json({ error: "A follow-up needs your words.", code: "invalid-input" }, 400);
     let prompt: string;
-    if (kind === "finding") {
+    if (followUp) {
+      const finding = kind === "finding" ? manager.findFinding(id, runId)?.finding : undefined;
+      const issue = kind === "design" ? manager.designIssues(runId).find((d) => d.id === id) : undefined;
+      const title = finding?.title ?? issue?.title;
+      if (title === undefined) return c.json({ error: `No such ${kind === "finding" ? "finding" : "design issue"} in that run.`, code: "not-found" }, 404);
+      prompt = followUpPrompt(runId, { kind, id, title, canReplay: Boolean(finding?.repro) }, note!);
+    } else if (kind === "finding") {
       const found = manager.findFinding(id, runId);
       if (!found) return c.json({ error: "No such finding in that run.", code: "not-found" }, 404);
       // "Fix again": only a replay after the last fix went out says the fix did not hold.
@@ -503,6 +511,33 @@ export function createApp(manager: RunManager, opts: { studioDir?: string; fontD
     if (!sent.ok) return c.json({ prompt, sent: false, error: sent.message, code: sent.code }, sent.code === "no-agent" ? 409 : 502);
     manager.recordFixSent(runId, id);
     return c.json({ prompt, sent: true, sessionId: sent.sessionId });
+  });
+  // Settle for a fix (accept it), or take that back.
+  app.post("/api/runs/:id/fix/settle", async (c) => {
+    const runId = runIdOf(c);
+    if (!runId) return noSuchRun(c);
+    const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    const id = typeof body.id === "string" && /^[A-Za-z0-9_-]{1,40}$/.test(body.id) ? body.id : null;
+    if (!id || typeof body.settled !== "boolean") return c.json({ error: "Send {id, settled: true | false}.", code: "invalid-input" }, 400);
+    const record = manager.settleFix(runId, id, body.settled);
+    return record ? c.json({ record }) : noSuchRun(c);
+  });
+  // "Look again": a fresh shot of the section a design issue was measured in, as the page is now.
+  app.post("/api/runs/:id/design/:issueId/look", async (c) => {
+    const runId = runIdOf(c);
+    const issueId = c.req.param("issueId");
+    if (!runId) return noSuchRun(c);
+    if (!/^[A-Za-z0-9_-]{1,40}$/.test(issueId)) return c.json({ error: "No such design issue in that run.", code: "not-found" }, 404);
+    try {
+      const look = await manager.lookAgainAt(runId, issueId);
+      if (look === "no-issue") return c.json({ error: "No such design issue in that run.", code: "not-found" }, 404);
+      if (look === "no-region") return c.json({ error: "Gremlin kept no position for this issue's elements.", code: "invalid-input" }, 400);
+      if (look === "other-origin") return c.json({ error: "That page is not on the run's app.", code: "not-allowed" }, 403);
+      return c.json({ look });
+    } catch (err) {
+      const message = err instanceof Error ? err.message.split("\n")[0] : String(err);
+      return c.json({ error: `Could not open the page: ${message}`, code: "app-not-ready" }, 502);
+    }
   });
 
   // Write the static report and say where it is (for the Studio's Export button and the MCP server).

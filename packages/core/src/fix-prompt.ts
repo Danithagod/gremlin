@@ -20,6 +20,10 @@ export interface FixRecord {
   sentAt?: number;
   /** The latest replay of its reproduction script, whoever ran it */
   replay?: ReplayResult;
+  /** When the person settled for the fix (accepted it); null when they took that back */
+  settledAt?: number | null;
+  /** The latest "Look again": a fresh shot of the measured section (run-relative path, page region in CSS px) */
+  look?: { at: number; path: string; region: { x: number; y: number; width: number; height: number } };
 }
 
 export interface FixOptions {
@@ -59,6 +63,18 @@ export function findingFixPrompt(runId: string, finding: Pick<Finding, "id" | "t
     ...noteBlock(opts.note),
   );
   return out.join("\n");
+}
+
+/** A follow-up the person sends while the agent works on a fix: their words, with what it is about and how to check. */
+export function followUpPrompt(runId: string, target: { kind: "finding" | "design"; id: string; title: string; canReplay: boolean }, note: string): string {
+  const what = target.kind === "finding" ? "finding" : "design issue";
+  const check =
+    target.kind === "finding" && target.canReplay
+      ? `When it is done, confirm it with gremlin_replay {runId: "${runId}", findingId: "${target.id}"}.`
+      : target.kind === "finding"
+        ? "When it is done, check it through Gremlin."
+        : "When it is done, check the page again through Gremlin (gremlin_open, gremlin_design, gremlin_finish).";
+  return [`About Gremlin ${what} ${target.id} from run ${runId} ("${line(target.title, 200)}"), which you are fixing:`, ...noteBlock(note).slice(2), "", check].join("\n");
 }
 
 export function designFixPrompt(runId: string, issue: Pick<DesignIssue, "id" | "title" | "url" | "facts" | "fix" | "token">, opts: FixOptions = {}): string {

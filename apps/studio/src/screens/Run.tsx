@@ -11,10 +11,11 @@ import { FlightRecorder } from "@/components/FlightRecorder";
 import { FindingsPanel, tabOf, type PanelTab } from "@/components/FindingsPanel";
 import { Inspector } from "@/components/Inspector";
 import { Stage } from "@/components/Stage";
+import { FocusStage } from "@/components/FocusStage";
 import { AgentPanel } from "@/components/AgentPanel";
 import { GremlinMark } from "@/components/GremlinMark";
 import { Icon } from "@/components/icons";
-import type { FindingView, ReviewDraft, RunSummary, StepView } from "@/types";
+import type { DesignIssueView, FindingView, ReviewDraft, RunSummary, StepView } from "@/types";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
@@ -217,6 +218,7 @@ function Activity({
   failed,
   finished,
   toolbar,
+  focus,
 }: {
   runId: string;
   selectedStep: number;
@@ -224,12 +226,15 @@ function Activity({
   failed: boolean;
   finished: boolean;
   toolbar: ReactNode;
+  /** A design issue open in the Design tab: the stage focuses on it */
+  focus: DesignIssueView | null;
 }) {
   const step = useRunSelect(runId, (s) => (finding ? s.steps.find((x) => x.stepId === finding.stepIds[0]) ?? null : pickStep(s, selectedStep)));
   const url = useRunSelect(runId, (s) => {
     const at = (id?: string) => s.surfaces.find((x) => x.surfaceId === id)?.url ?? "";
     return step ? at(step.afterSurfaceId) || at(step.surfaceId) : "";
   });
+  if (focus && !finding) return <FocusStage runId={runId} issue={focus} toolbar={toolbar} />;
   return (
     <Stage
       runId={runId}
@@ -414,6 +419,7 @@ export function Run({ runId, active, summary, missing, headerSlot, onBack, onOpe
   const core = useRunSelect(runId, (s) => ({ finished: s.finished, status: s.status, error: s.error, findings: s.findings }), shallow);
   const [selectedStep, setSelectedStep] = useState(-1);
   const [selectedFinding, setSelectedFinding] = useState<string | null>(null);
+  const [focusDesign, setFocusDesign] = useState<DesignIssueView | null>(null);
   // The side panel: findings, or the coding agent's live session.
   const [side, setSide] = useState<"findings" | "agent">("findings");
   useEffect(() => {
@@ -712,6 +718,7 @@ export function Run({ runId, active, summary, missing, headerSlot, onBack, onOpe
               failed={failed}
               finished={finished}
               toolbar={toolbar}
+              focus={focusDesign}
             />
           </section>
           {panel === "map" && (
@@ -770,6 +777,7 @@ export function Run({ runId, active, summary, missing, headerSlot, onBack, onOpe
             detail={inspector}
             detailTitle={finding ? `${finding.id} · ${finding.category}` : pinnedStep ? `Step ${selectedStep + 1}` : ""}
             onCloseDetail={closeDetail}
+            onFocusDesign={setFocusDesign}
           />
           </div>
         </aside>

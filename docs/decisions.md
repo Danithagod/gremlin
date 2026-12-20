@@ -2566,3 +2566,21 @@ files went, and a toast confirms.
   reproduces it shows "The fix did not hold" and **Fix again**, whose prompt tells the agent so;
   a replay that passes shows "Fixed". A replay before any fix is not a failed fix.
 - The model calls are the agent's own, in OpenCode; Gremlin makes none for this.
+
+## 21 Dec 2026: focus on a design issue, look again, follow up and settle (asked for by Danish)
+
+Not in the PRD; Danish asked for it right after the Fix button.
+
+- **Focus.** Opening a design issue in the Design tab turns the stage into that issue's page
+  (the screenshot Gremlin measured), scrolled so its elements sit in the middle, each in a
+  glowing frame drawn from the measured boxes. The frame pulses three times, then holds; it keeps
+  pulsing only while the agent works on the issue's fix (a session busy since the fix was sent),
+  with the agent's latest step and real working time beside it. `prefers-reduced-motion` stops
+  the pulse.
+- **Look again.** One fresh screenshot of that section of the app as it is now
+  (`@gremlin/target-web` look.ts: open the page at the measured viewport, let it settle, shoot the
+  region around the boxes; it clicks and types nothing, and only the run's origin loads). Kept in
+  the run folder; the stage shows Before (cut from the measured screenshot) beside Now.
+- **Follow up, settle.** After a fix goes out, **Settle** records that the person accepts it
+  (fixes.json `settledAt`, and it can be taken back); **Not yet** sends the agent a follow-up in
+  their words, with what it is about and how to check (gremlin_replay, or the page through Gremlin).
