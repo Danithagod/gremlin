@@ -1269,11 +1269,21 @@ depth, and round surfaces that nest inside each other (board, card, inset, contr
 rests on the one thing that matters: the app under test and what the gremlin is doing to it.
 One colour carries meaning: a muted clay means "bug".
 
-### 16.2 The two things on screen
+### 16.2 The things on screen
 
 - **Activity**, the largest area: the screen the gremlin is on, in a browser frame, with the
-  action it is taking pinned at the top and its last few lines of commentary in a corner.
+  action it is taking pinned at the top. Nothing else is drawn over the screen (20 Dec: the
+  agent's commentary moved to its own panel; the before/after switch is gone).
   "Follow agent" keeps it on the newest step; picking a step or finding pins it there.
+- **Side panel**, wider (440 to 560 px), with two tabs: **Findings** (the list, the detail, plan,
+  design and report) and **Agent**: the coding agent's session as it happens, from OpenCode's
+  event stream: the prompt, its thinking and messages as they are written, every tool call with
+  its input, status, time and result, and the Gremlin calls inside code-mode scripts with what
+  each did. History from before the Studio started comes first. Without OpenCode's server the tab
+  shows Gremlin's own activity lines. The launch screen has the same tab beside its run list, and
+  opens a run the agent starts.
+- **Header**: the run's phase in words, with replay progress while verifying ("Replaying findings
+  · 3 of 11"), and an agent pill, "Agent working · m:ss", taken from the session's real busy time.
 - **Flight recorder**, a bottom widget that can be turned off: the whole run on one time
   axis. Steps are ticks, latency is a trace (heap and DOM size too in soak), signals are clay
   marks, findings hang from the strip as tags. Dragging it scrubs the activity area and the
@@ -1362,17 +1372,8 @@ under the activity area.
 
 ### 16.9 Keyboard
 
-| Key | Action |
-|---|---|
-| `J` / `K` | Next and previous finding |
-| `B` | Confirm bug |
-| `C` | Clear |
-| `D` | Mark duplicate |
-| `N` | Needs info |
-| `Space` | Toggle before and after |
-| `←` / `→` | Step the recorder back and forward |
-| `1` to `4` | Set severity |
-| `R` | Replay the reproduction |
+Removed on 20 Dec 2026 at Danish's request, with the Shortcuts menu: every action has its
+button. `Esc` still closes a finding or step detail and leaves the map or loops view.
 
 ---
 
