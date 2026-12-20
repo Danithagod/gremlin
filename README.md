@@ -86,17 +86,18 @@ runs code-only, to measure what the model adds.
 
 ### With your coding agent
 
-Gremlin is not on npm yet: pack it from this repo and install the tarball into your app, so
-`npx gremlin-test` finds this local copy.
+Install it into your app from npm:
 
 ```bash
-bun run pack                                          # writes .pack/gremlin-test-0.1.0.tgz
 cd path/to/your-app
-npm i -D path/to/gremlin/.pack/gremlin-test-0.1.0.tgz
+npm i -D gremlin-test                                 # or: bun add -d gremlin-test
 npx playwright install chromium                       # once, if Chromium is not installed
 npx gremlin-test init                                 # adds Gremlin to OpenCode as an MCP server
 npx gremlin-test studio                               # optional: watch the agent in the Studio
 ```
+
+To try changes from this repo, pack it and install the tarball instead:
+`bun run pack` writes `.pack/gremlin-test-0.1.0.tgz`, then `npm i -D path/to/that.tgz`.
 
 Then ask the agent, for example: "Use gremlin to test http://localhost:5173/, then fix the
 confirmed bugs and replay them." Gremlin's MCP instructions give the agent this loop:
@@ -335,6 +336,9 @@ ship with the verdict stamp.
 - For apps you own. Only local addresses can be tested unless you list an origin in
   `GREMLIN_ALLOW_ORIGINS`. Actions that look destructive (delete, pay, sign out) are skipped
   unless you pass `--allow-destructive`.
+- A project's `.env` may hold the key, but not `GREMLIN_LLM_BASE_URL`, `GREMLIN_ALLOW_ORIGINS`
+  or `GREMLIN_LLM_OPENCODE_MODEL`: a cloned project must not choose where your key and
+  screenshots go. Set those in your own environment. Replays keep the run's origin limit.
 - The Studio is a local desktop tool with no user accounts: it binds to 127.0.0.1, checks the
   Host header, and every change needs the server's own token.
 - A model is required: OpenCode's background server or `GREMLIN_LLM_API_KEY`. Only

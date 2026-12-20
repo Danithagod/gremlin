@@ -90,13 +90,20 @@ const pkg = {
   version,
   description: "An exploratory tester for web apps: it explores your app in a real browser, finds bugs that reproduce, and works from your coding agent over MCP.",
   type: "module",
-  license: "UNLICENSED",
+  // The licence is the repository's own choice: the root package.json's "license" field and its
+  // LICENSE file. Without one the package says UNLICENSED, which npm accepts but grants no rights.
+  license: root.license ?? "UNLICENSED",
+  repository: { type: "git", url: "git+https://github.com/Danithagod/gremlin.git" },
+  homepage: "https://github.com/Danithagod/gremlin#readme",
+  bugs: { url: "https://github.com/Danithagod/gremlin/issues" },
+  keywords: ["testing", "exploratory-testing", "playwright", "mcp", "qa", "e2e", "accessibility", "coding-agent"],
   bin: { "gremlin-test": "dist/index.js", gremlin: "dist/index.js" },
-  files: ["dist", "lib", "studio", "README.md"],
+  files: ["dist", "lib", "studio", "README.md", ...(fs.existsSync(path.join(ROOT, "LICENSE")) ? ["LICENSE"] : [])],
   engines: { node: ">=22" },
   dependencies: Object.fromEntries(Object.entries(deps).sort(([a], [b]) => a.localeCompare(b))),
 };
 fs.writeFileSync(path.join(STAGE, "package.json"), JSON.stringify(pkg, null, 2));
+if (fs.existsSync(path.join(ROOT, "LICENSE"))) fs.copyFileSync(path.join(ROOT, "LICENSE"), path.join(STAGE, "LICENSE"));
 
 fs.writeFileSync(
   path.join(STAGE, "README.md"),
@@ -116,7 +123,8 @@ Gremlin needs a model: OpenCode's background server (\`opencode service start\`)
 model such as \`nexus-fireworks/auto\`, or a key in \`GREMLIN_LLM_API_KEY\` (the environment, or
 this project's \`.env\`). Runs are written to \`.gremlin/\`: add it to \`.gitignore\`.
 
-Only local addresses can be tested, unless you list an origin in \`GREMLIN_ALLOW_ORIGINS\`.
+Only local addresses can be tested, unless you list an origin in \`GREMLIN_ALLOW_ORIGINS\` in
+your own environment (a project's \`.env\` cannot set it, nor \`GREMLIN_LLM_BASE_URL\`).
 Gremlin is for apps you own.
 `,
 );
