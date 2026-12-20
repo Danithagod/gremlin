@@ -2368,3 +2368,21 @@ planned http://localhost:5173/, answered the plan's questions from the code, sta
 gave the Studio link. Tests cover the start commands (Voice-router's layout and an app at the
 root), the suggestion, the target route's new fields, the picture budget and one picture per
 design result.
+
+Found later in the same trial, and fixed (bugs in Gremlin, no change to the PRD):
+- A select inside its label (`<label><span>Amount</span><select>`) was named with every option's
+  text, so its locator missed it and the agent's choice of $10 silently stayed $25. The name is
+  now the label text before the select, and a select's name is matched as a prefix (the browser
+  adds the chosen option after it), in runs and in repro scripts.
+- A screen whose whole content is `role="status"` (Voice-router's payment-return page) had every
+  control hidden as if it were a toast. A status region with a page heading, or one that fills
+  much of the screen, is now the page.
+- That same region counted as a loading indicator that never goes away. A status region now
+  counts only when it is not `aria-busy="false"`, holds no heading, and shows a progress bar, a
+  spinner graphic, loading words or no text; the repro script runs the same count.
+- All 12 findings of a session that signed up first came back not reproduced: each replay signed
+  up again with the same email. On a sign-up screen, an email now gets a fresh tag per replay.
+
+Open, for Danish to decide: password fields are never filled (PRD §5, "Gremlin does not guess
+credentials"), so the autonomous run's scenarios behind sign-up stalled and the agent typed its
+password one key at a time with `press`.

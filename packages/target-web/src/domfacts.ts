@@ -135,7 +135,17 @@ const COLLECTOR = `
     if (el.tagName === "INPUT" && ["button","submit","reset"].includes(el.type)) return clean(el.value);
     const label = el.labels && el.labels[0];
     if (label) {
-      // For selects, the label's textContent would include every option; use the text node before the control.
+      // A select inside its label: the label's text would include every option, and the browser
+      // names the select by the text before it plus the selected option. Use the text before it,
+      // in text nodes or elements ("<label><span>Amount</span><select>"). Seen on Voice-router.
+      if (el.tagName === "SELECT" && label.contains(el)) {
+        let before = "";
+        for (const node of label.childNodes) {
+          if (node === el || (node.nodeType === 1 && node.contains(el))) break;
+          before += " " + (node.nodeType === 3 ? node.textContent : (node.innerText || node.textContent || ""));
+        }
+        if (before.trim()) return clean(before);
+      }
       const first = label.childNodes[0];
       return clean(first && first.nodeType === 3 ? first.textContent : (label.innerText || label.textContent));
     }
@@ -150,10 +160,17 @@ const COLLECTOR = `
   };
   // Toasts and status messages: a status/alert/log region, or a live region that floats as a
   // fixed overlay. A page whose whole main view is aria-live (a common SPA pattern) is not one.
+  // A status region that holds a page heading or fills much of the screen is the page itself
+  // (Voice-router's whole payment-return screen is role=status), not a toast.
+  const pageSized = (live) => {
+    if (live.querySelector("h1, h2, [role='heading'][aria-level='1'], [role='heading'][aria-level='2']")) return true;
+    const r = live.getBoundingClientRect();
+    return r.width >= innerWidth * 0.5 && r.height >= innerHeight * 0.4;
+  };
   const transientLive = (el) => {
     const live = el.closest("[aria-live]:not([aria-live='off']), [role='status'], [role='alert'], [role='log']");
     if (!live) return false;
-    if (live.matches("[role='status'], [role='alert'], [role='log']")) return true;
+    if (live.matches("[role='status'], [role='alert'], [role='log']")) return !pageSized(live);
     for (let n = el; n; n = n.parentElement) {
       if (getComputedStyle(n).position === "fixed") return true;
       if (n === live) break;

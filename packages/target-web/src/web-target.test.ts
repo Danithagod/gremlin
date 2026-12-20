@@ -413,3 +413,42 @@ it("finds a control by the name read off the page when CSS changed its case", as
     await browser.close();
   }
 }, 15_000);
+
+it("chooses an option in a select inside its label, whose text sits in a span (seen on Voice-router)", async () => {
+  const { resolveLocator } = await import("./locator.js");
+  const { collectDomFacts } = await import("./domfacts.js");
+  const { recipeFor } = await import("./actions.js");
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage();
+    await page.setContent(`<label><span>Select amount (USD)</span>
+      <select><option value="10">$10.00 credits</option><option value="25" selected>$25.00 credits</option><option value="50">$50.00 credits</option></select></label>`);
+    const facts = await collectDomFacts(page);
+    const i = facts.elements.findIndex((e) => e.tag === "select");
+    // The label's text only, not every option.
+    expect(facts.elements[i]!.name).toBe("Select amount (USD)");
+    const recipe = recipeFor(facts, i, facts.elements[i]!);
+    await resolveLocator(page, recipe).selectOption("10", { timeout: 3000 });
+    expect(await page.locator("select").inputValue()).toBe("10");
+    // Still found after the choice changed the browser's name for it.
+    expect(await resolveLocator(page, recipe).count()).toBe(1);
+  } finally {
+    await browser.close();
+  }
+}, 15_000);
+
+it("offers the controls of a screen whose whole content is a status region, but not a toast's", async () => {
+  const { collectDomFacts } = await import("./domfacts.js");
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage();
+    await page.setContent(`<div role="status"><p>Workspace billing</p><h1>Couldn't confirm payment.</h1><button>Retry</button></div>
+      <div role="status" style="position:fixed;bottom:8px;right:8px;width:200px"><span>Saved</span><button>Undo</button></div>`);
+    const facts = await collectDomFacts(page);
+    const byName = (n: string) => facts.elements.find((e) => e.name === n);
+    expect(byName("Retry")?.inLive).toBeFalsy();
+    expect(byName("Undo")?.inLive).toBe(true);
+  } finally {
+    await browser.close();
+  }
+}, 15_000);

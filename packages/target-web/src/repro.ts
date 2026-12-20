@@ -12,6 +12,7 @@ import type { Signal } from "@gremlin/core";
 import type { Action, FlagCheck, ReproScripts } from "@gremlin/core";
 import { SETTLE_INIT_SCRIPT, SETTLE_RULES } from "./settle.js";
 import { inspectLayout } from "./layout.js";
+import { readTransient } from "./motion.js";
 
 /**
  * The compiled property evaluator from packages/core (aria.js + spec.js), inlined into a
@@ -46,12 +47,20 @@ const STEP_HELPERS = `function locatorFor(page: import('@playwright/test').Page,
   if (recipe.strategy === 'role') {
     const name = String(recipe.name);
     // The whole name in any case (CSS can capitalise what the page reads), any digit run ("Cart 0").
-    const matcher = new RegExp('^' + name.replace(/[.*+?^\${}()|[\\]\\\\]/g, '\\\\$&').replace(/\\d+/g, '\\\\d+') + '$', 'i');
+    const matcher = new RegExp('^' + name.replace(/[.*+?^\${}()|[\\]\\\\]/g, '\\\\$&').replace(/\\d+/g, '\\\\d+') + (recipe.role === 'combobox' || recipe.role === 'listbox' ? '' : '$'), 'i');
     return page.getByRole(recipe.role as never, { name: matcher, exact: typeof matcher === 'string' }).nth(Number(recipe.index ?? 0));
   }
   if (recipe.strategy === 'testid') return page.locator('[data-testid="' + recipe.testId + '"]');
   if (recipe.strategy === 'label') return page.getByLabel(String(recipe.label)).nth(Number(recipe.index ?? 0));
   return page.locator(String(recipe.css));
+}
+
+// On a sign-up screen an email gets a fresh tag on every replay: the first attempt created the
+// account, so the same address would stop every later attempt at "already registered".
+async function replayValue(page: import('@playwright/test').Page, value: string): Promise<string> {
+  if (!/^[^@\\s]+@[^@\\s]+\\.[A-Za-z]{2,}$/.test(value)) return value;
+  const signup = await page.evaluate(() => /sign ?up|register|create (an |your )?account|join/i.test(location.pathname + ' ' + document.title + ' ' + (document.querySelector('h1, h2')?.textContent || ''))).catch(() => false);
+  return signup ? value.replace('@', '+r' + Date.now().toString(36) + Math.floor(Math.random() * 1e4) + '@') : value;
 }
 
 async function performStep(page: import('@playwright/test').Page, index: number, waitMs = 100) {
@@ -69,7 +78,7 @@ async function performStep(page: import('@playwright/test').Page, index: number,
   }
   else if (action.kind === 'fill') {
     const loc = locatorFor(page, payload.locator);
-    await loc.fill(String(payload.value ?? ''), { timeout: 5000 });
+    await loc.fill(await replayValue(page, String(payload.value ?? '')), { timeout: 5000 });
     if (payload.elementRole === 'spinbutton') await loc.blur({timeout:500});
   }
   else if (action.kind === 'select') await locatorFor(page, payload.locator).selectOption(String(payload.option!), { timeout: 10000 });
@@ -207,7 +216,8 @@ export function generateReproScript(args: {
       case "form.unescaped-reflection":
         return `  expect(await page.locator('[data-gremlin-marker]').count(), 'expected the typed markup to render as an element').toBeGreaterThan(0);`;
       case "nav.stuck-loading":
-        return `  expect(await page.locator('[role="status"], [aria-busy="true"], .spinner, .loading').count(), 'expected a loading indicator to stay on screen').toBeGreaterThan(0);`;
+        // The same count the run made (motion.ts), so a replay agrees with what was seen.
+        return `  expect((await page.evaluate(${readTransient.toString()})).indicators, 'expected a loading indicator to stay on screen').toBeGreaterThan(0);`;
       case "form.accepts-invalid": {
         // The same way of being invalid as in the run (empty, wrong format, ...), not just any.
         const reasons = [...new Set(((detail.fields ?? []) as { reason?: string }[]).map((f) => String(f.reason ?? "")).filter(Boolean))];
@@ -457,7 +467,7 @@ function locatorFor(page: import('@playwright/test').Page, recipe: Record<string
   if (recipe.strategy === 'role') {
     const name = String(recipe.name);
     // The whole name in any case (CSS can capitalise what the page reads), any digit run ("Cart 0").
-    const matcher = new RegExp('^' + name.replace(/[.*+?^\${}()|[\\]\\\\]/g, '\\\\$&').replace(/\\d+/g, '\\\\d+') + '$', 'i');
+    const matcher = new RegExp('^' + name.replace(/[.*+?^\${}()|[\\]\\\\]/g, '\\\\$&').replace(/\\d+/g, '\\\\d+') + (recipe.role === 'combobox' || recipe.role === 'listbox' ? '' : '$'), 'i');
     return page.getByRole(recipe.role as never, { name: matcher, exact: typeof matcher === 'string' }).nth(Number(recipe.index ?? 0));
   }
   if (recipe.strategy === 'testid') return page.locator('[data-testid="' + recipe.testId + '"]');

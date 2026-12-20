@@ -84,6 +84,52 @@ for (let attempt = 1; attempt <= attempts; attempt++) test('replay #' + attempt,
     }
   }, 120_000);
 
+  it("signs up with a fresh email on each replay, so the account the first attempt made does not stop the rest", async () => {
+    // Seen on Voice-router, 20 Dec: all 12 findings of a session behind a sign-up came back
+    // not reproduced, because every replay signed up again with the same address.
+    const taken = new Set<string>();
+    const server = http.createServer((req, res) => {
+      if (req.method === "POST") {
+        let body = "";
+        req.on("data", (c) => (body += c));
+        req.on("end", () => {
+          const email = new URLSearchParams(body).get("email") ?? "";
+          if (taken.has(email)) {
+            res.writeHead(409, { "content-type": "text/html" });
+            res.end('<!doctype html><html lang="en"><body><h1>Create account</h1><p>Already registered</p></body></html>');
+            return;
+          }
+          taken.add(email);
+          res.writeHead(200, { "content-type": "text/html" });
+          res.end('<!doctype html><html lang="en"><body style="background:#fff"><main><h1>Welcome</h1><p id="faint" style="color:#cccccc">Faint caption text</p></main></body></html>');
+        });
+        return;
+      }
+      res.writeHead(200, { "content-type": "text/html" });
+      res.end('<!doctype html><html lang="en"><body><main><h1>Create account</h1><form method="post" action="/signup"><label>Email <input id="email" name="email"></label><button id="go">Sign up</button></form></main></body></html>');
+    });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/signup`;
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gremlin-signup-"));
+    try {
+      const spec = path.join(dir, "repro.spec.ts");
+      fs.writeFileSync(spec, generateReproScript({
+        findingId: "GR-001", title: "Faint welcome caption", startUrl: url,
+        steps: [
+          { action: { id: "f", kind: "fill", label: 'Fill "Email" with ada@example.com', risk: "safe", payload: { locator: { strategy: "css", css: "#email" }, value: "ada@example.com" } } },
+          { action: { id: "c", kind: "click", label: 'Click "Sign up"', risk: "safe", payload: { locator: { strategy: "css", css: "#go" } } } },
+        ],
+        signal: { id: "s1", detector: "a11y.violation", category: "accessibility", weight: 0.3, message: "contrast", data: { id: "color-contrast", impact: "serious", target: ["#faint"] }, stepId: "st_2", at: 0 },
+        offendingStepIndex: 1,
+      }));
+      expect(await verifyRepro(spec, 3, Date.now() + 90_000)).toMatchObject({ attempts: 3, reproduced: 3 });
+      expect(taken.size).toBe(3);
+    } finally {
+      server.close();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }, 120_000);
+
   it("waits for the page as the run did, so a slow page is not taken for a broken Back", async () => {
     // A fixed 500 ms pause read the list page while it was still loading its items, and a Back
     // that works was "reproduced" as broken. The replay now waits for requests and the DOM.

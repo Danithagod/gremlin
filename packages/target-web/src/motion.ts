@@ -84,11 +84,18 @@ export class SelfChange {
  * Runs in Chromium; keep it self-contained.
  */
 export function readTransient(): { textLength: number; overflowX: boolean; indicators: number } {
+  // A status region is a loading indicator only when it looks like one: not aria-busy="false",
+  // no page heading inside, and a progress bar, a spinner graphic, loading words or no text.
+  // Voice-router's payment-return card is role=status with a heading: not loading (20 Dec).
   const candidates = Array.from(document.querySelectorAll('[role="status"], [aria-busy="true"], .spinner, .loading'));
   const indicators = candidates.filter((el) => {
     const r = el.getBoundingClientRect();
     const st = getComputedStyle(el);
-    return r.width > 0 && r.height > 0 && st.visibility !== "hidden" && st.display !== "none";
+    if (!(r.width > 0 && r.height > 0 && st.visibility !== "hidden" && st.display !== "none")) return false;
+    if (el.matches('[aria-busy="true"], .spinner, .loading')) return true;
+    if (el.getAttribute("aria-busy") === "false" || el.querySelector("h1, h2, [role='heading']")) return false;
+    const text = ((el as HTMLElement).innerText || el.textContent || "").replace(/\s+/g, " ").trim();
+    return !!el.querySelector('[role="progressbar"], .spinner, svg') || text.length === 0 || /load|wait|progress|fetch|sync|…|\.\.\./i.test(text);
   }).length;
   return {
     textLength: ((document.body && (document.body.innerText || document.body.textContent)) || "").replace(/\s+/g, " ").trim().length,

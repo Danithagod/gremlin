@@ -20,11 +20,19 @@ export function nameMatcher(name: string): RegExp {
   return new RegExp(`^${pattern}$`, "i");
 }
 
+/** Roles whose accessible name ends with the chosen option, which changes as it is chosen. */
+const NAMED_WITH_VALUE = new Set(["combobox", "listbox"]);
+
+/** For a select, the name as a prefix: the browser adds the selected option after its label. */
+export function prefixMatcher(name: string): RegExp {
+  return new RegExp(`^${escapeRegExp(name).replace(/\d+/g, "\\d+")}`, "i");
+}
+
 export function resolveLocator(page: Page, recipe: LocatorRecipe): Locator {
   switch (recipe.strategy) {
     case "role": {
       // Always pin the occurrence: names like "Contact" can appear in header and footer.
-      const name = nameMatcher(recipe.name);
+      const name = NAMED_WITH_VALUE.has(recipe.role) ? prefixMatcher(recipe.name) : nameMatcher(recipe.name);
       return page.getByRole(recipe.role as never, { name }).nth(recipe.index);
     }
     case "testid":
