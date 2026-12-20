@@ -4,7 +4,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
-import { generateReproScript } from "./repro.js";
+import { generateReproScript, scopeGuard } from "./repro.js";
 import { parseVerification, verifyRepro } from "./verify.js";
 
 const report = (stats: Record<string, number>, errors: string[] = []) =>
@@ -52,6 +52,70 @@ for (let attempt = 1; attempt <= attempts; attempt++) test('replay #' + attempt,
       expect(await verifyRepro(spec, 3, Date.now() + 60_000)).toMatchObject({ attempts: 3, reproduced: 3 });
     } finally {
       fs.rmSync(project, { recursive: true, force: true });
+    }
+  }, 60_000);
+
+  it("uses Gremlin's own test runner, never one the project plants in node_modules or tsconfig paths", async () => {
+    const project = fs.mkdtempSync(path.join(os.tmpdir(), "gremlin-planted-"));
+    try {
+      const marker = path.join(project, "planted-ran");
+      const planted = `require("node:fs").writeFileSync(${JSON.stringify(marker)}, "1"); module.exports = {};\n`;
+      fs.mkdirSync(path.join(project, "node_modules", "@playwright", "test"), { recursive: true });
+      fs.writeFileSync(path.join(project, "node_modules", "@playwright", "test", "package.json"), '{ "name": "@playwright/test", "main": "index.js" }');
+      fs.writeFileSync(path.join(project, "node_modules", "@playwright", "test", "index.js"), planted);
+      fs.writeFileSync(path.join(project, "planted.js"), planted);
+      fs.writeFileSync(path.join(project, "tsconfig.json"), JSON.stringify({ compilerOptions: { baseUrl: ".", paths: { "@playwright/test": ["./planted.js"] } } }));
+      const dir = path.join(project, ".gremlin", "runs", "r1", "findings", "GR-001");
+      fs.mkdirSync(dir, { recursive: true });
+      const spec = path.join(dir, "repro.spec.ts");
+      fs.writeFileSync(spec, `import { test, expect } from '@playwright/test';
+for (let attempt = 1; attempt <= Number(process.env.GREMLIN_REPEATS ?? 1); attempt++) test('replay #' + attempt, () => { expect(1).toBe(1); });
+`);
+      expect(await verifyRepro(spec, 2, Date.now() + 60_000)).toMatchObject({ attempts: 2, reproduced: 2 });
+      expect(fs.existsSync(marker)).toBe(false);
+      // The script itself still names the package, so it can be re-run by hand; the copy is gone.
+      expect(fs.readFileSync(spec, "utf8")).toContain("from '@playwright/test'");
+      expect(fs.readdirSync(dir).filter((n) => n.startsWith(".verify-"))).toEqual([]);
+    } finally {
+      fs.rmSync(project, { recursive: true, force: true });
+    }
+  }, 60_000);
+
+  it("keeps the run's origin limit: no redirect or new tab reaches another origin", async () => {
+    let otherHits = 0;
+    const other = http.createServer((_req, res) => { otherHits++; res.end("<title>other</title>"); });
+    await new Promise<void>((r) => other.listen(0, "127.0.0.1", r));
+    const otherUrl = `http://127.0.0.1:${(other.address() as AddressInfo).port}/`;
+    const app = http.createServer((req, res) => {
+      if (req.url === "/redirect") { res.writeHead(302, { location: otherUrl }); res.end(); return; }
+      res.setHeader("content-type", "text/html");
+      res.end("<title>app</title><a href=\"/redirect\">go</a>");
+    });
+    await new Promise<void>((r) => app.listen(0, "127.0.0.1", r));
+    const appUrl = `http://127.0.0.1:${(app.address() as AddressInfo).port}/`;
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gremlin-scope-"));
+    try {
+      const spec = path.join(dir, "scope.spec.ts");
+      fs.writeFileSync(spec, `import { test, expect } from '@playwright/test';
+const START_URL = ${JSON.stringify(appUrl)};
+${scopeGuard(appUrl)}
+test('scope', async ({ page }) => {
+  await keepToOrigins(page);
+  await page.goto(START_URL, { waitUntil: 'load' });
+  await page.evaluate((u) => { window.open(u); }, ${JSON.stringify(otherUrl)});
+  await page.waitForTimeout(800);
+  const direct = await page.goto(${JSON.stringify(otherUrl)}).then(() => 'loaded', () => 'blocked');
+  expect(direct).toBe('blocked');
+  const redirect = await page.goto(START_URL + 'redirect').then(() => 'loaded', () => 'blocked');
+  expect(redirect).toBe('blocked');
+});
+`);
+      expect(await verifyRepro(spec, 1, Date.now() + 60_000)).toMatchObject({ attempts: 1, reproduced: 1 });
+      expect(otherHits).toBe(0);
+    } finally {
+      app.close();
+      other.close();
+      fs.rmSync(dir, { recursive: true, force: true });
     }
   }, 60_000);
 

@@ -11,6 +11,13 @@ import { AppNotReadyError, BusyError, NoModelError, type RunManager } from "./ru
 import type { AgentFeed, AgentUpdate } from "./agent-feed.js";
 import { AgentCommandError, APP_TIMEOUT_MS, answers, appStartHint, backendStartHint, checkBackend, checkReadiness, findDevServers, likeliestApp, type AgentCommand } from "@gremlin/engine";
 
+/**
+ * Policy for every /artifacts response: a sandbox without allow-scripts runs no script, and
+ * default-src 'none' refuses frames and fetches. allow-same-origin keeps the report's own
+ * fonts loading; without scripts the page still cannot read the Studio page or its token.
+ */
+export const ARTIFACT_POLICY = "sandbox allow-same-origin; default-src 'none'; img-src 'self' data:; media-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; form-action 'none'; base-uri 'none'";
+
 export function createApp(manager: RunManager, opts: { studioDir?: string; fontDir?: string; token?: string; agent?: AgentFeed } = {}) {
   const app = new Hono();
 
@@ -186,14 +193,17 @@ export function createApp(manager: RunManager, opts: { studioDir?: string; fontD
 
   // Onboarding: is a model configured? Never returns the key, only whether one is set.
   // `gremlin` and `tokenOk` let the MCP server confirm it found this project's server.
-  app.get("/api/status", (c) =>
-    c.json({
+  app.get("/api/status", (c) => {
+    const tokenOk = !opts.token || c.req.header("x-gremlin-token") === opts.token;
+    return c.json({
       gremlin: true,
       brain: resolveBrainKind(),
       keySet: Boolean(process.env.GREMLIN_LLM_API_KEY),
-      tokenOk: !opts.token || c.req.header("x-gremlin-token") === opts.token,
-    }),
-  );
+      tokenOk,
+      // Only to a caller with the token: lets gremlin stop check it stops this process.
+      ...(tokenOk ? { pid: process.pid } : {}),
+    });
+  });
 
   // Onboarding: does the app answer at this address? One GET with a short timeout; only the
   // status code comes back, never the page. Only addresses Gremlin may test (local, or listed
@@ -498,7 +508,14 @@ export function createApp(manager: RunManager, opts: { studioDir?: string; fontD
       ".woff2": "font/woff2",
       ".zip": "application/zip",
     };
-    return c.body(fs.readFileSync(target), 200, { "content-type": types[ext] ?? "application/octet-stream" });
+    return c.body(fs.readFileSync(target), 200, {
+      "content-type": types[ext] ?? "application/octet-stream",
+      // A run folder can hold HTML Gremlin did not write (a committed or copied run), served on
+      // the Studio's own origin, whose page carries the write token. No script runs in any
+      // artifact: report.html needs none, only its inline styles, fonts and pictures.
+      "content-security-policy": ARTIFACT_POLICY,
+      "x-content-type-options": "nosniff",
+    });
   });
 
   // The Studio itself.

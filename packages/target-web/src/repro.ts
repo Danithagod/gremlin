@@ -158,6 +158,39 @@ export function scriptsFor(setup: { loginFile?: string; authFile?: string }): Re
   };
 }
 
+/**
+ * The run's origin limit, kept by every replay (security audit, 21 Dec 2026). The run blocks
+ * navigations to other origins in every tab and at every redirect hop, and turns off service
+ * workers and downloads; a replay types the same values, agent-typed passwords included, so it
+ * keeps the same limits. Code for the generated script.
+ */
+export function scopeGuard(startUrl: string): string {
+  return `// The run's origin limit: no navigation leaves these origins, in any tab or at any redirect.
+const ALLOWED_ORIGINS = ${JSON.stringify([new URL(startUrl).origin])};
+test.use({ serviceWorkers: 'block', acceptDownloads: false });
+
+async function keepToOrigins(page: import('@playwright/test').Page) {
+  const context = page.context();
+  await context.route('**/*', (route) => {
+    const request = route.request();
+    if (request.isNavigationRequest() && !ALLOWED_ORIGINS.includes(new URL(request.url()).origin)) return route.abort('blockedbyclient');
+    return route.continue();
+  });
+  // Routes see only the first hop of a redirect chain; the browser's own interception sees each one.
+  const guard = async (p: import('@playwright/test').Page) => {
+    const cdp = await context.newCDPSession(p);
+    cdp.on('Fetch.requestPaused', ({ requestId, request }) => {
+      const allowed = ALLOWED_ORIGINS.includes(new URL(request.url).origin);
+      void cdp.send(allowed ? 'Fetch.continueRequest' : 'Fetch.failRequest', allowed ? { requestId } : { requestId, errorReason: 'BlockedByClient' }).catch(() => {});
+    });
+    await cdp.send('Fetch.enable', { patterns: [{ resourceType: 'Document' }] });
+  };
+  await guard(page);
+  context.on('page', (p) => { void guard(p).catch(() => {}); });
+}
+`;
+}
+
 export function generateReproScript(args: {
   findingId: string;
   title: string;
@@ -286,6 +319,7 @@ import { test, expect } from '@playwright/test';
 test.use({ reducedMotion: 'reduce' });
 
 const START_URL = ${JSON.stringify(startUrl)};
+${scopeGuard(startUrl)}
 
 // The recorded actions, in order.
 const actions = ${JSON.stringify(steps.map((s) => ({ kind: s.action.kind, payload: s.action.payload })), null, 2)} as {
@@ -300,6 +334,7 @@ async function snapshotState(page: import('@playwright/test').Page) {
 
 for (let attempt = 1; attempt <= Number(process.env.GREMLIN_REPEATS || 1); attempt++)
 test(${JSON.stringify(findingId + " " + title)} + ' #' + attempt, async ({ page }) => {
+  await keepToOrigins(page);
   await page.context().grantPermissions(['clipboard-read', 'clipboard-write']).catch(() => {});
   await page.addInitScript({content: ${JSON.stringify(SETTLE_INIT_SCRIPT)}});
   await page.goto(START_URL, { waitUntil: 'load' });
@@ -373,6 +408,7 @@ import { test, expect } from '@playwright/test';
 test.use({ reducedMotion: 'reduce' });
 
 const START_URL = ${JSON.stringify(startUrl)};
+${scopeGuard(startUrl)}
 
 // The property that was false, as Gremlin checked it.
 const PROPERTY = ${JSON.stringify(data.property ?? null, null, 2)};
@@ -402,6 +438,7 @@ ${bundledEvaluator()}
 
 for (let attempt = 1; attempt <= Number(process.env.GREMLIN_REPEATS || 1); attempt++)
 test(${JSON.stringify(findingId + " " + title)} + ' #' + attempt, async ({ page }) => {
+  await keepToOrigins(page);
   await page.context().grantPermissions(['clipboard-read', 'clipboard-write']).catch(() => {});
   await page.addInitScript({content: ${JSON.stringify(SETTLE_INIT_SCRIPT)}});
   await page.goto(START_URL, { waitUntil: 'load' });
@@ -464,6 +501,7 @@ import { test, expect } from '@playwright/test';
 test.use({ reducedMotion: 'reduce' });
 
 const START_URL = ${JSON.stringify(startUrl)};
+${scopeGuard(startUrl)}
 const path = ${JSON.stringify(pathActions, null, 2)} as { kind: string; payload: Record<string, unknown> }[];
 const loop = ${JSON.stringify(loopActions, null, 2)} as { kind: string; payload: Record<string, unknown> }[];
 
@@ -508,6 +546,7 @@ async function readMetric(page: import('@playwright/test').Page, client: { send:
 
 for (let attempt = 1; attempt <= Number(process.env.GREMLIN_REPEATS || 1); attempt++)
 test(${JSON.stringify(findingId + " " + title)} + ' #' + attempt, async ({ page }) => {
+  await keepToOrigins(page);
   test.setTimeout(240000);
   await page.goto(START_URL, { waitUntil: 'load' });
   for (const action of path) await act(page, action);

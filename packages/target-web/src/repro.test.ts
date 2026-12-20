@@ -64,3 +64,15 @@ it("signs in before replaying when the run signed in, the same way it did", () =
   expect(auth).toMatch(/test\.use\(\{ storageState: "[^"]*auth\.json" \}\);/);
   expect(auth).not.toContain("login module");
 });
+
+it("keeps the run's origin limit in every replay it writes", () => {
+  const s = script(signal("control.dead", "dead"));
+  expect(s).toContain('const ALLOWED_ORIGINS = ["http://localhost:1"];');
+  expect(s).toContain("test.use({ serviceWorkers: 'block', acceptDownloads: false });");
+  expect(s.indexOf("await keepToOrigins(page);")).toBeLessThan(s.indexOf("await page.goto(START_URL"));
+  const soak = webScripts.generateSoakRepro({
+    findingId: "GR-009", title: "Grows", startUrl: "http://localhost:2/x", pathActions: [], loopActions: [], repetitions: 3, metric: "nodes", grewPercent: 50,
+  });
+  expect(soak).toContain('const ALLOWED_ORIGINS = ["http://localhost:2"];');
+  expect(soak.indexOf("await keepToOrigins(page);")).toBeLessThan(soak.indexOf("await page.goto(START_URL"));
+});

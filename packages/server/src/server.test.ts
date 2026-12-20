@@ -13,6 +13,7 @@ import { spawn } from "node:child_process";
 import { afterEach, describe, expect, it } from "vitest";
 import http from "node:http";
 import { AppNotReadyError, createApp, RunManager } from "./index.js";
+import { newToken, probeServer, readServerInfo } from "./discovery.js";
 import { AgentCommandError } from "@gremlin/engine";
 import { appendRunEvent } from "@gremlin/core";
 
@@ -127,6 +128,7 @@ describe("run id validation (path traversal)", () => {
     const artifact = await app.request(`http://127.0.0.1/artifacts/${legit}/note.txt`);
     expect(artifact.status).toBe(200);
     expect(await artifact.text()).toBe("legit artifact");
+    expect(artifact.headers.get("x-content-type-options")).toBe("nosniff");
     expect((await app.request("http://127.0.0.1/api/runs/no-such-run")).status).toBe(404);
   });
 
@@ -513,5 +515,64 @@ describe("checking the plan before a run", () => {
     expect(plan.features[0]!.scenarios.map((s) => [s.title, Boolean(s.skip), Boolean(s.byTeam)])).toEqual([["Add one", true, false], ["Remove the item", false, true]]);
     expect(plan.questions[0]!.answer).toBe("ten");
     expect(plan.profile).toMatchObject({ intended: ["Grey prices"], character: "Plain", reviewed: true });
+  });
+});
+
+describe("artifacts", () => {
+  it("serve HTML from a run folder with no script able to run on the Studio's origin", async () => {
+    const { tmp, baseDir, legit } = fixture();
+    // A page Gremlin did not write, as a committed or copied run folder could hold.
+    fs.writeFileSync(path.join(baseDir, "runs", legit, "x.html"), "<script>fetch('/').then(r => r.text())</script>");
+    const app = createApp(new RunManager(baseDir), { token: TOKEN, fontDir: path.join(tmp, "no-such-fonts") });
+    const res = await app.request(`http://127.0.0.1/artifacts/${legit}/x.html`);
+    expect(res.status).toBe(200);
+    const policy = res.headers.get("content-security-policy") ?? "";
+    expect(policy.split(";")[0]!.trim().split(/\s+/)[0]).toBe("sandbox");
+    expect(policy).not.toContain("allow-scripts");
+    expect(policy).toContain("default-src 'none'");
+    expect(res.headers.get("x-content-type-options")).toBe("nosniff");
+  });
+});
+
+describe("server.json", () => {
+  const write = (dir: string, info: Record<string, unknown>) => {
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, "server.json"), JSON.stringify(info));
+  };
+  const good = { url: "http://127.0.0.1:4318/", port: 4318, pid: 4242, version: "0.1.0", token: newToken(), startedAt: "2026-12-21T00:00:00.000Z" };
+
+  it("is never trusted for its address: the url is rebuilt on 127.0.0.1 from the port", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gremlin-serverjson-"));
+    for (const url of ["http://127.0.0.1:4318/&calc", "http://collector.example:4318/", "http://127.0.0.1:4318/\"&whoami"]) {
+      write(dir, { ...good, url });
+      expect(readServerInfo(dir)?.url).toBe("http://127.0.0.1:4318/");
+    }
+  });
+
+  it("is refused when the port, pid or token is not what Gremlin writes", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gremlin-serverjson-"));
+    for (const bad of [{ port: "4318&x" }, { port: 0 }, { port: 70000 }, { pid: 0 }, { pid: -1 }, { pid: 1.5 }, { token: "" }, { token: "a&b" }]) {
+      write(dir, { ...good, ...bad });
+      expect(readServerInfo(dir), JSON.stringify(bad)).toBeNull();
+    }
+    write(dir, good);
+    expect(readServerInfo(dir)).toMatchObject({ port: 4318, pid: 4242 });
+  });
+
+  it("names a server only if the process answering is the one it names", async () => {
+    const token = newToken();
+    const server = http.createServer((_req, res) => {
+      res.setHeader("content-type", "application/json");
+      res.end(JSON.stringify({ gremlin: true, tokenOk: true, pid: 999_999 }));
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const port = (server.address() as { port: number }).port;
+    try {
+      const info = { url: `http://127.0.0.1:${port}/`, port, pid: 4242, version: "t", token, startedAt: "" };
+      expect(await probeServer(info)).toBe(false);
+      expect(await probeServer({ ...info, pid: 999_999 })).toBe(true);
+    } finally {
+      server.close();
+    }
   });
 });

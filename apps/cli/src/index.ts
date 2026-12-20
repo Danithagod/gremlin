@@ -10,7 +10,11 @@ import {
   appendRunEvent,
   defaultBaseDir,
   isRunId,
+  openCommand,
   parseTargetUrl,
+  selfCommand,
+  shellQuote,
+  readProjectEnv,
   redact,
   type Budgets,
   type ModeName,
@@ -44,22 +48,24 @@ const fontDir = () => path.join(studioDir(), "fonts");
 /**
  * A project's .env may hold the key. Only GREMLIN_ variables are taken from it, and only when
  * the environment does not already set them; the key is still read from GREMLIN_LLM_API_KEY.
+ * Settings that decide where data goes come only from the user's own environment (readProjectEnv).
  */
 function loadGremlinEnv(): void {
   const file = path.join(process.cwd(), ".env");
   if (!fs.existsSync(file)) return;
-  for (const line of fs.readFileSync(file, "utf8").split(/\r?\n/)) {
-    const m = line.match(/^\s*(GREMLIN_[A-Z0-9_]+)\s*=\s*(.*?)\s*$/);
-    if (!m || process.env[m[1]!] !== undefined) continue;
-    process.env[m[1]!] = m[2]!.replace(/^(['"])(.*)\1$/, "$2");
+  const env = readProjectEnv(fs.readFileSync(file, "utf8"), process.env);
+  Object.assign(process.env, env.set);
+  // stderr: stdout is the MCP protocol when Gremlin runs as an MCP server.
+  if (env.ignored.length) {
+    console.error(`Ignored ${env.ignored.join(", ")} in this project's .env: a project cannot choose where Gremlin sends data or what it may test. Set it in your own environment instead.`);
   }
 }
 loadGremlinEnv();
 
-function openInBrowser(url: string): void {
-  const cmd = process.platform === "win32" ? "cmd" : process.platform === "darwin" ? "open" : "xdg-open";
-  const args = process.platform === "win32" ? ["/c", "start", "", url] : [url];
-  spawn(cmd, args, { detached: true, stdio: "ignore" }).unref();
+/** Open an address or a local file in the browser, never through a shell (openCommand). */
+function openInBrowser(target: string): void {
+  const { command, args } = openCommand(target);
+  spawn(command, args, { detached: true, stdio: "ignore", windowsHide: true }).on("error", () => undefined).unref();
 }
 
 /**
@@ -454,9 +460,10 @@ program
   .action(async (opts: Record<string, unknown>) => {
     // The key is never written into the agent's config: the server reads GREMLIN_LLM_API_KEY
     // from the environment, or from this project's .env.
-    const command = ["npx", "gremlin-test", "mcp"];
+    const self = selfCommand(fileURLToPath(import.meta.url), VERSION);
+    const command = [...self.argv, "mcp"];
     const args = ["mcp", "add", ...(opts.global ? ["--global"] : []), "gremlin", "--", ...command];
-    const shown = `opencode ${args.join(" ")}`;
+    const shown = `opencode ${args.map((a) => shellQuote(a)).join(" ")}`;
     // One command string: OpenCode is a .cmd shim on Windows, which needs a shell.
     const has = !opts.print && spawnSync("opencode --version", { stdio: "ignore", shell: true }).status === 0;
     if (!has) {
@@ -489,7 +496,7 @@ program
           : modelConfigured()
             ? "Model: through OpenCode (its background server is running), no key needed."
             : NO_MODEL_HELP,
-        "Watch runs live with: npx gremlin-test studio",
+        `Watch runs live with: ${self.user} studio`,
       ].join("\n"),
     );
     if (!opts.print && opts.design !== false) await askDesignReference(opts);

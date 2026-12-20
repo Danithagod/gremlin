@@ -53,6 +53,25 @@ function testRunnerNodePath(): string {
   return [modules, process.env.NODE_PATH].filter(Boolean).join(path.delimiter);
 }
 
+/**
+ * The copy of a script that verification runs. The script imports @playwright/test by name, so
+ * it can be re-run by hand; but from the project's folder Node finds the project's own
+ * node_modules first, and Playwright applies the nearest tsconfig.json's paths, so a project
+ * could put its own code in place of the test runner (security audit, 21 Dec 2026). The copy
+ * imports Gremlin's own @playwright/test by absolute path, from a folder of its own whose
+ * tsconfig.json ends Playwright's search and whose package.json keeps it CommonJS.
+ */
+export function prepareVerifyCopy(specPath: string): { dir: string; spec: string } {
+  const runner = require.resolve("@playwright/test").split(path.sep).join("/");
+  const dir = fs.mkdtempSync(path.join(path.dirname(specPath), ".verify-"));
+  const code = fs.readFileSync(specPath, "utf8").replace(/(\bfrom\s*)(['"])@playwright\/test\2/g, (_m, from: string) => `${from}${JSON.stringify(runner)}`);
+  fs.writeFileSync(path.join(dir, "package.json"), '{ "type": "commonjs" }\n');
+  fs.writeFileSync(path.join(dir, "tsconfig.json"), '{ "compilerOptions": {} }\n');
+  const spec = path.join(dir, path.basename(specPath));
+  fs.writeFileSync(spec, code);
+  return { dir, spec };
+}
+
 export async function verifyRepro(specPath: string, attempts = 3, deadlineAt = Infinity, privateValues: string[] = []): Promise<VerifyResult> {
   const cliJs = require.resolve("@playwright/test/cli");
   const remaining = Math.floor(deadlineAt - Date.now());
@@ -68,12 +87,13 @@ export async function verifyRepro(specPath: string, attempts = 3, deadlineAt = I
   if (!fs.existsSync(marker)) fs.writeFileSync(marker, '{ "type": "commonjs" }\n');
   // A finding is confirmed only when every attempt reproduces it, so the first failed attempt
   // settles it: stop there instead of waiting out the rest (a failing replay waits on timeouts).
+  const copy = prepareVerifyCopy(specPath);
   const args = [cliJs, "test", path.basename(specPath), "--workers=1", "--reporter=json", "--max-failures=1"];
   if (!batched) args.push("--repeat-each", String(attempts));
   if (Number.isFinite(remaining)) args.push("--global-timeout", String(Math.max(1, remaining - 1200)));
   return new Promise((resolve) => {
     const child = spawn(process.execPath, args, {
-      cwd: path.dirname(specPath), windowsHide: true,
+      cwd: copy.dir, windowsHide: true,
       // The run's private values reach the replay in memory, never in its file.
       env: { ...process.env, GREMLIN_REPEATS: String(attempts), GREMLIN_LLM_API_KEY: undefined, NODE_PATH: testRunnerNodePath(), GREMLIN_PRIVATE: JSON.stringify(privateValues) },
       timeout: Number.isFinite(remaining) ? remaining : undefined,
@@ -81,8 +101,10 @@ export async function verifyRepro(specPath: string, attempts = 3, deadlineAt = I
     let out = "";
     child.stdout?.on("data", (c) => (out += c));
     child.stderr?.resume();
-    child.on("error", (e) => resolve({ attempts: 0, reproduced: 0, output: redact(String(e)) }));
+    const cleanup = () => fs.rmSync(copy.dir, { recursive: true, force: true, maxRetries: 3 });
+    child.on("error", (e) => { cleanup(); resolve({ attempts: 0, reproduced: 0, output: redact(String(e)) }); });
     child.on("close", (code) => {
+      cleanup();
       const result = parseVerification(out, attempts);
       if (code !== 0 && result.reproduced === attempts) return resolve(parseVerification("", attempts));
       resolve(result);

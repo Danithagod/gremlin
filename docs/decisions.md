@@ -2478,3 +2478,44 @@ the agent trace from covering the screen; a wider side panel with an agent panel
 - MCP instructions rewritten as six stages (set up, plan with a coverage list of screens, test every
   screen through Gremlin at desktop and phone width, flag with checks, confirm with verdicts, report
   with each finding's source "seen through Gremlin" or "from reading the code" and coverage).
+
+## 21 Dec 2026: security fixes from the deep audit (asked for by Danish)
+
+A source-only audit (no OS sandbox on this machine, so nothing ran during it) left 23 leads that
+need validation and confirmed none. Danish ruled out other accounts on the same machine as
+attackers. The six with the largest effect for a user who points Gremlin at a cloned project are
+fixed here, each with a regression test. The theme they share: files a project can commit were
+treated as if the user wrote them.
+
+- A project's `.env` may still hold the key and other settings, but not `GREMLIN_LLM_BASE_URL`,
+  `GREMLIN_ALLOW_ORIGINS`, `GREMLIN_LLM_OPENCODE_MODEL` or `GREMLIN_PRIVATE`: with the base URL, a
+  committed `.env` could send the user's own key to a host of its choosing. Those come only from
+  the user's environment; the CLI says on stderr which ones it ignored (core/project-env.ts).
+- `/artifacts` answers carry `Content-Security-Policy: sandbox allow-same-origin; default-src
+  'none'; ...` and `nosniff`. HTML in a run folder (a committed or copied run) was served live on
+  the Studio's origin, whose page holds the write token. No script runs there now; report.html has
+  none, and keeps its fonts and pictures.
+- `.gremlin/server.json` is checked before use: port and pid must be plain numbers, and the
+  address is rebuilt as `http://127.0.0.1:<port>/`; the stored url is ignored. `/api/status`
+  names its pid to a caller with the token, and a server whose pid differs from the file's is not
+  this project's (gremlin stop kills that pid). Browsers open through
+  `rundll32 url.dll,FileProtocolHandler` on Windows instead of `cmd /c start`, which parsed `&`
+  in a stored url or a project folder's name as a command separator.
+- `gremlin init` registers the absolute command of a global install or a checkout, and
+  `npx -y gremlin-test@<version>` for a project install or npx's cache; arguments are quoted for
+  the shell OpenCode's shim needs. `npx gremlin-test` named a package nobody had published, so
+  anyone who registered the name would have run as the user. The replay command the MCP tool
+  suggests pins the version too.
+- Replay scripts keep the run's origin limit: navigations to other origins are blocked in every
+  tab and at every redirect hop, and service workers and downloads are off, as in the run. A replay
+  types agent-typed passwords too, so it must not follow a page somewhere the run refused to go.
+- Verification runs a copy of the script that imports Gremlin's own `@playwright/test` by
+  absolute path, from a folder whose tsconfig.json ends Playwright's search. Run from the project,
+  the project's `node_modules/@playwright/test` and its tsconfig `paths` both took precedence over
+  NODE_PATH; both were shown to run planted code before the fix. The script on disk keeps the
+  package name, so it can still be re-run by hand.
+
+Left for later, recorded in the audit report: the rest of the leads (among them committed
+`.gremlin/target.json` skipping the local-address check, report numbers interpolated raw, the
+design-reference and trim containment, Windows bare commands found in the project folder first)
+and the MCP tool annotations, which the audit did not reach.
