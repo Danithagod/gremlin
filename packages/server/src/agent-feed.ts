@@ -229,6 +229,11 @@ export class AgentFeed {
         if (!this.current || known.busySince != null || this.sessions.get(this.current)?.busySince == null) this.current = s.id;
       }
       this.markSession();
+      // Its history so far, also when it is idle and no event will come.
+      if (this.current) {
+        if (!this.firstLive.has(this.current)) this.firstLive.set(this.current, Date.now());
+        void this.backfill(this.current);
+      }
     } catch {
       // The stream still works without the list.
     }
@@ -285,13 +290,19 @@ export class AgentFeed {
     if (!service || this.backfilled.has(id)) return;
     this.backfilled.add(id);
     try {
-      const res = await fetch(`${service.url}/api/session/${encodeURIComponent(id)}/message?location[directory]=${encodeURIComponent(this.rawDir)}`, {
-        headers: { authorization: auth(service) },
-        signal: AbortSignal.timeout(8000),
-      });
-      if (!res.ok) return;
-      const body = (await res.json()) as OcMessage[] | { data?: OcMessage[] };
-      const list = (Array.isArray(body) ? body : body.data ?? []).filter((m) => m && typeof m.time?.created === "number");
+      // The list is paged: the opening messages (the prompt) and the newest ones, as many as the panel keeps.
+      const page = async (query: string) => {
+        const res = await fetch(`${service.url}/api/session/${encodeURIComponent(id)}/message?${query}&location[directory]=${encodeURIComponent(this.rawDir)}`, {
+          headers: { authorization: auth(service) },
+          signal: AbortSignal.timeout(8000),
+        });
+        if (!res.ok) return [];
+        const body = (await res.json()) as OcMessage[] | { data?: OcMessage[] };
+        return Array.isArray(body) ? body : body.data ?? [];
+      };
+      const [first, newest] = await Promise.all([page("order=asc&limit=2"), page("order=desc&limit=200")]);
+      const byId = new Map([...first, ...newest].filter((m) => m?.id && typeof m.time?.created === "number").map((m) => [m.id, m] as const));
+      const list = [...byId.values()];
       const before = this.firstLive.get(id) ?? Date.now();
       const old: AgentItem[] = [];
       for (const m of [...list].sort((a, b) => a.time!.created! - b.time!.created!)) {
