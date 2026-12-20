@@ -579,6 +579,7 @@ export function Run({ runId, active, summary, missing, headerSlot, onBack, onOpe
     try {
       const result = await api.replay(runId, finding.id);
       setReplayState(`Reproduced ${result.reproduced} of ${result.attempts}`);
+      void queryClient.invalidateQueries({ queryKey: ["fixes", runId] });
       toast.info(`${finding.id}: reproduced ${result.reproduced} of ${result.attempts}`);
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);

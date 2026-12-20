@@ -5,7 +5,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import type { DesignIssue, DesignReference, Finding, RunConfig, RunState, Verdict } from "@gremlin/core";
+import type { DesignIssue, DesignReference, Finding, FixRecord, RunConfig, RunState, Verdict } from "@gremlin/core";
 import { RunStore, appendRunEvent, defaultBaseDir, isFinalRunState, isRunId, privateValues, readRunEventsFrom, redactDeep, startedAtOfRunId } from "@gremlin/core";
 import { createBrain, modelConfigured, NO_MODEL_HELP, type ModelAdapter } from "@gremlin/brain";
 import {
@@ -738,7 +738,34 @@ export class RunManager {
     if (!found?.finding.repro) return null;
     const spec = path.join(this.runsDir(), found.runId, found.finding.repro.scriptPath);
     if (!fs.existsSync(spec)) return null;
-    return verifyRepro(spec, 3, Infinity, privateValues(found.runId));
+    const result = await verifyRepro(spec, 3, Infinity, privateValues(found.runId));
+    this.noteFix(found.runId, found.finding.id, { replay: { at: Date.now(), attempts: result.attempts, reproduced: result.reproduced } });
+    return result;
+  }
+
+  /**
+   * Each fix the Studio sent to the agent, and each finding's latest replay (decisions, 21 Dec
+   * 2026): a replay after a fix that still reproduces it is what the Studio's "Fix again" answers.
+   */
+  fixes(runId: string): Record<string, FixRecord> {
+    if (!isRunId(runId)) return {};
+    return readJson<Record<string, FixRecord>>(path.join(this.runsDir(), runId, "fixes.json")) ?? {};
+  }
+
+  recordFixSent(runId: string, id: string): void {
+    this.noteFix(runId, id, { sentAt: Date.now() });
+  }
+
+  private noteFix(runId: string, id: string, patch: FixRecord): void {
+    const folder = path.join(this.runsDir(), runId);
+    if (!isRunId(runId) || !fs.existsSync(folder)) return;
+    const all = this.fixes(runId);
+    all[id] = { ...all[id], ...patch };
+    try {
+      fs.writeFileSync(path.join(folder, "fixes.json"), JSON.stringify(all, null, 2) + "\n");
+    } catch {
+      // The fix still went out; only the Studio's note of it is lost.
+    }
   }
 
   writeReport(runId: string, fontDir: string): string | null {

@@ -2539,3 +2539,30 @@ screen now leads with what the agent is doing:
   goes straight to that run; a run that starts later opens from the start screen, or from a
   finished run the Studio was following (the agent's plan run ends, its session starts). It
   never leaves a live run or the ledger, nor a run someone opened from the history themselves.
+
+## 21 Dec 2026: a Fix button in the Studio hands findings to the agent (asked for by Danish)
+
+Not in the PRD. Danish asked for it: Gremlin finds the bugs, and the same screen should start
+fixing them, so the loop closes where the evidence is (and shows how fast the agent fixes on
+Nexus/Fireworks). Also fixed: "Accept as the design system" worked (it wrote
+gremlin.design.json and DESIGN.md) but said so only in small grey text, so it looked like it
+did nothing. The button now reads "Accepted" in the success colour, the note says where the
+files went, and a toast confirms.
+
+- Each finding (unless cleared or a duplicate) and each measured design issue has **Fix with
+  your agent**, with an optional note. The server builds a short prompt (`@gremlin/core`
+  fix-prompt.ts): the finding's id and title, then "read it with gremlin_finding, make the
+  smallest change, confirm with gremlin_replay, tell me what you changed". A design issue's
+  prompt carries its measurements, Gremlin's suggestion and the shared token, and asks for the
+  project's own tokens and a re-check with gremlin_design. The note goes last, as the person's.
+  Everything passes through `redact()`; the note is cut at 2000 characters.
+- The server queues the prompt into the folder's current OpenCode session (`POST
+  /api/session/{id}/prompt`, delivery `queue`: it waits for the agent's current work, never cuts
+  into a turn). Verified against OpenCode 2.6 with a throwaway session (inbox only, then
+  deleted). The route needs the server's token, like every write.
+- Without a session (another agent, or none), the same prompt is copied to the clipboard.
+- Each replay of a finding (the agent's gremlin_replay or the Studio's Replay button) is kept
+  in the run folder's fixes.json with when its fix was sent. A replay after the fix that still
+  reproduces it shows "The fix did not hold" and **Fix again**, whose prompt tells the agent so;
+  a replay that passes shows "Fixed". A replay before any fix is not a failed fix.
+- The model calls are the agent's own, in OpenCode; Gremlin makes none for this.

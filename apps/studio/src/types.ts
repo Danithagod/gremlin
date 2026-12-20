@@ -106,6 +106,12 @@ export interface BudgetView {
 }
 
 /** A design issue (design.json, "design.issue" events). */
+/** A fix sent from the Studio, and the finding's latest replay (server: fixes.json in the run folder). */
+export interface FixRecordView {
+  sentAt?: number;
+  replay?: { at: number; attempts: number; reproduced: number };
+}
+
 export interface DesignIssueView {
   id: string;
   title: string;

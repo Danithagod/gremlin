@@ -51,3 +51,54 @@ describe("AgentFeed (the coding agent's session in the Studio)", () => {
     expect(gremlinCalls("const a = await tools.gremlin.gremlin_open({}); tools[\"gremlin\"].gremlin_design({})")).toEqual(["gremlin_open", "gremlin_design"]);
   });
 });
+
+describe("AgentFeed.prompt (the Studio's Fix button)", () => {
+  it("queues the message into this folder's session on OpenCode's server, with its password", async () => {
+    const fs = await import("node:fs");
+    const http = await import("node:http");
+    const state = fs.mkdtempSync(path.join(os.tmpdir(), "oc-state-"));
+    const got: { url: string; auth: string; body: string }[] = [];
+    const server = http.createServer((req, res) => {
+      const url = req.url ?? "";
+      if (req.method === "GET" && url.startsWith("/api/session?")) {
+        res.setHeader("content-type", "application/json");
+        return res.end(JSON.stringify({ data: [{ id: "ses_1", title: "t", location: { directory: dir }, time: { created: at(0), idle: at(1) } }] }));
+      }
+      if (req.method === "GET" && url.startsWith("/api/event")) {
+        res.writeHead(200, { "content-type": "text/event-stream" });
+        return res.write(": open\n\n");
+      }
+      if (req.method === "POST" && url.startsWith("/api/session/ses_1/prompt")) {
+        let body = "";
+        req.on("data", (c) => (body += c));
+        return req.on("end", () => {
+          got.push({ url, auth: String(req.headers.authorization), body });
+          res.setHeader("content-type", "application/json");
+          res.end(JSON.stringify({ data: { id: "msg_1" } }));
+        });
+      }
+      res.setHeader("content-type", "application/json");
+      res.end(JSON.stringify({ data: [] }));
+    });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    const port = (server.address() as { port: number }).port;
+    fs.mkdirSync(path.join(state, "opencode"));
+    fs.writeFileSync(path.join(state, "opencode", "service.json"), JSON.stringify({ url: `http://127.0.0.1:${port}`, password: "pw", pid: process.pid }));
+    const feed = new AgentFeed(dir, { XDG_STATE_HOME: state });
+    try {
+      expect(await feed.prompt("too early")).toMatchObject({ ok: false, code: "no-agent" });
+      feed.start();
+      for (let i = 0; i < 50 && !(feed.snapshot().connected && feed.snapshot().session); i++) await new Promise((r) => setTimeout(r, 40));
+      expect(await feed.prompt("Fix Gremlin finding GR-002")).toEqual({ ok: true, sessionId: "ses_1" });
+      expect(got).toHaveLength(1);
+      expect(got[0]!.auth).toBe("Basic " + Buffer.from("opencode:pw").toString("base64"));
+      expect(JSON.parse(got[0]!.body)).toEqual({ text: "Fix Gremlin finding GR-002", delivery: "queue" });
+      expect(decodeURIComponent(got[0]!.url)).toContain(`location[directory]=${dir}`);
+    } finally {
+      feed.stop();
+      server.closeAllConnections();
+      server.close();
+      fs.rmSync(state, { recursive: true, force: true });
+    }
+  });
+});

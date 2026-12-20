@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Accessibility, Activity, CheckCircle2, CircleSlash, FileCode2, FileWarning, Gauge, HelpCircle, Image as ImageIcon, ImageOff, LayoutGrid, ListChecks, Repeat, RotateCw, ScrollText, SquareStack, TriangleAlert, Unplug, Waypoints, type LucideIcon } from "lucide-react";
+import { Accessibility, Activity, CheckCircle2, CircleSlash, FileCode2, FileWarning, Gauge, HelpCircle, Image as ImageIcon, ImageOff, LayoutGrid, ListChecks, Repeat, RotateCw, ScrollText, SquareStack, TriangleAlert, Unplug, Waypoints, Wrench, type LucideIcon } from "lucide-react";
 import { artifactUrl } from "@/api";
 import type { ReviewDraft, FindingView, SignalView, StepView } from "@/types";
 import { Badge } from "@/components/ui/badge";
@@ -8,6 +8,7 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { Separator } from "@/components/ui/separator";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { GremlinMark } from "@/components/GremlinMark";
+import { FixWithAgent } from "@/components/FixWithAgent";
 import { severityClass, signalFamily, signalName, statusLabel } from "@/lib/findings";
 import { cn } from "@/lib/utils";
 
@@ -174,6 +175,15 @@ export function Inspector({ runId, draft, onEdit, step, finding, signals, logs, 
                 </dd>
               </div>
             </dl>
+
+            {decided !== "not-a-bug" && decided !== "duplicate" && (
+              <div>
+                <div className="annotation mb-2 flex items-center gap-1.5">
+                  <Wrench className="size-3.5" /> fix it
+                </div>
+                <FixWithAgent key={`${runId}:${finding.id}`} runId={runId} kind="finding" id={finding.id} canReplay={Boolean(finding.repro)} />
+              </div>
+            )}
 
             <div>
               <div className="annotation mb-2 flex items-center gap-1.5">

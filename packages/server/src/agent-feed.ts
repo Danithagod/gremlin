@@ -165,6 +165,29 @@ export class AgentFeed {
     return () => this.listeners.delete(fn);
   }
 
+  /**
+   * Hands a message to the agent's session in this folder (the Studio's Fix button, decisions
+   * 21 Dec 2026). OpenCode's "queue" delivery waits for the agent's current work to end, so a
+   * fix never cuts into a turn; an idle agent starts on it at once.
+   */
+  async prompt(text: string): Promise<{ ok: true; sessionId: string } | { ok: false; code: "no-agent" | "refused"; message: string }> {
+    const service = this.service;
+    const id = this.current;
+    if (!service || !id) return { ok: false, code: "no-agent", message: "No OpenCode session is open in this project." };
+    try {
+      const res = await fetch(`${service.url}/api/session/${encodeURIComponent(id)}/prompt?location[directory]=${encodeURIComponent(this.rawDir)}`, {
+        method: "POST",
+        headers: { authorization: auth(service), "content-type": "application/json" },
+        body: JSON.stringify({ text, delivery: "queue" }),
+        signal: AbortSignal.timeout(10_000),
+      });
+      if (!res.ok) return { ok: false, code: "refused", message: `OpenCode did not take the message (HTTP ${res.status}).` };
+      return { ok: true, sessionId: id };
+    } catch {
+      return { ok: false, code: "refused", message: "OpenCode did not answer." };
+    }
+  }
+
   private async loop(): Promise<void> {
     let wait = 1000;
     while (!this.stopped) {

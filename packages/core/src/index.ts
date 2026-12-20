@@ -11,3 +11,4 @@ export * from "./templates.js";
 export * from "./project-env.js";
 export * from "./open-command.js";
 export * from "./self-command.js";
+export * from "./fix-prompt.js";

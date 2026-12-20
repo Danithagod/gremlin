@@ -576,3 +576,73 @@ describe("server.json", () => {
     }
   });
 });
+
+describe("the Fix button", () => {
+  /** A run with one finding and one design issue, and an agent that records what it was sent. */
+  function setup(agentOn = true) {
+    const { tmp, baseDir, legit } = fixture();
+    const run = path.join(baseDir, "runs", legit);
+    fs.writeFileSync(path.join(run, "findings.json"), JSON.stringify({ findings: [{
+      id: "GR-002", title: "Save does nothing", category: "functional", severity: "high",
+      confidence: 0.9, status: "confirmed", expected: "e", actual: "a", steps: [], stepIds: [], signalIds: [],
+      detectors: [], evidence: [], repro: { scriptPath: "repro/GR-002.spec.ts", attempts: 3, reproduced: 3 }, dedupeKey: "k",
+    }] }));
+    fs.writeFileSync(path.join(run, "design.json"), JSON.stringify({ issues: [{
+      id: "DS-001", title: "Near-miss blue", severity: "medium", basis: "measured", why: "", fix: "Use --accent.",
+      url: "http://127.0.0.1:3000/settings", viewports: ["1280x800"], crop: null, shot: null,
+      facts: [{ id: "f1", kind: "color", message: "Save is #3b82f5", value: "#3b82f5", expected: "#3b82f6", basis: "tokens", selector: "button.save", sample: "Save", boxes: [], count: 1 }],
+    }] }));
+    const sent: string[] = [];
+    const agent = { prompt: async (text: string) => (sent.push(text), { ok: true, sessionId: "ses_1" }) };
+    const app = createApp(new RunManager(baseDir), { token: TOKEN, fontDir: path.join(tmp, "no-such-fonts"), ...(agentOn ? { agent: agent as never } : {}) });
+    const fix = (body: unknown, token: string | null = TOKEN) =>
+      app.request(`http://127.0.0.1/api/runs/${legit}/fix`, { method: "POST", headers: { "content-type": "application/json", ...(token ? { "x-gremlin-token": token } : {}) }, body: JSON.stringify(body) });
+    return { app, fix, sent, run, legit };
+  }
+
+  it("needs the server's token and a finding or design issue of that run", async () => {
+    const { fix, sent } = setup();
+    expect((await fix({ kind: "finding", id: "GR-002" }, null)).status).toBe(403);
+    expect((await fix({ kind: "shell", id: "GR-002" })).status).toBe(400);
+    expect((await fix({ kind: "finding", id: "../GR-002" })).status).toBe(400);
+    expect((await fix({ kind: "finding", id: "GR-002", note: 7 })).status).toBe(400);
+    expect((await fix({ kind: "finding", id: "GR-404" })).status).toBe(404);
+    expect(sent).toEqual([]);
+  });
+
+  it("queues the prompt into the agent's session and notes when it went", async () => {
+    const { app, fix, sent, legit } = setup();
+    const res = await fix({ kind: "finding", id: "GR-002", note: "Look in src/save.ts" });
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { sent: boolean; prompt: string };
+    expect(body.sent).toBe(true);
+    expect(sent).toEqual([body.prompt]);
+    expect(body.prompt).toContain(`gremlin_replay {runId: "${legit}", findingId: "GR-002"}`);
+    expect(body.prompt).toContain("A note from me:\nLook in src/save.ts");
+    const fixes = (await (await app.request(`http://127.0.0.1/api/runs/${legit}/fixes`)).json()) as { fixes: Record<string, { sentAt?: number }> };
+    expect(typeof fixes.fixes["GR-002"]?.sentAt).toBe("number");
+  });
+
+  it("hands back the prompt to copy when no agent session is open, or when asked to", async () => {
+    const off = setup(false);
+    const res = await off.fix({ kind: "design", id: "DS-001" });
+    expect(res.status).toBe(409);
+    const body = (await res.json()) as { sent: boolean; prompt: string; code: string };
+    expect(body).toMatchObject({ sent: false, code: "no-agent" });
+    expect(body.prompt).toContain("- Save is #3b82f5 (button.save)");
+    const on = setup();
+    const copied = (await (await on.fix({ kind: "finding", id: "GR-002", send: false })).json()) as { sent: boolean; prompt: string };
+    expect(copied.sent).toBe(false);
+    expect(copied.prompt).toContain("Fix Gremlin finding GR-002");
+    expect(on.sent).toEqual([]);
+  });
+
+  it("says the last fix did not hold only when a replay after it still reproduces it", async () => {
+    const { fix, run } = setup();
+    // A replay before any fix (someone checking the bug) is not a failed fix.
+    fs.writeFileSync(path.join(run, "fixes.json"), JSON.stringify({ "GR-002": { replay: { at: 1, attempts: 3, reproduced: 3 } } }));
+    expect(((await (await fix({ kind: "finding", id: "GR-002" })).json()) as { prompt: string }).prompt).not.toContain("did not hold");
+    fs.writeFileSync(path.join(run, "fixes.json"), JSON.stringify({ "GR-002": { sentAt: 10, replay: { at: 20, attempts: 3, reproduced: 3 } } }));
+    expect(((await (await fix({ kind: "finding", id: "GR-002" })).json()) as { prompt: string }).prompt).toContain("The last fix did not hold: the replay still reproduced it 3 of 3 times.");
+  });
+});

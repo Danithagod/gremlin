@@ -1,4 +1,4 @@
-import type { DesignIssueView, FindingView, GraphView, ModelCallView, PlanReviewBody, PlanView, RunSummary } from "./types";
+import type { DesignIssueView, FindingView, FixRecordView, GraphView, ModelCallView, PlanReviewBody, PlanView, RunSummary } from "./types";
 
 async function json<T>(res: Response): Promise<T> {
   if (!res.ok) {
@@ -38,6 +38,15 @@ export const api = {
     post(`/api/findings/${findingId}/replay?runId=${encodeURIComponent(runId)}`).then((r) =>
       json<{ attempts: number; reproduced: number }>(r),
     ),
+  /** Hand a finding or design issue to the coding agent's session (the Fix button). The prompt always comes back, to copy when no session is open. */
+  fix: async (runId: string, body: { kind: "finding" | "design"; id: string; note?: string; send?: boolean }) => {
+    const r = await post(`/api/runs/${encodeURIComponent(runId)}/fix`, body);
+    const d = (await r.json().catch(() => ({}))) as { prompt?: string; sent?: boolean; error?: string; code?: string };
+    if (!d.prompt) throw new Error(d.error ?? `Request failed (${r.status})`);
+    return { prompt: d.prompt, sent: d.sent === true, error: d.error ?? null, code: d.code ?? null };
+  },
+  /** When each fix went to the agent, and each finding's latest replay */
+  fixes: (runId: string) => fetch(`/api/runs/${encodeURIComponent(runId)}/fixes`).then((r) => json<{ fixes: Record<string, FixRecordView> }>(r)).then((d) => d.fixes),
   /** A run's learned design system, and whether the project has accepted one (PRD §15.6) */
   designSystem: (runId: string) =>
     fetch(`/api/design-system?runId=${encodeURIComponent(runId)}`).then((r) => json<{ runId: string | null; system: unknown | null; accepted: boolean }>(r)),

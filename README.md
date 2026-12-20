@@ -35,6 +35,7 @@ Built for the Fireworks Ultra-fast Buildathon (Indie track) on Nexus Auto with o
 | The agent starts the app's own dev servers and backends first (`gremlin_app`) | ✅ only `npm run <script>` inside the project |
 | Passwords the agent types are kept as `[private n]`, never stored or logged | ✅ |
 | Studio Agent tab: the coding agent's live session (prompt, reasoning, Gremlin calls) | ✅ through OpenCode's background server |
+| Studio Fix button: hands a finding or design issue to the agent's session, with your note; the replay shows if the fix held, and "Fix again" says so | ✅ through OpenCode's background server; copies the prompt for any other agent |
 | MCP inputs checked before they reach the server (ids, paths, one step per call, size limits) | ✅ |
 | Mission mode (Brain-proposed journeys) | ✅ built |
 | Brain: `direct`, `opencode`, `off` adapters | ✅ direct verified live with a key; `opencode` verified live through OpenCode's background server, no key; code-only fallback works |
@@ -117,7 +118,10 @@ confirmed bugs and replay them." Gremlin's MCP instructions give the agent this 
    browsers. `gremlin_findings` and `gremlin_finding` give each finding's evidence and brief
    (claim, suspect files with lines, hypothesis, check); the agent records `gremlin_verdict`.
 6. **Report and fix.** `gremlin_report` gives the Studio report link. After a fix,
-   `gremlin_replay` re-runs the reproduction three times: `fixed` or not.
+   `gremlin_replay` re-runs the reproduction three times: `fixed` or not. In the Studio, **Fix
+   with your agent** on a finding or design issue sends it to the agent's OpenCode session (with
+   an optional note), opens the agent's panel to watch it work, and shows whether the replay
+   after the fix still reproduces it; **Fix again** tells the agent it did not hold.
 
 Instead of driving the browser itself, the agent can start a full automatic run with
 `gremlin_run` (coverage, scenarios, chaos, soak, the design pass, verification).

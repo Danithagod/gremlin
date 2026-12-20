@@ -6,7 +6,7 @@ import { Hono, type Context } from "hono";
 import { streamSSE } from "hono/streaming";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { resolveBrainKind } from "@gremlin/brain";
-import { isRunId, parseTargetUrl } from "@gremlin/core";
+import { designFixPrompt, findingFixPrompt, isRunId, parseTargetUrl } from "@gremlin/core";
 import { AppNotReadyError, BusyError, NoModelError, type RunManager } from "./run-manager.js";
 import type { AgentFeed, AgentUpdate } from "./agent-feed.js";
 import { AgentCommandError, APP_TIMEOUT_MS, answers, appStartHint, backendStartHint, checkBackend, checkReadiness, findDevServers, likeliestApp, type AgentCommand } from "@gremlin/engine";
@@ -466,6 +466,43 @@ export function createApp(manager: RunManager, opts: { studioDir?: string; fontD
     if (runId !== undefined && !isRunId(runId)) return noSuchRun(c);
     const result = await manager.replayFinding(c.req.param("findingId"), runId);
     return result ? c.json(result) : c.json({ error: "No reproduction script for that finding.", code: "no-repro" }, 404);
+  });
+
+  // The Studio's Fix button (decisions, 21 Dec 2026): a short prompt naming the finding or design
+  // issue and the Gremlin tools that read it and check the fix, queued into the agent's OpenCode
+  // session. Without a session, the prompt comes back for the person to copy into any agent.
+  app.get("/api/runs/:id/fixes", (c) => {
+    const runId = runIdOf(c);
+    return runId ? c.json({ fixes: manager.fixes(runId) }) : noSuchRun(c);
+  });
+  app.post("/api/runs/:id/fix", async (c) => {
+    const runId = runIdOf(c);
+    if (!runId) return noSuchRun(c);
+    const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    const kind = body.kind === "finding" || body.kind === "design" ? body.kind : null;
+    const id = typeof body.id === "string" && /^[A-Za-z0-9_-]{1,40}$/.test(body.id) ? body.id : null;
+    if (!kind || !id || (body.note !== undefined && typeof body.note !== "string")) {
+      return c.json({ error: 'Send {kind: "finding" | "design", id, note?, send?}.', code: "invalid-input" }, 400);
+    }
+    const note = body.note as string | undefined;
+    let prompt: string;
+    if (kind === "finding") {
+      const found = manager.findFinding(id, runId);
+      if (!found) return c.json({ error: "No such finding in that run.", code: "not-found" }, 404);
+      // "Fix again": only a replay after the last fix went out says the fix did not hold.
+      const record = manager.fixes(runId)[id];
+      const after = record?.sentAt != null && record.replay && record.replay.at > record.sentAt ? record.replay : null;
+      prompt = findingFixPrompt(runId, found.finding, { note, lastReplay: after });
+    } else {
+      const issue = manager.designIssues(runId).find((d) => d.id === id);
+      if (!issue) return c.json({ error: "No such design issue in that run.", code: "not-found" }, 404);
+      prompt = designFixPrompt(runId, issue, { note });
+    }
+    if (body.send === false) return c.json({ prompt, sent: false });
+    const sent = opts.agent ? await opts.agent.prompt(prompt) : ({ ok: false, code: "no-agent", message: "No OpenCode session is open in this project." } as const);
+    if (!sent.ok) return c.json({ prompt, sent: false, error: sent.message, code: sent.code }, sent.code === "no-agent" ? 409 : 502);
+    manager.recordFixSent(runId, id);
+    return c.json({ prompt, sent: true, sessionId: sent.sessionId });
   });
 
   // Write the static report and say where it is (for the Studio's Export button and the MCP server).

@@ -5,9 +5,11 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { GremlinMark } from "@/components/GremlinMark";
 import { PlanPanel } from "@/components/PlanPanel";
+import { FixWithAgent } from "@/components/FixWithAgent";
 import { Icon } from "@/components/icons";
 import { statusLabel } from "@/lib/findings";
 import { cn } from "@/lib/utils";
+import { toast } from "sonner";
 
 export type PanelTab = "bugs" | "review" | "cleared" | "plan" | "design" | "report";
 type ListTab = Exclude<PanelTab, "report" | "design" | "plan">;
@@ -245,7 +247,7 @@ function DesignList({ runId, issues, system }: { runId: string; issues: DesignIs
   const [open, setOpen] = useState<string | null>(null);
   // The learned system on disk for this run, and whether the project already has an accepted one.
   const [onDisk, setOnDisk] = useState<{ has: boolean; accepted: boolean } | null>(null);
-  const [acceptState, setAcceptState] = useState<{ busy: boolean; note: string | null; error: boolean }>({ busy: false, note: null, error: false });
+  const [acceptState, setAcceptState] = useState<{ busy: boolean; note: string | null; error: boolean; done: boolean }>({ busy: false, note: null, error: false, done: false });
   const [variants, setVariants] = useState<Record<string, "busy" | "done" | "error">>({});
   useEffect(() => {
     let live = true;
@@ -258,14 +260,19 @@ function DesignList({ runId, issues, system }: { runId: string; issues: DesignIs
     };
   }, [runId, system?.screens]);
   const accept = () => {
-    setAcceptState({ busy: true, note: null, error: false });
+    setAcceptState({ busy: true, note: null, error: false, done: false });
     api
       .acceptDesignSystem(runId)
       .then((r) => {
-        setAcceptState({ busy: false, note: `Wrote ${r.files.join(" and ")} to the project. Later runs report drift from it.`, error: false });
+        const files = r.files.map((f) => f.split(/[\\/]/).pop()).join(" and ");
+        setAcceptState({ busy: false, note: `Saved ${files} in your project. Later runs check against it.`, error: false, done: true });
         setOnDisk((d) => (d ? { ...d, accepted: true } : d));
+        toast.success("Design system accepted", { description: `Saved ${files} in your project.` });
       })
-      .catch((err: Error) => setAcceptState({ busy: false, note: err.message, error: true }));
+      .catch((err: Error) => {
+        setAcceptState({ busy: false, note: err.message, error: true, done: false });
+        toast.error("Could not accept the design system", { description: err.message });
+      });
   };
   const keepVariant = (issueId: string) => {
     setVariants((v) => ({ ...v, [issueId]: "busy" }));
@@ -313,12 +320,16 @@ function DesignList({ runId, issues, system }: { runId: string; issues: DesignIs
             <button
               type="button"
               onClick={accept}
-              disabled={acceptState.busy}
-              className="h-8 shrink-0 rounded-[10px] border-[1.5px] border-border bg-card px-3 text-[12.5px] font-semibold text-foreground outline-none transition-colors duration-200 hover:bg-paper focus-visible:ring-2 focus-visible:ring-ring active:translate-y-px disabled:opacity-60"
+              disabled={acceptState.busy || acceptState.done}
+              className={cn(
+                "flex h-8 shrink-0 items-center gap-1.5 rounded-[10px] border-[1.5px] px-3 text-[12.5px] font-semibold outline-none transition-colors duration-200 focus-visible:ring-2 focus-visible:ring-ring active:translate-y-px",
+                acceptState.done ? "border-success/35 bg-success/10 text-success" : "border-border bg-card text-foreground hover:bg-paper disabled:opacity-60",
+              )}
             >
-              {acceptState.busy ? "Accepting…" : onDisk.accepted ? "Accept this run's system instead" : "Accept as the design system"}
+              {acceptState.done && <Icon name="cleared" className="size-4" />}
+              {acceptState.busy ? "Accepting…" : acceptState.done ? "Accepted" : onDisk.accepted ? "Accept this run's system instead" : "Accept as the design system"}
             </button>
-            <span className={cn("min-w-0 text-[11.5px] leading-snug", acceptState.error && "text-destructive")}>
+            <span className={cn("min-w-0 text-[11.5px] leading-snug", acceptState.error ? "text-destructive" : acceptState.done && "text-foreground")}>
               {acceptState.note ?? (onDisk.accepted ? "The project has an accepted system (gremlin.design.json); runs check against it." : "Writes gremlin.design.json and DESIGN.md; later runs check against them.")}
             </span>
           </span>
@@ -399,6 +410,7 @@ function DesignList({ runId, issues, system }: { runId: string; issues: DesignIs
                         {d.fix}
                       </p>
                     )}
+                    <FixWithAgent key={`${runId}:${d.id}`} runId={runId} kind="design" id={d.id} canReplay={false} />
                     {d.compare && (
                       <span className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
                         <button
