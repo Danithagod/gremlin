@@ -85,6 +85,9 @@ export class WebTarget implements Target {
   private recording = new Recording();
   private skipped = new Set<string>();
   private a11yChecked = new Set<string>();
+  /** Controls (route and label) whose click changed the page: clicking one again may rightly
+   *  change nothing (a preset already applied, a sample already loaded). */
+  private workedControls = new Set<string>();
   private cdp: import("playwright").CDPSession | null = null;
   /** Full (uncapped, redacted) snapshot and URL from the last observe, for the checker */
   private lastFullSnapshot = "";
@@ -602,13 +605,20 @@ export class WebTarget implements Target {
           const peers = Array.from(el.parentElement?.children ?? []).filter((p) => p !== el && p.tagName === el.tagName);
           return peers.length >= 2 && peers.every((p) => p.className === peers[0]!.className) && el.className !== peers[0]!.className;
         }, clickRole === "button" || clickRole === "tab" || clickRole === "menuitem");
-      const noChange =
-        !excused &&
+      const unchanged =
         page.url() === before.url &&
         state.domNodes === before.dom &&
         sameText && !this.detectors.requested &&
         state.inflight === 0 &&
         !state.mutated && !state.restyled;
+      // A control that already worked here, and is not a toggle, may rightly do nothing the
+      // second time (Voice-router docs: the DIARIZED preset, clicked twice, was reported dead).
+      // A toggle must change every time, so "works once" bugs still show.
+      const worked = `${this.routeOf(before.url)}|${action.label}`;
+      const toggle = clickRole !== "button" || Boolean(payload.locator && await resolveLocator(page, payload.locator)
+        .evaluateAll(([el]) => Boolean(el && (el.hasAttribute("aria-pressed") || el.hasAttribute("aria-expanded")))).catch(() => true));
+      if (!unchanged) this.workedControls.add(worked);
+      const noChange = !excused && unchanged && !(this.workedControls.has(worked) && !toggle);
       if (noChange && settleMs < 1200) {
         this.detectors.push("control.dead", "dead-control", 0.3, `Clicking "${action.label.replace(/^Click "|"$/g, "")}" did nothing`, {
           action: action.label,

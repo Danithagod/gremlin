@@ -125,6 +125,27 @@ const COLLECTOR = `
     if (!ids.length) return "";
     return ids.map((id) => document.getElementById(id)?.textContent || "").join(" ").trim();
   };
+  // An element's text as its accessible name counts it: without aria-hidden parts (an icon's
+  // "+", a required field's "*"). Seen on Voice-router: FAQ buttons named "…mean? +" by Gremlin
+  // and "…mean?" by the browser, so every replay through them failed.
+  const contentText = (root) => {
+    if (!root.querySelector || !root.querySelector("[aria-hidden='true']")) return root.innerText || root.textContent || "";
+    let out = "";
+    const walk = (node) => {
+      for (const child of node.childNodes) {
+        if (child.nodeType === 3) { out += child.textContent; continue; }
+        if (child.nodeType !== 1 || child.getAttribute("aria-hidden") === "true") continue;
+        const cs = getComputedStyle(child);
+        if (cs.display === "none" || cs.visibility === "hidden") continue;
+        const block = child.tagName === "BR" || !cs.display.startsWith("inline");
+        if (block) out += " ";
+        walk(child);
+        if (block) out += " ";
+      }
+    };
+    walk(root);
+    return out;
+  };
   const accName = (el) => {
     const clean = (s) => String(s || "").replace(/\\s+/g, " ").trim().slice(0, 120);
     const explicit = el.getAttribute("aria-label");
@@ -147,13 +168,13 @@ const COLLECTOR = `
         if (before.trim()) return clean(before);
       }
       const first = label.childNodes[0];
-      return clean(first && first.nodeType === 3 ? first.textContent : (label.innerText || label.textContent));
+      return clean(first && first.nodeType === 3 ? first.textContent : contentText(label));
     }
     if (el.tagName === "SUMMARY" || el.tagName === "BUTTON" || el.tagName === "A") {
       // innerText separates block-level children ("5.5 qt" + "$159.00" -> "5.5 qt $159.00"),
       // as the accessible-name computation does; textContent would glue them together and the
       // role locator would then match nothing.
-      return clean(el.getAttribute("title") || el.innerText || el.textContent);
+      return clean(el.getAttribute("title") || contentText(el));
     }
     if (el.tagName === "OUTPUT") return clean(el.textContent);
     return "";
@@ -271,7 +292,7 @@ const COLLECTOR = `
     if (isInteractive) interactiveCount++;
     // Headings and list items are named by their text (for screen labels and search terms).
     const name = accName(el) ||
-      (NAME_FROM_CONTENT.has(role) && el.getAttribute("role") ? String(el.innerText || el.textContent || "").replace(/\\s+/g, " ").trim().slice(0, 80) : "") ||
+      (NAME_FROM_CONTENT.has(role) && el.getAttribute("role") ? String(contentText(el)).replace(/\\s+/g, " ").trim().slice(0, 80) : "") ||
       (role === "heading" || role === "listitem" ? (el.textContent || "").replace(/\\s+/g, " ").trim().slice(0, 80) : "");
     const r = el.getBoundingClientRect();
     const fact = {

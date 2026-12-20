@@ -170,6 +170,7 @@ export class AgentSession {
       ctx.recordStep({
         stepId, surfaceId: surface.id, afterSurfaceId: obs.after, action, durationMs: obs.durationMs,
         settleMs: obs.settleMs, interactionMs: obs.interactionMs ?? null, signals: obs.signals, writes: obs.writes,
+        failed: Boolean(obs.actionError),
       });
       for (const s of obs.signals) ctx.addSignal(s);
       const changed = obs.after !== surface.id;

@@ -2430,3 +2430,27 @@ admin flows), loading Playwright from inside Gremlin's install. Harmless to the 
 shows in the Studio, is kept as evidence, replays or reaches the report. The instructions now say to
 do all browser work through Gremlin, and how to check many pages (gremlin_act goto plus
 gremlin_design, or gremlin_run).
+
+## 20 Dec 2026: Danish's third manual OpenCode session on Voice-router
+
+The agent followed the new flow: `gremlin_app`, started the web app itself, gave the Studio URL
+13 s in, wrote no browser scripts of its own, read no credentials, and typed a password it chose for
+the account it created (stored as `[private 1]`; no Gremlin file holds it). 24 min, 140 tool calls,
+no error; four runs (two agent sessions, two autonomous).
+
+Gremlin's own faults, fixed:
+- Nine of eleven session findings were "not reproduced": every replay stopped at step 3, a pricing
+  FAQ button. Gremlin named it with its `aria-hidden` "+" ("…mean? +"); the browser does not, so
+  the locator never matched (the click had also timed out in the session, raising a false
+  dead-control signal). Accessible names now leave out `aria-hidden` parts (also a required
+  field's "*").
+- A step whose action failed is kept as evidence and ends its own trail, but later steps' trails
+  leave it out, so one failed click no longer makes everything after it unreplayable. A failed
+  navigation stays in (the page may have moved).
+- The docs' DIARIZED preset, clicked twice, was "confirmed" dead: the second click rightly changed
+  nothing. A control that already changed the page on that route, and is not a toggle (switch,
+  checkbox, aria-pressed, aria-expanded), is no longer called dead for doing nothing again.
+
+Left as is: SpacetimeDB (port 3001) was down and `gremlin_app` could not know it (no proxy entry);
+the agent found it from console errors and started it. One model false positive ("Google sign-in
+clears the email"), which the agent marked not-a-bug.

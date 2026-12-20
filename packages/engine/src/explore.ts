@@ -36,6 +36,7 @@ export interface ExploreContext {
     interactionMs: number | null;
     signals: Observation["signals"];
     writes?: Observation["writes"];
+    failed?: boolean;
   }): void;
   onStep(step: {
     stepId: string;
@@ -281,6 +282,7 @@ export async function runExplore(ctx: ExploreContext): Promise<ExploreResult> {
       interactionMs: observation.interactionMs ?? null,
       signals: observation.signals,
       writes: observation.writes,
+      failed: Boolean(observation.actionError),
     });
     ctx.emit({
       type: "budget.updated",
@@ -379,6 +381,7 @@ async function replayPath(ctx: ExploreContext, path: import("./graph.js").GraphE
       interactionMs: obs.interactionMs ?? null,
       signals: obs.signals,
       writes: obs.writes,
+      failed: Boolean(obs.actionError),
     });
     current = await target.observe();
     if (obs.after !== edge.to) {

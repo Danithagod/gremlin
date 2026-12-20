@@ -60,6 +60,10 @@ export class StepLog {
     interactionMs: number | null;
     signals: { id: string }[];
     writes?: { method: string; url: string; status: number }[];
+    /** The action did not happen (a click that timed out): kept as evidence, and as the last
+     *  step of its own trail, but later steps' trails leave it out, so their replays do not
+     *  stop on it. Seen on Voice-router: one failed click made nine findings unreplayable. */
+    failed?: boolean;
   }): StepRecord {
     const record: StepRecord = {
       stepId: input.stepId,
@@ -74,6 +78,10 @@ export class StepLog {
       at: Date.now(),
     };
     this.records.set(record.stepId, record);
+    if (input.failed && input.action.kind !== "navigate") {
+      this.trailByStep.set(record.stepId, [...this.currentTrail, record.stepId]);
+      return record;
+    }
     this.currentTrail.push(record.stepId);
     this.trailByStep.set(record.stepId, [...this.currentTrail]);
     return record;

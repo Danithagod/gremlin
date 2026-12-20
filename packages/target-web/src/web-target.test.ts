@@ -437,6 +437,26 @@ it("chooses an option in a select inside its label, whose text sits in a span (s
   }
 }, 15_000);
 
+it("names controls without their aria-hidden parts, as the browser does (seen on Voice-router)", async () => {
+  const { resolveLocator } = await import("./locator.js");
+  const { collectDomFacts } = await import("./domfacts.js");
+  const { recipeFor } = await import("./actions.js");
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage();
+    await page.setContent(`<button onclick="this.dataset.open='yes'"><span>What does zero-markup BYOK mean?</span> <span aria-hidden="true">+</span></button>
+      <label for="em"><span>Email</span> <span aria-hidden="true">*</span></label><input id="em">`);
+    const facts = await collectDomFacts(page);
+    const i = facts.elements.findIndex((e) => e.tag === "button");
+    expect(facts.elements[i]!.name).toBe("What does zero-markup BYOK mean?");
+    expect(facts.elements.find((e) => e.tag === "input")!.name).toBe("Email");
+    await resolveLocator(page, recipeFor(facts, i, facts.elements[i]!)).click({ timeout: 3000 });
+    expect(await page.locator("button").getAttribute("data-open")).toBe("yes");
+  } finally {
+    await browser.close();
+  }
+}, 15_000);
+
 it("offers the controls of a screen whose whole content is a status region, but not a toast's", async () => {
   const { collectDomFacts } = await import("./domfacts.js");
   const browser = await chromium.launch();
@@ -474,6 +494,34 @@ it("types a password the agent gave into the field, while everything recorded ho
     await target.perform({ ...field, label: `Fill "Password" with ${token}`, payload: { ...(field.payload as object), value: token } }, "pw");
     expect(await (target as unknown as { page: import("playwright").Page }).page.locator("#pw").inputValue()).toBe(secret);
     expect(JSON.stringify(events)).not.toContain(secret);
+  } finally {
+    await target.close();
+    server.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}, 30_000);
+
+it("does not call a preset dead for doing nothing the second time, but still catches a toggle that works once", async () => {
+  // Seen on Voice-router docs: the DIARIZED preset, clicked twice, was reported dead.
+  const server = createServer((_req, res) => {
+    res.writeHead(200, { "content-type": "text/html" });
+    res.end(`<!doctype html><html lang="en"><body><main><h1>Playground</h1>
+      <button onclick="document.getElementById('model').textContent='Model: diarized'">Diarized</button>
+      <button aria-expanded="false" onclick="if (!this.dataset.used) { this.dataset.used = '1'; this.setAttribute('aria-expanded', 'true'); document.getElementById('more').hidden = false; }">More options</button>
+      <p id="model">Model: default</p><p id="more" hidden>Extra settings</p></main></body></html>`);
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gremlin-preset-"));
+  const target = createWebTarget({ storeDir: dir, emit: () => {}, writeSurface: () => {} });
+  const dead = (o: { signals: { detector: string }[] }) => o.signals.some((s) => s.detector === "control.dead");
+  try {
+    await target.open({ url: origin, allowedOrigins: [origin], headed: false, vision: false, allowDestructive: false, perSurfaceActionCap: 20 });
+    const find = async (label: string) => (await target.actions(await target.observe())).find((a) => a.label.includes(label))!;
+    expect(dead(await target.perform(await find("Diarized"), "p1"))).toBe(false);
+    expect(dead(await target.perform(await find("Diarized"), "p2"))).toBe(false);
+    expect(dead(await target.perform(await find("More options"), "t1"))).toBe(false);
+    expect(dead(await target.perform(await find("More options"), "t2"))).toBe(true);
   } finally {
     await target.close();
     server.close();
