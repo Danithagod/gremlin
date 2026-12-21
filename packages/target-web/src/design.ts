@@ -273,6 +273,9 @@ export function measureDesign(input: MeasureInput): RawDesign {
 
   // Contrast: text against the first solid background behind it. Text over a background image
   // or gradient has no colour to compare here; it becomes a candidate for the pixel check.
+  // WCAG 1.4.3 exempts text in an inactive control and pure decoration: a disabled control (or
+  // one in a disabled fieldset) and text hidden from assistive technology are not measured.
+  const exempt = (el: Element) => !!el.closest(':disabled, [aria-disabled="true"], [aria-hidden="true"], [inert]');
   const pairs = new Map<string, { els: Element[]; ratio: number; need: number; fg: string; bg: string; cssFg?: string }>();
   const opacityOf = (el: Element) => {
     let o = 1;
@@ -280,6 +283,7 @@ export function measureDesign(input: MeasureInput): RawDesign {
     return o;
   };
   for (const { el, cs } of texts) {
+    if (exempt(el)) continue;
     const m = cs.color.match(/rgba?\(([\d.]+),\s*([\d.]+),\s*([\d.]+)(?:,\s*([\d.]+))?\)/);
     if (!m) continue;
     const alpha = (m[4] === undefined ? 1 : Number(m[4])) * opacityOf(el);

@@ -2604,3 +2604,25 @@ answer ends with the same next step.
   server, docker compose services), from the README, docker-compose and the backend's config,
   and to check that signing up or in works before testing screens behind a login. gremlin_app
   sees only the dev servers and the backends they call; its answer says so.
+
+## 21 Dec 2026: the design review judges by principle
+
+Danish asked for a review grounded in design principles (Gestalt: proximity, similarity, spacing)
+and for contrast to be fundamentally correct. On a test page with planted problems, the old
+prompt reported a decorative watermark and a disabled button as high contrast failures (from
+measurement), missed a form whose labels sat nearer the wrong field, uneven card gaps and a
+section heading smaller than the titles under it, and offered taste ("feels left-heavy").
+
+- Measurement (target-web): text WCAG 1.4.3 exempts is not measured for contrast: a disabled
+  control or one in a disabled fieldset (`:disabled`, `aria-disabled`), and text hidden from
+  assistive technology (`aria-hidden`, `inert`).
+- Prompt (brain, promptVersion 3): `DESIGN_PRINCIPLES` ranks correctness first (no clipping or
+  overflow, no broken image or fallback font, WCAG AA 4.5:1 or 3:1 for large text, contrast only
+  from the measured ratio), then proximity, similarity, alignment, rhythm, hierarchy, common
+  region, and says how to look (compare repeated items side by side, find what each label is
+  nearest, compare headings with the text under them, report only what is plain). Contrast on
+  text people need to read is never intentional. Opinions start with the principle they break;
+  none about contrast, colour or taste.
+- maxTokens 16,000 and a 60 s timeout: at 6,000 the model reasoned past the cap every time and
+  the no-reasoning retry judged worse (it invented an alignment problem). With room to reason:
+  one call of about 6 s, and in two runs the same three correct opinions and no wrong ones.

@@ -43,6 +43,7 @@ Built for the Fireworks Ultra-fast Buildathon (Indie track) on Nexus Auto with o
 | Understand, ask, plan: features, dependencies, scenarios, questions (`gremlin.plan.json`) | ✅ |
 | Coverage: every safe control on the planned screens tried once | ✅ |
 | Learned design system: component variants across screens, drift judged one question at a time, `DESIGN.md` | ✅ |
+| Design review by principle: WCAG AA contrast from measurement only (disabled controls and decoration exempt), then proximity, similarity, alignment, rhythm, hierarchy and common region; each opinion names the principle it breaks | ✅ |
 | Agent brief: suspect files, hypothesis, check command (`gremlin_finding`) | ✅ |
 | MCP: 21 tools, plan-first loop (`gremlin_app`, `gremlin_plan`, `gremlin_design_system`) | ✅ |
 

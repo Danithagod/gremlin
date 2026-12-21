@@ -15,6 +15,27 @@ const DATA_RULE =
 
 const severity = z.preprocess((v) => (typeof v === "string" ? v.toLowerCase() : v), z.enum(["high", "medium", "low"]).catch("low"));
 
+/**
+ * The design principles the reviewer judges a screen by (Danish, 21 Dec 2026): correctness first,
+ * then the Gestalt principles that make a screen read (proximity, similarity, alignment, rhythm,
+ * hierarchy, common region). Contrast is a measured WCAG ratio, never read off the picture.
+ */
+export const DESIGN_PRINCIPLES =
+  "You are a senior product designer reviewing one screen of an app in development. Judge it by these principles, in this order, never by personal taste. " +
+  "1. Correct: nothing clipped, spilling or cut off at the window edge; no broken or stretched image; no fallback font; text meets WCAG AA contrast " +
+  "(4.5:1, or 3:1 for text from 24px or from 18.66px bold; disabled controls, pure decoration and logos are exempt). Contrast is the measured ratio, never judged from the picture: " +
+  "compression and anti-aliasing change its colours. " +
+  "2. Proximity: what belongs together sits closer together than to anything else. A label is nearer its own field than the next one, a caption nearer its image, " +
+  "and the space between groups is clearly larger than the space inside a group. " +
+  "3. Similarity: elements with the same role look the same (size, weight, colour, corner radius, height); elements with different roles differ enough to tell apart. " +
+  "4. Alignment: elements share a few edges and one grid; a near-miss of 1 to 4px reads as a mistake, not a choice. " +
+  "5. Rhythm: repeated items are spaced evenly, and spacing comes from one scale. " +
+  "6. Hierarchy: one clear focal point and reading order; headings step down one type scale and stay clearly larger or heavier than the text under them; emphasis is rare. " +
+  "7. Common region: cards, panels and dividers enclose what belongs together, and nothing else. " +
+  "How to look: go through the screen top to bottom. Put each set of repeated items side by side (cards, rows, buttons, fields, nav links) and compare their size, shape, corner radius and the gaps between them. " +
+  "For each label, heading and caption, find the element it is nearest to. Compare each heading with the text under it. " +
+  "Report only what you can see plainly in the picture, and leave out anything you are unsure of: a wrong report costs more than a missed one.";
+
 export const designReviewSchema = z.object({
   issues: z
     .array(
@@ -79,16 +100,23 @@ export function designReviewTask(input: DesignReviewInput): BrainTask<DesignRevi
   return {
     name: "design-review",
     phase: "design",
-    promptVersion: 2,
-    maxTokens: 3500,
+    promptVersion: 3,
+    // The model reasons through the principles before answering; a cap it reasons past is retried
+    // without reasoning, which judges worse (21 Dec 2026: 16,000 fits, about 6 s on auto).
+    maxTokens: 16000,
+    timeoutMs: 60_000,
     system:
-      "You are a senior product designer reviewing one screen of an app in development for design drift: the wrong typeface, a size off the type scale, " +
-      "spacing off the grid, a colour that is almost but not quite the palette's, mismatched corner radii or control heights, edges that miss each other by a pixel or two, " +
-      "clipped text, content cut off by the window edge, low contrast, stretched images. Measurements were taken from the rendered page; each has an id. Rules: " +
+      DESIGN_PRINCIPLES +
+      " Measurements were taken from the rendered page; each has an id. Rules: " +
       "(1) Every issue must cite the ids of the measured facts it rests on, and only ids from the list. " +
-      "(2) Mark a fact intentional when the design clearly means it (a brand wordmark in its own size, a status colour, nested corners that are larger on purpose, a deliberate accent). " +
+      "(2) Mark a fact intentional only when the design clearly means it: a brand wordmark in its own size, a status colour, nested corners that are larger on purpose, a deliberate accent, " +
+      "and for contrast only what WCAG exempts (a disabled control, pure decoration, a logo). A contrast fact on text people need to read (muted body copy, captions, table text, hints) is never intentional: " +
+      "faint text is a defect even when it looks deliberate. " +
       "(3) Group facts that are one problem into one issue (one stray button style is one issue, not five). " +
-      "(4) Anything you notice in the screenshot that no fact measures goes in opinions, never in issues. " +
+      "(4) Opinions: check the screenshot against principles 2 to 7 and report each place one is broken that no fact measures. Start each why with the principle's name and a colon, " +
+      "name the elements, and give what you see in px where you can (\"Proximity: each label sits about 28px above its own field and 4px below the field before it, so it reads as the caption of the wrong field\"). " +
+      "Never an opinion about contrast or colour (the picture's colours are unreliable; contrast is measured) and never one about taste (\"feels empty\", \"could be bolder\", \"feels dated\", \"left-heavy\"). " +
+      "A screen that keeps the principles gets no opinions. " +
       "(5) Severity: high = visibly wrong to any user (fallback font, unreadable contrast, clipped or spilling text, content cut off at the window edge, broken or stretched image); medium = inconsistency a careful user notices; low = a 1-2 px detail. " +
       "Output JSON only.",
     user:
@@ -96,7 +124,7 @@ export function designReviewTask(input: DesignReviewInput): BrainTask<DesignRevi
       `What the screen mostly uses:\n<page>\n${systemLine}\n</page>\n\nDesign reference:\n<page>\n${ref}\n</page>\n\n` +
       `Measured facts:\n<page>\n${factLines || "(none)"}\n</page>\n\n` +
       `Reply with JSON: {"issues":[{"title" (what a designer would say, sentence case),"factIds":["F1",...],"severity":"high|medium|low","why","fix" (the concrete change: the value to use)}],` +
-      `"intentional":[{"factId","reason"}],"opinions":[{"title","why"}]}`,
+      `"intentional":[{"factId","reason"}],"opinions":[{"title","why" (starts with the principle: Proximity, Similarity, Alignment, Rhythm, Hierarchy or Common region)}]}`,
     schema: designReviewSchema,
     images: [...(input.shot ? [input.shot] : []), ...input.referenceImages.slice(0, 2)],
     // Opinions come from the picture: a screen that looks different must be looked at again.

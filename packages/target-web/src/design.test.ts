@@ -14,6 +14,7 @@ const DRIFT = `<!doctype html><html><head><style>
   <div class="card"><p style="font-size:15px">Slightly smaller text</p></div>
   <div class="card"><p style="padding:13px">Odd padding</p></div>
   <div class="card"><p style="color:#bbbbbb">Low contrast words on white</p></div>
+  <div class="row"><button disabled style="color:#c4c4c4;background:#f2f2f2">Disabled action</button><span aria-hidden="true" style="color:#eeeeee">Decorative mark</span></div>
   <div class="card" style="border-radius:12px"><p>Rounder card</p></div>
   <div style="width:80px;overflow:hidden;white-space:nowrap">A long label that gets cut</div>
   <div class="row"><button>Save</button><button style="height:37px">Cancel</button></div>
@@ -34,6 +35,9 @@ it("measures planted design drift and nothing on a consistent page", async () =>
     expect(kinds("type-scale").map((f) => f.value)).toContain("15px");
     expect(kinds("spacing-off-grid").map((f) => f.value)).toContain("13px");
     expect(kinds("contrast").some((f) => f.message.includes("#bbbbbb"))).toBe(true);
+    // WCAG exempts a disabled control and decoration hidden from assistive technology.
+    expect(kinds("contrast").map((f) => f.sample)).not.toContain("Disabled action");
+    expect(kinds("contrast").map((f) => f.sample)).not.toContain("Decorative mark");
     expect(kinds("radius-outlier").map((f) => f.value)).toContain("12px");
     expect(kinds("clipped-text")).toHaveLength(1);
     expect(kinds("height-mismatch").map((f) => f.value)).toContain("37px");
