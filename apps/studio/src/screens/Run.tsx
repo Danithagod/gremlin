@@ -293,7 +293,7 @@ function RecorderDock({
     <section aria-label="Flight recorder" className="board flex shrink-0 flex-col gap-2 px-2.5 pt-2.5 pb-3 sm:px-3">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 sm:gap-x-4">
         <span className="pl-1 text-[13.5px] font-bold sm:text-[14px]">Flight recorder</span>
-        <span className="hidden items-center gap-3 text-[12px] text-muted-foreground xl:inline-flex">
+        <span className="hidden items-center gap-3 text-[12px] text-muted-foreground min-[1440px]:inline-flex">
           <span className="inline-flex items-center gap-1.5"><span className="h-3 w-1.5 rounded-[2px] bg-stone/75" /> action</span>
           <span className="inline-flex items-center gap-1.5"><span className="h-3 w-1.5 rounded-[2px] bg-stone/30" /> waiting</span>
           <span className="inline-flex items-center gap-1.5"><span className="h-3 w-1.5 rounded-[2px] bg-destructive" /> signal</span>

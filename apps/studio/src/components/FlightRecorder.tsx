@@ -27,6 +27,9 @@ function fmtMs(ms: number): string {
  * candles to scrub. Only the bars are SVG (they stretch to fit); all text is HTML in the
  * interface font, so it never distorts.
  */
+/** A finding's tag on the recorder: its number without the GR- prefix or leading zeros (GR-007 → 7). */
+const tagText = (id: string) => id.replace(/^GR-0*(?=\d)/, "");
+
 export function FlightRecorder({ steps, signals, findings, samples, onFinding, selected, onSelect, emptyText }: Props) {
   const [hover, setHover] = useState<number | null>(null);
   const area = useRef<HTMLDivElement>(null);
@@ -79,18 +82,30 @@ export function FlightRecorder({ steps, signals, findings, samples, onFinding, s
       return ((idx + 0.5) / n) * 100;
     };
     const ordered = findings.map((f) => ({ f, left: at(f) })).sort((a, b) => a.left - b.left);
-    const maxDigits = Math.max(2, ...findings.map((f) => f.id.replace("GR-", "").length));
-    const tagW = 12 + maxDigits * 6.4;
-    const gapPx = tagW + 4;
+    const maxDigits = Math.max(1, ...findings.map((f) => tagText(f.id).length));
+    const tagW = 12 + maxDigits * 6.6;
+    const gapPx = tagW + 3;
+    // Left to right, each tag at its step but never on the one before; then right to left, so
+    // the last tags stay inside the row instead of running past its edge (21 Dec 2026).
     let last = -Infinity;
-    let maxPx = 0;
     const placed = ordered.map(({ f, left }) => {
       const px = Math.max(tagW / 2, (left / 100) * width, last + gapPx);
       last = px;
-      maxPx = Math.max(maxPx, px);
       return { f, left: px };
     });
-    return { placed, innerW: Math.max(width, maxPx + tagW / 2 + 2) };
+    let next = width - tagW / 2 - 1;
+    for (let i = placed.length - 1; i >= 0; i--) {
+      placed[i]!.left = Math.min(placed[i]!.left, next);
+      next = placed[i]!.left - gapPx;
+    }
+    // Only when they cannot all fit does the row scroll.
+    const fits = !placed.length || placed[0]!.left >= tagW / 2;
+    if (!fits) {
+      let prev = -Infinity;
+      for (const p of placed) prev = p.left = Math.max(tagW / 2, prev + gapPx);
+    }
+    const maxPx = placed.reduce((m, p) => Math.max(m, p.left), 0);
+    return { placed, innerW: fits ? width : Math.max(width, maxPx + tagW / 2 + 2) };
   }, [findings, steps, n, rowW]);
 
   const sel = selected < 0 || selected >= steps.length ? steps.length - 1 : selected;
@@ -213,7 +228,7 @@ export function FlightRecorder({ steps, signals, findings, samples, onFinding, s
                 )}
                 style={{ left }}
               >
-                {f.id.replace("GR-", "")}
+                {tagText(f.id)}
               </button>
             );
           })}
