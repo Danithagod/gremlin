@@ -2584,3 +2584,18 @@ Not in the PRD; Danish asked for it right after the Fix button.
 - **Follow up, settle.** After a fix goes out, **Settle** records that the person accepts it
   (fixes.json `settledAt`, and it can be taken back); **Not yet** sends the agent a follow-up in
   their words, with what it is about and how to check (gremlin_replay, or the page through Gremlin).
+
+## 21 Dec 2026: the agent tests in sessions first; gremlin_run comes after, short
+
+Danish saw the agent "stuck in a loop" and unable to reach the dashboard. The instructions had
+not changed since the session that signed up and reached /overview; the agent chose differently:
+straight after the plan it started a 10-minute gremlin_run, which cannot sign in, and no session
+can open while a run goes, so for 10 minutes Gremlin re-clicked the public pages (Sign in, the
+pricing FAQ) and the agent waited. Sign-up also could not have worked then: SpacetimeDB, which
+holds the app's accounts, had stopped with the OpenCode service restart (restarted since).
+
+Now stage 3 says it outright: test screens in a session first, sign up or in through gremlin_act
+for screens behind a login, one gremlin_design per screen and width (never again on a screen
+already reviewed), and only afterwards, if time remains, a gremlin_run of 3 to 5 minutes. The
+gremlin_run description says it cannot sign in and blocks sessions while it runs; the plan's
+answer ends with the same next step.

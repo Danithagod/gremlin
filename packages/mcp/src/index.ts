@@ -761,7 +761,7 @@ export function createMcpServer(opts: McpOptions): McpServer {
         `You test a web app the way a careful person would, through Gremlin: a real browser Gremlin watches at every step (errors, failed requests, dead controls, slow interactions, layout, accessibility, design), whose bugs are replayed in fresh browsers before they count. Work in these stages, in order. ` +
         `1. Set up. Call gremlin_app first. Start every server in toStart yourself, in the background so it keeps running (they are this project's own dev servers: do not ask the user, do not stop them when you finish), and call gremlin_app again until toStart is empty. Then give the user the studioUrl, so they can watch, before anything else. ` +
         `2. Plan. On first contact with an app, call gremlin_plan with its local URL and answer the plan's questions from the code (ask the user only what the code cannot tell). Read the routes in the code and list every screen a user can reach in each app the project serves: that list is your coverage. ` +
-        `3. Test every screen on the list through Gremlin. gremlin_open (or gremlin_act goto), gremlin_observe, then gremlin_act through what a user does there: the main task end to end (sign up, sign in, create, edit, pay, settings), empty and error states, bad input, back and reload. On every distinct screen call gremlin_design, and again with phone: true. For a wide sweep, also start gremlin_run and let Gremlin explore on its own. ` +
+        `3. Test every screen on the list through Gremlin. gremlin_open (or gremlin_act goto), gremlin_observe, then gremlin_act through what a user does there: the main task end to end (sign up, sign in, create, edit, pay, settings), empty and error states, bad input, back and reload. On every distinct screen call gremlin_design once, and once with phone: true; never again on a screen already reviewed. Screens behind a sign-in are part of the list: create a test account in the app (or use one the user gave you) and sign in through gremlin_act. Only after your sessions, if time remains, start gremlin_run for a wide sweep of 3 to 5 minutes: it cannot sign in, so it sees only screens reachable without an account, and no session can open while it runs. ` +
         `4. Flag each thing that is wrong with gremlin_flag, with a check Gremlin can test, on the step where you saw it, so the replay can confirm it. Read the code to learn what a screen should do and why it fails, but a UI bug counts only once you have seen it through Gremlin. ` +
         `5. Confirm. gremlin_finish, gremlin_wait, then gremlin_findings. For each finding, look at its evidence (gremlin_finding) and record gremlin_verdict: bug, not-a-bug, duplicate or needs-info. A finding that was not reproduced is a lead, not a bug, until a fresh session shows it again. ` +
         `6. Report. Give the Studio report link (gremlin_report) and every finding with its severity, its status (confirmed by replay, or not), its evidence, and where it came from: 'seen through Gremlin' or 'from reading the code'. Then coverage: the screens you tested at desktop and phone width against your list, and what you could not reach and why. Do not stop while screens on the list are untested and time remains. ` +
@@ -840,7 +840,8 @@ export function createMcpServer(opts: McpOptions): McpServer {
     {
       title: "Start a Gremlin run",
       description:
-        "Release Gremlin on a web app you own. Returns a run ID at once; the run continues in the background. Next: gremlin_wait, then gremlin_findings with status=confirmed, fix, and gremlin_replay to confirm. One run at a time per project.",
+        "Release Gremlin on a web app you own. Returns a run ID at once; the run continues in the background. Next: gremlin_wait, then gremlin_findings with status=confirmed, fix, and gremlin_replay to confirm. One run at a time per project: no session can open while it runs. " +
+        "It cannot sign in or create accounts, so it reaches only screens open without one: test screens behind a sign-in in a session (gremlin_open, gremlin_act). Keep it to 3 to 5 minutes.",
       inputSchema: schemas.gremlin_run.input,
       outputSchema: schemas.gremlin_run.output,
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
@@ -1235,7 +1236,8 @@ export function createMcpServer(opts: McpOptions): McpServer {
           (declared?.length ? `\nDeclared from your answers: ${declared.join(", ")} (see gremlin_declare).` : "") +
           (unknown?.length ? `\nNo such question: ${unknown.join(", ")}.` : "") +
           (open.length ? `\nOpen questions (answer from the code if you can; runs assume the default):${qLines(open)}` : "\nAll questions answered.") +
-          (plan.questions.length > open.length ? `\nAnswered:${qLines(plan.questions.filter((q) => q.answer))}` : "");
+          (plan.questions.length > open.length ? `\nAnswered:${qLines(plan.questions.filter((q) => q.answer))}` : "") +
+          "\nNext: test these screens in a session (gremlin_open, gremlin_act), signing up or in where a feature needs an account. gremlin_run comes after, as a short sweep: it cannot sign in.";
         return ok(text, { file: "gremlin.plan.json", app: plan.app, features: plan.features, questions: plan.questions, declared, unknown, ...(plan.profile ? { profile: plan.profile } : {}) });
       } catch (err) {
         return fail(err);
