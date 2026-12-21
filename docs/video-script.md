@@ -159,6 +159,6 @@ gremlin-tester, and the repo is public."**
 
 - Submission also needs: the 180-character overview, the public repo link, and two redacted
   Nexus screenshots (Analytics → Usage, then Savings) with a short note on how you used Nexus.
-- A 180-character overview you could use (177 characters):
+- A 180-character overview you could use (169 characters):
   "Gremlin lets your coding agent see the UI it built: it tests your app in a real browser over
   MCP, replays every bug before reporting it, and reviews design by principle."
