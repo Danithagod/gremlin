@@ -1,4 +1,7 @@
-# Gremlin
+# Gremlin UI Tester
+
+On npm as `gremlin-tester`; the command is `gremlin`.
+
 
 An exploratory tester for web apps that coding agents drive while you build. Your agent
 (OpenCode, over MCP) starts the app's dev servers, opens each screen through Gremlin's real
@@ -92,14 +95,14 @@ Install it into your app from npm:
 
 ```bash
 cd path/to/your-app
-npm i -D gremlin-test                                 # or: bun add -d gremlin-test
+npm i -D gremlin-tester                                 # or: bun add -d gremlin-tester
 npx playwright install chromium                       # once, if Chromium is not installed
-npx gremlin-test init                                 # adds Gremlin to OpenCode as an MCP server
-npx gremlin-test studio                               # optional: watch the agent in the Studio
+npx gremlin-tester init                                 # adds Gremlin to OpenCode as an MCP server
+npx gremlin-tester studio                               # optional: watch the agent in the Studio
 ```
 
 To try changes from this repo, pack it and install the tarball instead:
-`bun run pack` writes `.pack/gremlin-test-0.1.0.tgz`, then `npm i -D path/to/that.tgz`.
+`bun run pack` writes `.pack/gremlin-tester-0.1.0.tgz`, then `npm i -D path/to/that.tgz`.
 
 Then ask the agent, for example: "Use gremlin to test http://localhost:5173/, then fix the
 confirmed bugs and replay them." Gremlin's MCP instructions give the agent this loop:

@@ -16,7 +16,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const version = JSON.parse(fs.readFileSync(path.join(ROOT, "apps", "cli", "package.json"), "utf8")).version;
-const TGZ = path.join(ROOT, ".pack", `gremlin-test-${version}.tgz`);
+const TGZ = path.join(ROOT, ".pack", `gremlin-tester-${version}.tgz`);
 const SHOP_PORT = 4388;
 const managers = process.argv[2] ? [process.argv[2]] : ["npm", "bun"];
 
@@ -51,10 +51,11 @@ try {
     sh(pm === "bun" ? `bun add "${TGZ}"` : `npm install --no-audit --no-fund "${TGZ}"`, dir);
     check("install", true, `${((Date.now() - t0) / 1000).toFixed(0)} s`);
 
-    const bin = path.join(dir, "node_modules", "gremlin-test", "dist", "index.js");
+    const bin = path.join(dir, "node_modules", "gremlin-tester", "dist", "index.js");
     check("version", sh(`node "${bin}" --version`, dir).trim() === version);
     const init = sh(`node "${bin}" init --print`, dir);
-    check("init prints the OpenCode command", init.includes("opencode mcp add gremlin -- npx gremlin-test mcp"));
+    // A project install is pinned to its exact version (security audit, 21 Dec 2026).
+    check("init prints the OpenCode command", init.includes(`opencode mcp add gremlin -- npx -y gremlin-tester@${version} mcp`));
 
     const shop = `http://127.0.0.1:${SHOP_PORT}`;
     const connect = async (childEnv) => {

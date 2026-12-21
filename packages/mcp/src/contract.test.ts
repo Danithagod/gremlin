@@ -263,7 +263,7 @@ describe("what tools do with the server's answers", () => {
     expect(d.suspects).toEqual([{ file: path.join(projectRoot, "src", "App.tsx"), line: 3, why: "has the label" }]);
     expect(d.data).toMatchObject({ truncated: true });
     expect(JSON.stringify(d.data).length).toBeLessThan(MAX_DATA_CHARS + 200);
-    expect((d.check as { command: string }).command).toBe("npx gremlin-test@test replay GR-001 --run r1");
+    expect((d.check as { command: string }).command).toBe("npx gremlin-tester@test replay GR-001 --run r1");
   });
 
   it("finds design-system crops from the run id, never from a folder path in the answer", async () => {

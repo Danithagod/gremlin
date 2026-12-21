@@ -2649,3 +2649,14 @@ Also asked for: a less crowded Studio.
   /pricing", then "Mapped 6 screens for the plan · see Plan", and its findings list says it does
   not look for bugs. The plan run tries each control on a page (the pricing FAQ, one answer after
   another), so the screen looked unchanged while it worked.
+
+## 21 Dec 2026: the package is gremlin-tester
+
+Danish chose `gremlin-tester` (free on npm, as are its punctuation variants). The name has no
+"mcp" in it: `gremlin-mcp` is Apache TinkerPop's official MCP server for its Gremlin graph
+language, so a Gremlin MCP name would be read as that one, and npm would refuse its punctuation
+variants. MCP is in the description and keywords instead (mcp, mcp-server,
+model-context-protocol, opencode, ai-agent). The commands are `gremlin` and `gremlin-tester`;
+README title "Gremlin UI Tester". A global install is named by its absolute path in OpenCode's
+config, so existing setups keep working; a project or npx install runs `npx -y
+gremlin-tester@<version>`.

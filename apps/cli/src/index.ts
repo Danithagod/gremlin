@@ -36,7 +36,7 @@ const VERSION = "0.1.0";
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 
 /**
- * The Studio's built files: beside this file in the installed package (gremlin-test/studio),
+ * The Studio's built files: beside this file in the installed package (gremlin-tester/studio),
  * or apps/studio/dist in the repo. Fonts ship inside it.
  */
 function studioDir(): string {

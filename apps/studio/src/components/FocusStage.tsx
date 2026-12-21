@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Eye, Loader2 } from "lucide-react";
 import { api, artifactUrl } from "@/api";
 import type { DesignIssueView } from "@/types";
-import { duration, useAgent, useSince } from "@/useAgent";
+import { duration, useAgent, useSince, type AgentItem } from "@/useAgent";
 import { cn } from "@/lib/utils";
 
 type Box = { x: number; y: number; w: number; h: number };
@@ -47,12 +47,26 @@ function RegionCrop({ src, region, pageWidth, alt }: { src: string; region: Regi
   );
 }
 
+/** The agent's current step in a few words, for the pill: never its raw script or command. */
+function stepLabel(item: AgentItem): string {
+  if (item.kind === "thinking") return "thinking";
+  if (item.kind !== "tool") return "writing to you";
+  const g = item.gremlin?.find((x) => x.tool.includes("gremlin_"));
+  if (g) return `Gremlin ${g.tool.replace(/^.*?gremlin_/, "")}`;
+  const file = (item.text.split("\n")[0] ?? "").trim().split(/[\\/]/).pop() ?? "";
+  const verbs: Record<string, string> = { read: "reading", edit: "editing", write: "writing", shell: "running a command", bash: "running a command", grep: "searching", glob: "finding files", execute: "running a script", webfetch: "reading the web" };
+  const verb = verbs[item.name ?? ""] ?? "working";
+  return ["reading", "editing", "writing"].includes(verb) && file ? `${verb} ${file.slice(0, 40)}` : verb;
+}
+
+
 /**
  * Focus on one design issue (decisions, 21 Dec 2026, asked for by Danish): the page it was
  * measured on, scrolled to the elements, each in a glowing frame. While the agent works on its
  * fix, the frame keeps glowing and the agent's latest step shows; "Look again" shoots that section
  * of the app as it is now, to set beside what Gremlin saw.
  */
+
 export function FocusStage({ runId, issue, toolbar }: { runId: string; issue: DesignIssueView; toolbar?: ReactNode }) {
   const agent = useAgent();
   const session = agent.connected ? agent.session : null;
@@ -63,7 +77,7 @@ export function FocusStage({ runId, issue, toolbar }: { runId: string; issue: De
   const working = sentAt != null && session?.busySince != null && session.busySince >= sentAt - 60_000;
   const finished = sentAt != null && !working && session?.idleAt != null && session.idleAt >= sentAt;
   const elapsed = useSince(working ? (session?.busySince ?? null) : null);
-  const lastStep = working ? [...agent.items].reverse().find((i) => i.kind === "tool" || i.kind === "text") : undefined;
+  const lastStep = working ? [...agent.items].reverse().find((i) => i.kind === "tool" || i.kind === "text" || i.kind === "thinking") : undefined;
 
   const look = record?.look ?? null;
   const [view, setView] = useState<"page" | "compare">("page");
@@ -142,8 +156,26 @@ export function FocusStage({ runId, issue, toolbar }: { runId: string; issue: De
           <span aria-hidden className="size-2.5 shrink-0 rounded-full bg-input" />
           <span aria-hidden className="size-2.5 shrink-0 rounded-full bg-input" />
           <span className="ml-1 min-w-0 max-w-[460px] flex-1 truncate rounded-[8px] bg-card px-2.5 py-1 font-mono text-[11.5px] text-muted-foreground sm:text-[12px]">{issue.url}</span>
+          {(working || finished) && (
+            <span
+              title={working && lastStep ? `${stepLabel(lastStep)}: ${lastStep.text.slice(0, 300)}` : undefined}
+              className="ml-auto flex max-w-[300px] min-w-0 shrink items-center gap-1.5 rounded-full bg-ink py-1 pr-2.5 pl-2 text-[11.5px] font-medium text-paper dark:bg-[#1d1c25] dark:text-foreground"
+            >
+              <span className={cn("size-1.5 shrink-0 rounded-full bg-primer", working && "blink-dot")} />
+              <span className="min-w-0 truncate">
+                {working ? (
+                  <>
+                    Agent fixing · <span className="tabular-nums">{duration(elapsed)}</span>
+                    {lastStep && <span className="opacity-70"> · {stepLabel(lastStep)}</span>}
+                  </>
+                ) : (
+                  "Agent finished · look again"
+                )}
+              </span>
+            </span>
+          )}
           {look && (
-            <div role="tablist" aria-label="View" className="segmented ml-auto flex shrink-0">
+            <div role="tablist" aria-label="View" className={cn("segmented flex shrink-0", !(working || finished) && "ml-auto")}>
               {(["page", "compare"] as const).map((v) => (
                 <button
                   key={v}
@@ -198,19 +230,6 @@ export function FocusStage({ runId, issue, toolbar }: { runId: string; issue: De
           )}
 
           <div className="absolute inset-x-2.5 bottom-2.5 flex flex-wrap items-center justify-end gap-2 sm:inset-x-4 sm:bottom-4">
-            {(working || finished) && (
-              <div className="mr-auto flex max-w-full min-w-0 items-center gap-2.5 rounded-[14px] bg-ink py-1.5 pr-3.5 pl-2.5 text-[13px] text-paper shadow-lift dark:bg-[#1d1c25] dark:text-foreground">
-                <span className={cn("size-2 shrink-0 rounded-full", working ? "blink-dot bg-primer" : "bg-primer")} />
-                {working ? (
-                  <span className="min-w-0 truncate">
-                    Your agent is fixing this · {duration(elapsed)}
-                    {lastStep && <span className="opacity-70"> · {lastStep.kind === "tool" ? `${lastStep.name ?? "tool"} ${lastStep.text}` : lastStep.text}</span>}
-                  </span>
-                ) : (
-                  <span className="min-w-0 truncate">Your agent finished. Look again to see the change.</span>
-                )}
-              </div>
-            )}
             {lookError && <span className="max-w-full truncate rounded-[10px] bg-card px-2.5 py-1.5 text-[12px] text-destructive shadow-lift">{lookError}</span>}
             <button
               type="button"

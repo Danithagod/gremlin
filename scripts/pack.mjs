@@ -1,8 +1,8 @@
-// Pack Gremlin as one npm package, gremlin-test (PRD §15.4). Not published: this writes
-// .pack/gremlin-test-<version>.tgz to install with `npm i ./.pack/gremlin-test-<version>.tgz`.
+// Pack Gremlin as one npm package, gremlin-tester (PRD §15.4). Not published: this writes
+// .pack/gremlin-tester-<version>.tgz to install with `npm i ./.pack/gremlin-tester-<version>.tgz`.
 //
 // Layout of the package:
-//   dist/                 the CLI (bin: gremlin-test, gremlin)
+//   dist/                 the CLI (bin: gremlin-tester, gremlin)
 //   studio/               the Studio's built files, fonts included
 //   lib/<name>/           the internal packages; their "@gremlin/<name>" imports are rewritten
 //                         to relative paths, so any package manager installs it the same way
@@ -16,7 +16,7 @@ import { fileURLToPath } from "node:url";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const OUT = path.join(ROOT, ".pack");
-const STAGE = path.join(OUT, "gremlin-test");
+const STAGE = path.join(OUT, "gremlin-tester");
 const INTERNAL = ["core", "brain", "target-web", "engine", "server", "mcp"];
 const readJson = (file) => JSON.parse(fs.readFileSync(file, "utf8"));
 const root = readJson(path.join(ROOT, "package.json"));
@@ -86,9 +86,9 @@ deps["@playwright/test"] = root.devDependencies["@playwright/test"];
 
 
 const pkg = {
-  name: "gremlin-test",
+  name: "gremlin-tester",
   version,
-  description: "An exploratory tester for web apps: it explores your app in a real browser, finds bugs that reproduce, and works from your coding agent over MCP.",
+  description: "Gremlin UI Tester: an MCP server and Studio for exploratory testing. Your coding agent tests your web app in a real browser, Gremlin confirms each bug by replaying it, and reviews the design by principle.",
   type: "module",
   // The licence is the repository's own choice: the root package.json's "license" field and its
   // LICENSE file. Without one the package says UNLICENSED, which npm accepts but grants no rights.
@@ -96,8 +96,8 @@ const pkg = {
   repository: { type: "git", url: "git+https://github.com/Danithagod/gremlin.git" },
   homepage: "https://github.com/Danithagod/gremlin#readme",
   bugs: { url: "https://github.com/Danithagod/gremlin/issues" },
-  keywords: ["testing", "exploratory-testing", "playwright", "mcp", "qa", "e2e", "accessibility", "coding-agent"],
-  bin: { "gremlin-test": "dist/index.js", gremlin: "dist/index.js" },
+  keywords: ["mcp", "mcp-server", "model-context-protocol", "testing", "ui-testing", "exploratory-testing", "playwright", "qa", "e2e", "accessibility", "design-review", "coding-agent", "ai-agent", "opencode"],
+  bin: { "gremlin-tester": "dist/index.js", gremlin: "dist/index.js" },
   files: ["dist", "lib", "studio", "README.md", ...(fs.existsSync(path.join(ROOT, "LICENSE")) ? ["LICENSE"] : [])],
   engines: { node: ">=22" },
   dependencies: Object.fromEntries(Object.entries(deps).sort(([a], [b]) => a.localeCompare(b))),
@@ -107,16 +107,16 @@ if (fs.existsSync(path.join(ROOT, "LICENSE"))) fs.copyFileSync(path.join(ROOT, "
 
 fs.writeFileSync(
   path.join(STAGE, "README.md"),
-  `# gremlin-test
+  `# gremlin-tester · Gremlin UI Tester
 
 Gremlin explores a web app you own in a real browser, finds bugs, and confirms each one by
 replaying it in fresh browsers. Use it from your coding agent over MCP, or watch it in the Studio.
 
 \`\`\`
-npm i -D gremlin-test            # or: bun add -d gremlin-test
+npm i -D gremlin-tester            # or: bun add -d gremlin-tester
 npx playwright install chromium  # once, if Chromium is not installed
-npx gremlin-test init            # adds Gremlin to OpenCode as an MCP server
-npx gremlin-test studio          # the Studio: start runs, watch them live
+npx gremlin-tester init            # adds Gremlin to OpenCode as an MCP server
+npx gremlin-tester studio          # the Studio: start runs, watch them live
 \`\`\`
 
 Gremlin needs a model: OpenCode's background server (\`opencode service start\`) with an open

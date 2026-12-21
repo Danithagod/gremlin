@@ -1497,7 +1497,7 @@ export function createMcpServer(opts: McpOptions): McpServer {
           }),
           hypothesis: f.hypothesis ?? null,
           // runId and findingId were checked against their patterns, so the command holds no shell syntax.
-          check: { tool: `gremlin_replay {runId: "${runId}", findingId: "${findingId}"}`, command: `npx gremlin-test@${opts.version} replay ${findingId} --run ${runId}` },
+          check: { tool: `gremlin_replay {runId: "${runId}", findingId: "${findingId}"}`, command: `npx gremlin-tester@${opts.version} replay ${findingId} --run ${runId}` },
           data: capData(f.repro?.check?.data),
         };
         const repro = f.repro ? ` reproduced ${f.repro.reproduced}/${f.repro.attempts}` : "";

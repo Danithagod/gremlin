@@ -9,7 +9,7 @@ const opts = { appData, execPath, home };
 
 describe("selfCommand", () => {
   it("names a global install by its absolute path, never by a package name", () => {
-    const script = path.join(appData, "npm", "node_modules", "gremlin-test", "dist", "index.js");
+    const script = path.join(appData, "npm", "node_modules", "gremlin-tester", "dist", "index.js");
     const cmd = selfCommand(script, "0.1.0", opts);
     expect(cmd.argv).toEqual([execPath, script]);
     expect(cmd.argv.join(" ")).not.toContain("npx");
@@ -22,8 +22,8 @@ describe("selfCommand", () => {
   });
 
   it("pins the exact version through npx for a project install or npx's cache", () => {
-    for (const script of [path.resolve("/work/app/node_modules/gremlin-test/dist/index.js"), path.join(home, "AppData", "Local", "npm-cache", "_npx", "abc", "node_modules", "gremlin-test", "dist", "index.js")]) {
-      expect(selfCommand(script, "0.1.0", opts).argv).toEqual(["npx", "-y", "gremlin-test@0.1.0"]);
+    for (const script of [path.resolve("/work/app/node_modules/gremlin-tester/dist/index.js"), path.join(home, "AppData", "Local", "npm-cache", "_npx", "abc", "node_modules", "gremlin-tester", "dist", "index.js")]) {
+      expect(selfCommand(script, "0.1.0", opts).argv).toEqual(["npx", "-y", "gremlin-tester@0.1.0"]);
     }
   });
 });

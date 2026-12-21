@@ -25,7 +25,7 @@ export function selfCommand(
     const argv = [execPath, script];
     return { argv, user: argv.map((a) => shellQuote(a)).join(" ") };
   }
-  return { argv: ["npx", "-y", `gremlin-test@${version}`], user: "npx gremlin-test" };
+  return { argv: ["npx", "-y", `gremlin-tester@${version}`], user: "npx gremlin-tester" };
 }
 
 /** Quote one argument for the shell that runs a command string (cmd.exe on Windows, sh elsewhere). */
