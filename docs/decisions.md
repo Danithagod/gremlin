@@ -2660,3 +2660,15 @@ model-context-protocol, opencode, ai-agent). The commands are `gremlin` and `gre
 README title "Gremlin UI Tester". A global install is named by its absolute path in OpenCode's
 config, so existing setups keep working; a project or npx install runs `npx -y
 gremlin-tester@<version>`.
+
+## 21 Dec 2026: the README is the product page
+
+Danish asked for a professional README: the product is called **Gremlin Tester** (the title,
+the package description and its README). The README leads with a Studio screenshot
+(`docs/images/studio.png`, a finding reproduced 3 of 3 on Voice-router, his own app), then
+install, the agent loop, the design review and the Studio. The status table and the measured
+results sections were removed; the evidence stays in this file and in
+`docs/with-and-without-gremlin.md`. Model setup is documented through OpenCode only: the
+`GREMLIN_LLM_API_KEY` path is no longer described in the README, though the code still reads it
+for evals. How it is built, cut lines, limitations and disclosures stay; the disclosures now
+name the Studio's real fonts (Mulish, JetBrains Mono).

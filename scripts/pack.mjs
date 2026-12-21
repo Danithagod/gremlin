@@ -88,7 +88,7 @@ deps["@playwright/test"] = root.devDependencies["@playwright/test"];
 const pkg = {
   name: "gremlin-tester",
   version,
-  description: "Gremlin UI Tester: an MCP server and Studio for exploratory testing. Your coding agent tests your web app in a real browser, Gremlin confirms each bug by replaying it, and reviews the design by principle.",
+  description: "Gremlin Tester: an MCP server and Studio for exploratory testing. Your coding agent tests your web app in a real browser, Gremlin confirms each bug by replaying it, and reviews the design by principle.",
   type: "module",
   // The licence is the repository's own choice: the root package.json's "license" field and its
   // LICENSE file. Without one the package says UNLICENSED, which npm accepts but grants no rights.
@@ -107,21 +107,23 @@ if (fs.existsSync(path.join(ROOT, "LICENSE"))) fs.copyFileSync(path.join(ROOT, "
 
 fs.writeFileSync(
   path.join(STAGE, "README.md"),
-  `# gremlin-tester · Gremlin UI Tester
+  `# Gremlin Tester
 
-Gremlin explores a web app you own in a real browser, finds bugs, and confirms each one by
-replaying it in fresh browsers. Use it from your coding agent over MCP, or watch it in the Studio.
+Exploratory testing for web apps, driven by your coding agent over MCP. The agent tests each
+screen in a real browser through Gremlin; Gremlin confirms every bug by replaying it in fresh
+browsers and reviews the design by principle.
 
 \`\`\`
-npm i -D gremlin-tester            # or: bun add -d gremlin-tester
-npx playwright install chromium  # once, if Chromium is not installed
-npx gremlin-tester init            # adds Gremlin to OpenCode as an MCP server
-npx gremlin-tester studio          # the Studio: start runs, watch them live
+npm i -g gremlin-tester
+cd path/to/your-app
+gremlin init                  # adds Gremlin to OpenCode as an MCP server
+opencode service restart      # if the background server was running: loads Gremlin into it
+gremlin studio                # optional: watch the agent work in the Studio
 \`\`\`
 
-Gremlin needs a model: OpenCode's background server (\`opencode service start\`) with an open
-model such as \`nexus-fireworks/auto\`, or a key in \`GREMLIN_LLM_API_KEY\` (the environment, or
-this project's \`.env\`). Runs are written to \`.gremlin/\`: add it to \`.gitignore\`.
+Gremlin needs OpenCode 2.6+ with its background server running an open model such as
+\`nexus-fireworks/auto\`. Chromium is installed on first use. Runs are written to \`.gremlin/\`:
+add it to \`.gitignore\`.
 
 Only local addresses can be tested, unless you list an origin in \`GREMLIN_ALLOW_ORIGINS\` in
 your own environment (a project's \`.env\` cannot set it, nor \`GREMLIN_LLM_BASE_URL\`).

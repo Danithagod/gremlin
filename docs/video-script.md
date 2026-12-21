@@ -1,4 +1,4 @@
-# Demo video script: Gremlin UI Tester
+# Demo video script: Gremlin Tester
 
 Target length: about 3 minutes. No limit is published, but judges reward a short video with one
 complete loop that runs end to end. Record in your own voice: an AI voice or AI video makes the
