@@ -759,7 +759,7 @@ export function createMcpServer(opts: McpOptions): McpServer {
       maxToolInputElements: MAX_INPUT_ELEMENTS,
       instructions:
         `You test a web app the way a careful person would, through Gremlin: a real browser Gremlin watches at every step (errors, failed requests, dead controls, slow interactions, layout, accessibility, design), whose bugs are replayed in fresh browsers before they count. Work in these stages, in order. ` +
-        `1. Set up. Call gremlin_app first. Start every server in toStart yourself, in the background so it keeps running (they are this project's own dev servers: do not ask the user, do not stop them when you finish), and call gremlin_app again until toStart is empty. Then give the user the studioUrl, so they can watch, before anything else. ` +
+        `1. Set up. Call gremlin_app first. Start every server in toStart yourself, in the background so it keeps running (they are this project's own dev servers: do not ask the user, do not stop them when you finish), and call gremlin_app again until toStart is empty. toStart names only the project's dev servers and the backends they call. Also start every service those backends need, above all what sign-up and sign-in depend on (a database such as SpacetimeDB, Postgres or Redis, an auth server, docker compose services): find them in the README, docker-compose and the backend's config, start them in the background, and before testing screens behind a login, check that signing up or in works. Then give the user the studioUrl, so they can watch, before anything else. ` +
         `2. Plan. On first contact with an app, call gremlin_plan with its local URL and answer the plan's questions from the code (ask the user only what the code cannot tell). Read the routes in the code and list every screen a user can reach in each app the project serves: that list is your coverage. ` +
         `3. Test every screen on the list through Gremlin. gremlin_open (or gremlin_act goto), gremlin_observe, then gremlin_act through what a user does there: the main task end to end (sign up, sign in, create, edit, pay, settings), empty and error states, bad input, back and reload. On every distinct screen call gremlin_design once, and once with phone: true; never again on a screen already reviewed. Screens behind a sign-in are part of the list: create a test account in the app (or use one the user gave you) and sign in through gremlin_act. Only after your sessions, if time remains, start gremlin_run for a wide sweep of 3 to 5 minutes: it cannot sign in, so it sees only screens reachable without an account, and no session can open while it runs. ` +
         `4. Flag each thing that is wrong with gremlin_flag, with a check Gremlin can test, on the step where you saw it, so the replay can confirm it. Read the code to learn what a screen should do and why it fails, but a UI bug counts only once you have seen it through Gremlin. ` +
@@ -781,6 +781,7 @@ export function createMcpServer(opts: McpOptions): McpServer {
       description:
         "Call first: the address Gremlin is pointed at (chosen when the Studio started, or by the last session) and every dev server the project declares, " +
         "with the backends it proxies to and whether each answers now. toStart lists what to start, in your own terminal, before testing. " +
+        "It does not see what those backends need in turn (a database, an auth server): start those too, from the README, before testing sign-in. " +
         "gremlin_open and gremlin_run use the target when called without a url; a url you pass becomes the new target, and the Studio follows it.",
       inputSchema: schemas.gremlin_app.input,
       outputSchema: schemas.gremlin_app.output,
@@ -827,6 +828,7 @@ export function createMcpServer(opts: McpOptions): McpServer {
           ),
           ...toStart.map((t) => `Start in the background: ${t.command ? `\`${t.command}\` in ${t.cwd}` : "(no script found: read the project's package.json)"}: ${t.what}`),
           toStart.length ? "Then call gremlin_app again." : aim ? "Ready to test." : "",
+          "Gremlin sees only these servers: also start any database or auth service the backends need (README, docker-compose), so sign-up and sign-in work.",
         ].filter(Boolean);
         return ok(lines.join("\n"), data);
       } catch (err) {

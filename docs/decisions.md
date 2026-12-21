@@ -2599,3 +2599,8 @@ for screens behind a login, one gremlin_design per screen and width (never again
 already reviewed), and only afterwards, if time remains, a gremlin_run of 3 to 5 minutes. The
 gremlin_run description says it cannot sign in and blocks sessions while it runs; the plan's
 answer ends with the same next step.
+- Also asked for by Danish: set-up now tells the agent to start every service the backends
+  need, above all what sign-up and sign-in depend on (a database such as SpacetimeDB, an auth
+  server, docker compose services), from the README, docker-compose and the backend's config,
+  and to check that signing up or in works before testing screens behind a login. gremlin_app
+  sees only the dev servers and the backends they call; its answer says so.

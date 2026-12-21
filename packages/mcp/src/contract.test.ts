@@ -105,6 +105,13 @@ const text = (r: Result) => r.content.find((c) => c.type === "text")?.text ?? ""
 const images = (r: Result) => r.content.filter((c) => c.type === "image").length;
 
 describe("descriptions", () => {
+  it("tell the agent to start what sign-in needs, test in sessions first, and keep gremlin_run short", () => {
+    const text = client.getInstructions() ?? "";
+    expect(text).toContain("above all what sign-up and sign-in depend on");
+    expect(text).toContain("check that signing up or in works");
+    expect(text).toContain("Only after your sessions, if time remains, start gremlin_run");
+  });
+
   it("describes every input field of every tool", async () => {
     const { tools } = await client.listTools();
     const missing: string[] = [];
