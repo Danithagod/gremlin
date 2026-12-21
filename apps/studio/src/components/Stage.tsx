@@ -16,6 +16,8 @@ interface Props {
   /** Address of the screen shown, if known */
   url?: string;
   live?: boolean;
+  /** What the run is doing, said plainly (a planning run maps the app), in place of the step label */
+  doing?: { label: string; text: string } | null;
 }
 
 /**
@@ -44,7 +46,7 @@ function useLoadedShot(src: string | null): { shown: string | null; failed: bool
 }
 
 /** The activity area: what the gremlin sees, in a browser frame. The agent's own commentary has its panel. */
-export function Stage({ runId, step, finding, emptyHint, toolbar, url, live = false }: Props) {
+export function Stage({ runId, step, finding, emptyHint, toolbar, url, live = false, doing = null }: Props) {
   const evidence = finding?.evidence ?? [];
   // Evidence screenshots are stored as steps/<id>/after.png; fall back to the finding's step.
   const shots = evidence.filter((e) => e.kind === "screenshot").map((e) => e.path);
@@ -67,10 +69,10 @@ export function Stage({ runId, step, finding, emptyHint, toolbar, url, live = fa
       <div className="flex flex-wrap items-center gap-x-2.5 gap-y-2 px-1.5 pt-1 pb-2.5 sm:gap-x-3 sm:px-2">
         <span className="annotation flex items-center gap-1.5 text-foreground">
           <span className={cn("size-2 rounded-full", live ? "blink-dot bg-destructive" : finding ? "bg-destructive" : "bg-stone/50")} />
-          {live ? "Live" : finding ? "Finding" : "Step"}
+          {doing && !finding ? doing.label : live ? "Live" : finding ? "Finding" : "Step"}
         </span>
-        <span className="min-w-[110px] flex-1 truncate text-[14px] font-semibold sm:min-w-[160px] sm:text-[15px]" title={heading}>{heading}</span>
-        {step && !finding && (
+        <span className="min-w-[110px] flex-1 truncate text-[14px] font-semibold sm:min-w-[160px] sm:text-[15px]" title={doing && !finding ? `${doing.text} · last step: ${heading}` : heading}>{doing && !finding ? doing.text : heading}</span>
+        {step && !finding && !doing && (
           <span className="hidden font-mono text-[11.5px] text-muted-foreground tabular-nums lg:inline">
             {step.durationMs} ms · settle {step.settleMs} ms
           </span>

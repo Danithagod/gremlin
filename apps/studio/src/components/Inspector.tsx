@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Accessibility, Activity, CheckCircle2, CircleSlash, FileCode2, FileWarning, Gauge, HelpCircle, Image as ImageIcon, ImageOff, LayoutGrid, ListChecks, Repeat, RotateCw, ScrollText, SquareStack, TriangleAlert, Unplug, Waypoints, Wrench, type LucideIcon } from "lucide-react";
+import { Accessibility, Activity, CheckCircle2, ChevronRight, CircleSlash, FileCode2, FileWarning, Gauge, HelpCircle, Image as ImageIcon, ImageOff, LayoutGrid, ListChecks, Repeat, RotateCw, ScrollText, SquareStack, TriangleAlert, Unplug, Waypoints, Wrench, type LucideIcon } from "lucide-react";
 import { artifactUrl } from "@/api";
 import type { ReviewDraft, FindingView, SignalView, StepView } from "@/types";
 import { Badge } from "@/components/ui/badge";
@@ -69,6 +69,28 @@ interface Props {
   onVerdict: (decision: string) => void;
   onReplay: () => void;
   replayState: string | null;
+}
+
+
+/** A section that stays one line until opened: the finding's detail without the wall of it. */
+function Fold({ icon, title, count, quiet = false, children }: { icon?: React.ReactNode; title: string; count?: number; quiet?: boolean; children: React.ReactNode }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div>
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
+        className={cn("annotation flex w-full items-center gap-1.5 rounded-[8px] py-1 text-left outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring", quiet && "mb-1 normal-case tracking-normal")}
+      >
+        {icon}
+        <span>{title}</span>
+        {count != null && <span className="rounded-[6px] bg-muted px-1.5 font-mono text-[10.5px] text-muted-foreground tabular-nums">{count}</span>}
+        <ChevronRight className={cn("ml-auto size-3.5 transition-transform", open && "rotate-90")} aria-hidden />
+      </button>
+      {open && <div className="mt-2">{children}</div>}
+    </div>
+  );
 }
 
 export function statusBadgeClass(f: FindingView): string {
@@ -185,10 +207,7 @@ export function Inspector({ runId, draft, onEdit, step, finding, signals, logs, 
               </div>
             )}
 
-            <div>
-              <div className="annotation mb-2 flex items-center gap-1.5">
-                <ListChecks className="size-3.5" /> steps to reproduce
-              </div>
+            <Fold icon={<ListChecks className="size-3.5" />} title="steps to reproduce" count={finding.steps.length}>
               <ol className="space-y-1.5 text-[13px]">
                 {finding.steps.map((s, i) => (
                   <li key={i} className="flex gap-2.5">
@@ -199,12 +218,13 @@ export function Inspector({ runId, draft, onEdit, step, finding, signals, logs, 
                   </li>
                 ))}
               </ol>
-            </div>
+            </Fold>
 
             <Separator />
 
             <div>
               <div className="annotation mb-2">your verdict</div>
+              <Fold title="severity and note" quiet>
               <div className="mb-3 space-y-2.5 text-xs">
                 <label className="flex items-center justify-between gap-2">
                   Severity
@@ -235,6 +255,7 @@ export function Inspector({ runId, draft, onEdit, step, finding, signals, logs, 
                   Ignore similar findings when I clear this
                 </label>
               </div>
+              </Fold>
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                 <Button
                   size="sm"
@@ -242,7 +263,7 @@ export function Inspector({ runId, draft, onEdit, step, finding, signals, logs, 
                   className={cn(
                     "h-10 justify-start gap-1.5 rounded-[12px] border-[1.5px] px-2.5 text-[12.5px] font-medium shadow-none transition-all duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] active:translate-y-px xl:px-3 xl:text-[13px]",
                     decided === "bug"
-                      ? "border-destructive bg-destructive text-destructive-foreground hover:bg-destructive/90 hover:text-destructive-foreground"
+                      ? "border-destructive bg-destructive text-destructive-foreground hover:bg-destructive/90 hover:text-destructive-foreground dark:border-destructive dark:bg-destructive dark:text-destructive-foreground dark:hover:bg-destructive/90 dark:hover:text-destructive-foreground"
                       : "border-input bg-paper hover:border-ring hover:bg-card",
                   )}
                   onClick={() => onVerdict("bug")}
@@ -255,7 +276,7 @@ export function Inspector({ runId, draft, onEdit, step, finding, signals, logs, 
                   className={cn(
                     "h-10 justify-start gap-1.5 rounded-[12px] border-[1.5px] px-2.5 text-[12.5px] font-medium shadow-none transition-all duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] active:translate-y-px xl:px-3 xl:text-[13px]",
                     decided === "not-a-bug"
-                      ? "border-primary bg-primary text-primary-foreground hover:bg-primary/90 hover:text-primary-foreground"
+                      ? "border-primary bg-primary text-primary-foreground hover:bg-primary/90 hover:text-primary-foreground dark:border-primary dark:bg-primary dark:text-primary-foreground dark:hover:bg-primary/90 dark:hover:text-primary-foreground"
                       : "border-input bg-paper hover:border-ring hover:bg-card",
                   )}
                   onClick={() => onVerdict("not-a-bug")}
@@ -306,10 +327,7 @@ export function Inspector({ runId, draft, onEdit, step, finding, signals, logs, 
 
             <Separator />
 
-            <div>
-              <div className="annotation mb-2 flex items-center gap-1.5">
-                <FileCode2 className="size-3.5" /> evidence
-              </div>
+            <Fold icon={<FileCode2 className="size-3.5" />} title="evidence" count={evidence.length}>
               <Tabs defaultValue="files" className="mb-3">
                 <TabsList>
                   <TabsTrigger value="files">Files</TabsTrigger>
@@ -344,7 +362,7 @@ export function Inspector({ runId, draft, onEdit, step, finding, signals, logs, 
                   )}
                 </TabsContent>
               </Tabs>
-            </div>
+            </Fold>
           </div>
         </ScrollArea>
       </div>

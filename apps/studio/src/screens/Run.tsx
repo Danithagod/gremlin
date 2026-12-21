@@ -234,6 +234,15 @@ function Activity({
     const at = (id?: string) => s.surfaces.find((x) => x.surfaceId === id)?.url ?? "";
     return step ? at(step.afterSurfaceId) || at(step.surfaceId) : "";
   });
+  // A planning run maps the app and tests nothing: say so, with what it has found so far.
+  const planning = useRunSelect(runId, (s) => s.modes.includes("plan"));
+  const screens = useRunSelect(runId, (s) => new Set(s.surfaces.map((x) => x.url.replace(/[?#].*$/, ""))).size);
+  const path = url ? url.replace(/^https?:\/\/[^/]+/, "") || "/" : "";
+  const doing = planning
+    ? finished
+      ? { label: "Mapped", text: `Mapped ${screens} screen${screens === 1 ? "" : "s"} for the plan · see Plan` }
+      : { label: "Mapping", text: `Mapping the app for the plan · ${screens} screen${screens === 1 ? "" : "s"} found${path ? ` · trying ${path}` : ""}` }
+    : null;
   if (focus && !finding) return <FocusStage runId={runId} issue={focus} toolbar={toolbar} />;
   return (
     <Stage
@@ -244,6 +253,7 @@ function Activity({
       toolbar={toolbar}
       url={url}
       live={!finished && selectedStep < 0 && !finding}
+      doing={doing}
     />
   );
 }
@@ -408,7 +418,8 @@ function RunPanel({
   const plan = useRunSelect(runId, (s) => s.plan);
   const planResult = useRunSelect(runId, (s) => s.planResult);
   const designSystem = useRunSelect(runId, (s) => s.designSystem);
-  return <FindingsPanel {...rest} runId={runId} tab={tab} report={report} design={design} plan={plan} planResult={planResult} designSystem={designSystem} />;
+  const planning = useRunSelect(runId, (s) => s.modes.includes("plan"));
+  return <FindingsPanel {...rest} runId={runId} tab={tab} report={report} design={design} plan={plan} planResult={planResult} designSystem={designSystem} planning={planning} />;
 }
 
 const emptyReport = { steps: "0", screens: 0, modelCalls: "0", elapsed: "", summaryText: "", surfaces: [], onExport: null };

@@ -67,18 +67,19 @@
 }
 
 .dark {
-  --elev-1: 0 4px 14px rgba(8, 8, 14, 0.35);
-  --elev-2: 0 10px 30px rgba(8, 8, 14, 0.45);
-  --paper: #2e2d3a;
+  /* Three clear levels (21 Dec 2026): page #1b1a22, panels #2b2a37, cards on a panel #393849. */
+  --elev-1: 0 4px 14px rgba(4, 4, 8, 0.45);
+  --elev-2: 0 10px 30px rgba(4, 4, 8, 0.55);
+  --paper: #393849;
   --ink: #f1f0f7;
   --primer: #c8f5d8;
   --oat: #4d4a62;
   --linen: #45435a;
   --stone: #c3c0d2;
 
-  --background: #26252f;
+  --background: #1b1a22;
   --foreground: #f1f0f7;
-  --card: #363545;
+  --card: #2b2a37;
   --card-foreground: #f1f0f7;
   --popover: #45435a;
   --popover-foreground: #f1f0f7;
@@ -86,14 +87,14 @@
   --primary-foreground: #26252f;
   --secondary: #403e52;
   --secondary-foreground: #f1f0f7;
-  --muted: #3e3d4f;
-  --muted-foreground: #c3c0d2;
+  --muted: #3a3949;
+  --muted-foreground: #c9c6d8;
   --accent: #45435a;
   --accent-foreground: #f1f0f7;
   --destructive: #e2805e;
   --destructive-foreground: #26252f;
-  --border: rgba(241, 240, 247, 0.11);
-  --input: rgba(241, 240, 247, 0.18);
+  --border: rgba(241, 240, 247, 0.15);
+  --input: rgba(241, 240, 247, 0.24);
   --ring: #c8f5d8;
 
   --success: #a8e2bd;

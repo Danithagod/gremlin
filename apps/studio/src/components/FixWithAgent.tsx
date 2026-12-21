@@ -65,6 +65,8 @@ export function FixWithAgent({ runId, kind, id, canReplay }: { runId: string; ki
         setNote("");
         setNoteOpen(false);
         await refresh();
+        // Stay on this run while the agent fixes it; a session it opens to re-check is offered.
+        window.dispatchEvent(new CustomEvent("gremlin:stay"));
         window.dispatchEvent(new CustomEvent("gremlin:agent"));
         return;
       }

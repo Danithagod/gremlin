@@ -76,9 +76,11 @@ interface Props {
   designSystem: DesignSystemView | null;
   /** The design issue open in the Design tab, for the stage to focus on (null when none) */
   onFocusDesign?: (issue: DesignIssueView | null) => void;
+  /** A planning run: it maps the app and looks for no bugs */
+  planning?: boolean;
 }
 
-export function FindingsPanel({ findings, selectedId, tab, onTab, onVisible, onSelect, detail, detailTitle, onCloseDetail, report, runId, design, plan, planResult, designSystem, onFocusDesign }: Props) {
+export function FindingsPanel({ findings, selectedId, tab, onTab, onVisible, onSelect, detail, detailTitle, onCloseDetail, report, runId, design, plan, planResult, designSystem, onFocusDesign, planning = false }: Props) {
   const [severity, setSeverity] = useState("all");
   const counts = useMemo(() => {
     const c = { bugs: 0, review: 0, cleared: 0 };
@@ -185,7 +187,9 @@ export function FindingsPanel({ findings, selectedId, tab, onTab, onVisible, onS
                 <div className="flex flex-col items-center gap-2.5 rounded-[14px] border-[1.5px] border-dashed border-border px-4 py-8 text-center">
                   <GremlinMark mood="sleep" className="size-9" />
                   <p className="max-w-[28ch] text-[13px] leading-relaxed text-muted-foreground">
-                    {findings.length === 0
+                    {findings.length === 0 && planning
+                      ? "This run maps the app to plan the tests. It does not look for bugs: open Plan to see what it found."
+                      : findings.length === 0
                       ? "No findings yet. They appear here as the gremlin triages what it saw."
                       : severity !== "all"
                         ? "Nothing at this severity here."
@@ -207,7 +211,7 @@ export function FindingsPanel({ findings, selectedId, tab, onTab, onVisible, onS
                     aria-pressed={selected}
                     className={cn(
                       "flex w-full flex-col items-start gap-1.5 rounded-[14px] border-[1.5px] p-3 text-left outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring",
-                      selected ? "border-ring bg-paper" : "border-border bg-card hover:border-input hover:bg-paper",
+                      selected ? "border-ring bg-paper" : "border-border bg-card hover:border-input hover:bg-paper dark:bg-paper/70",
                     )}
                   >
                     <span className="flex w-full items-center gap-2">
@@ -357,7 +361,7 @@ function DesignList({ runId, issues, system, onFocus }: { runId: string; issues:
           {measured.map((d) => {
             const expanded = open === d.id;
             return (
-              <div key={d.id} className={cn("rounded-[14px] border-[1.5px] bg-card", expanded ? "border-ring" : "border-border")}>
+              <div key={d.id} className={cn("rounded-[14px] border-[1.5px] bg-card dark:bg-paper/70", expanded ? "border-ring" : "border-border")}>
                 <button
                   type="button"
                   aria-expanded={expanded}

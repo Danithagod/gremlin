@@ -63,7 +63,7 @@ function ToolRow({ item }: { item: AgentItem }) {
               </span>
             )}
           </span>
-          {!gremlin.length && item.text && <span className="mt-0.5 line-clamp-2 block font-mono text-[11px] leading-snug text-muted-foreground [overflow-wrap:anywhere]">{item.text}</span>}
+          {!gremlin.length && item.text && <span className="mt-0.5 block truncate font-mono text-[11px] leading-snug text-muted-foreground [overflow-wrap:anywhere]">{item.text}</span>}
           {did && <span className="mt-0.5 line-clamp-1 block text-[12px] leading-snug text-foreground/85 [overflow-wrap:anywhere]">{did}</span>}
         </span>
         <span className="flex shrink-0 items-center gap-1 text-[11px] text-muted-foreground tabular-nums">
@@ -88,13 +88,12 @@ function ToolRow({ item }: { item: AgentItem }) {
 
 function ThinkingRow({ item }: { item: AgentItem }) {
   const [open, setOpen] = useState(false);
-  const long = item.text.length > 280;
+  const long = item.text.length > 160;
   return (
-    <div className="flex items-start gap-2 px-0.5">
-      <Brain className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+    <div className="flex items-start gap-2 px-[11.5px]">
+      <Brain className="mt-[3px] size-3 shrink-0 text-muted-foreground" aria-hidden />
       <div className="min-w-0 flex-1">
-        <span className="annotation">{item.streaming ? "Thinking" : "Thought"}</span>
-        <p className={cn("mt-0.5 text-[12.5px] leading-relaxed whitespace-pre-wrap text-muted-foreground italic [overflow-wrap:anywhere]", !open && !item.streaming && long && "line-clamp-4")}>
+        <p className={cn("text-[11.5px] leading-snug whitespace-pre-wrap text-muted-foreground [overflow-wrap:anywhere]", !open && "line-clamp-2")}>
           {item.text}
           {item.streaming && <span className="ml-0.5 inline-block h-3 w-1.5 animate-pulse bg-muted-foreground/60 align-middle" aria-hidden />}
         </p>
@@ -109,30 +108,154 @@ function ThinkingRow({ item }: { item: AgentItem }) {
 }
 
 const Row = memo(function Row({ item }: { item: AgentItem }) {
-  // A call that began before the Studio did, with nothing to show: skip it.
-  if (item.kind === "tool" && (item.name ?? "tool") === "tool" && !item.text && !item.gremlin?.length) return null;
+  if (isEmptyCall(item)) return null;
   if (item.kind === "tool") return <ToolRow item={item} />;
   if (item.kind === "thinking") return <ThinkingRow item={item} />;
-  if (item.kind === "user") {
-    return (
-      <div className="rounded-[10px] bg-muted px-2.5 py-2">
-        <span className="annotation flex items-center gap-1">
-          <User className="size-3" aria-hidden /> You
-        </span>
-        <p className="mt-1 line-clamp-6 text-[12.5px] leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]">{item.text}</p>
-      </div>
-    );
-  }
+  if (item.kind === "user") return <UserRow item={item} />;
+  return <MessageRow item={item} />;
+});
+
+function MessageRow({ item }: { item: AgentItem }) {
+  const [open, setOpen] = useState(false);
+  const long = !item.streaming && (item.text.length > 320 || item.text.split("\n").length > 5);
   return (
-    <div className="flex items-start gap-2 px-0.5">
-      <MessageSquare className="mt-0.5 size-3.5 shrink-0 text-foreground" aria-hidden />
-      <p className="min-w-0 flex-1 text-[13px] leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]">
-        {item.text}
-        {item.streaming && <span className="ml-0.5 inline-block h-3 w-1.5 animate-pulse bg-foreground/60 align-middle" aria-hidden />}
-      </p>
+    <div className="flex items-start gap-2 px-[11.5px]">
+      <MessageSquare className="mt-[3px] size-3.5 shrink-0 text-foreground" aria-hidden />
+      <div className="min-w-0 flex-1">
+        <p className={cn("text-[13px] leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]", long && !open && "line-clamp-4")}>
+          {item.text.replace(/\*\*(.+?)\*\*/g, "$1")}
+          {item.streaming && <span className="ml-0.5 inline-block h-3 w-1.5 animate-pulse bg-foreground/60 align-middle" aria-hidden />}
+        </p>
+        {long && (
+          <button type="button" onClick={() => setOpen((v) => !v)} className="mt-0.5 text-[11.5px] font-semibold text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
+            {open ? "Show less" : "Show all"}
+          </button>
+        )}
+      </div>
     </div>
   );
-});
+}
+
+
+/** What each of the agent's own tools does, for the folded summary. */
+const WORK_KIND: Record<string, "read" | "edit" | "run" | "search" | "web"> = {
+  read: "read", write: "edit", edit: "edit", shell: "run", bash: "run", execute: "run",
+  grep: "search", glob: "search", search: "search", webfetch: "web",
+};
+
+const isGremlinCall = (item: AgentItem) => item.kind === "tool" && (item.gremlin?.some((g) => g.tool.includes("gremlin_")) ?? false);
+/** A call that began before the Studio did, with nothing to show. */
+const isEmptyCall = (item: AgentItem) => item.kind === "tool" && (item.name ?? "tool") === "tool" && !item.text && !item.gremlin?.length;
+const firstLine = (text = "") => text.split("\n").find((l) => l.trim())?.trim() ?? "";
+const fileName = (text = "") => firstLine(text).split(/[\\/]/).pop() ?? "";
+const counted = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+type Block = { kind: "item"; item: AgentItem } | { kind: "work"; id: string; items: AgentItem[] };
+
+/**
+ * The feed keeps what a person follows: their messages, the agent's messages and its Gremlin
+ * calls. The steps in between (thinking, reading, searching, commands, edits) fold into one line
+ * per stretch, opened on a click (decisions, 21 Dec 2026).
+ */
+function blocksOf(items: AgentItem[]): Block[] {
+  const blocks: Block[] = [];
+  let work: AgentItem[] = [];
+  let carried: AgentItem[] = [];
+  const flush = () => {
+    // Thoughts alone, finished, wait for the next steps rather than taking a line of their own.
+    if (work.length && work.every((i) => i.kind === "thinking" && !i.streaming)) {
+      carried.push(...work);
+      work = [];
+      return;
+    }
+    if (work.length) blocks.push({ kind: "work", id: (carried[0] ?? work[0])!.id, items: [...carried, ...work] });
+    if (work.length) carried = [];
+    work = [];
+  };
+  for (const item of items) {
+    if (isEmptyCall(item)) continue;
+    if (item.kind === "thinking" || (item.kind === "tool" && !isGremlinCall(item))) {
+      work.push(item);
+      continue;
+    }
+    flush();
+    blocks.push({ kind: "item", item });
+  }
+  flush();
+  if (carried.length) blocks.push({ kind: "work", id: carried[0]!.id, items: carried });
+  return blocks;
+}
+
+function WorkGroup({ items }: { items: AgentItem[] }) {
+  const [open, setOpen] = useState(false);
+  const tools = items.filter((i) => i.kind === "tool");
+  const of = (k: string) => tools.filter((t) => (WORK_KIND[t.name ?? ""] ?? "other") === k);
+  const thoughts = items.filter((i) => i.kind === "thinking").length;
+  const edited = [...new Set(of("edit").map((t) => fileName(t.text)).filter(Boolean))];
+  const parts = [
+    thoughts ? counted(thoughts, "thought", "thoughts") : "",
+    of("read").length ? `read ${counted(of("read").length, "file", "files")}` : "",
+    edited.length ? `edited ${edited.slice(0, 3).join(", ")}${edited.length > 3 ? ` and ${edited.length - 3} more` : ""}` : of("edit").length ? counted(of("edit").length, "edit", "edits") : "",
+    of("search").length ? counted(of("search").length, "search", "searches") : "",
+    of("run").length ? counted(of("run").length, "command", "commands") : "",
+    of("web").length ? counted(of("web").length, "web page", "web pages") : "",
+    of("other").length ? counted(of("other").length, "other step", "other steps") : "",
+  ].filter(Boolean);
+  const failed = tools.filter((t) => t.status === "failed").length;
+  let live: AgentItem | undefined;
+  for (let i = items.length - 1; i >= 0 && !live; i--) if (items[i]!.status === "running" || items[i]!.streaming) live = items[i];
+  const liveText = live
+    ? live.kind === "thinking"
+      ? `Thinking: ${live.text.trim().split("\n").filter(Boolean).at(-1) ?? ""}`
+      : `${TOOL_NAMES[live.name ?? ""] ?? live.name ?? "Tool"} ${firstLine(live.text)}`
+    : "";
+  const summary = parts.join(" · ");
+  return (
+    <div className="rounded-[10px] border-[1.5px] border-dashed border-border">
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
+        className="flex w-full min-w-0 items-center gap-2 px-2.5 py-1.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        {live ? <Loader2 className="size-3.5 shrink-0 animate-spin text-muted-foreground" aria-label="Working" /> : <Brain className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />}
+        <span className="min-w-0 flex-1">
+          <span className="block text-[12px] text-muted-foreground">
+            {summary.charAt(0).toUpperCase() + summary.slice(1)}
+            {failed > 0 && <span className="text-destructive"> · {failed} failed</span>}
+          </span>
+          {live && <span className="mt-0.5 block truncate font-mono text-[11px] text-foreground/80">{liveText}</span>}
+        </span>
+        <ChevronRight className={cn("size-3.5 shrink-0 text-muted-foreground transition-transform", open && "rotate-90")} aria-hidden />
+      </button>
+      {open && (
+        <div className="space-y-2 border-t-[1.5px] border-dashed border-border px-1.5 py-2">
+          {items.map((item) => (
+            <Row key={item.id} item={item} />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function UserRow({ item }: { item: AgentItem }) {
+  const [open, setOpen] = useState(false);
+  const long = item.text.length > 240 || item.text.split("\n").length > 3;
+  return (
+    <div className="rounded-[10px] bg-muted px-2.5 py-2">
+      <span className="annotation flex items-center gap-1">
+        <User className="size-3" aria-hidden /> You
+      </span>
+      <p className={cn("mt-1 text-[12.5px] leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]", !open && "line-clamp-3")}>{item.text}</p>
+      {long && (
+        <button type="button" onClick={() => setOpen((v) => !v)} className="mt-0.5 text-[11.5px] font-semibold text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
+          {open ? "Show less" : "Show all"}
+        </button>
+      )}
+    </div>
+  );
+}
 
 /**
  * The coding agent's session, live: its reasoning, its messages and every tool call, from
@@ -178,7 +301,7 @@ export function AgentPanel({ fallback = [] }: { fallback?: string[] }) {
       </div>
       <div ref={scroller} className="relative min-h-0 flex-1 space-y-2 overflow-y-auto px-1 pb-2">
         {count > 0 ? (
-          agent.items.map((item) => <Row key={item.id} item={item} />)
+          blocksOf(agent.items).map((b) => (b.kind === "work" ? <WorkGroup key={b.id} items={b.items} /> : <Row key={b.item.id} item={b.item} />))
         ) : (
           <div className="space-y-2 px-1.5 py-2 text-[12.5px] leading-relaxed text-muted-foreground">
             <p>

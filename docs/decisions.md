@@ -2626,3 +2626,26 @@ section heading smaller than the titles under it, and offered taste ("feels left
 - maxTokens 16,000 and a 60 s timeout: at 6,000 the model reasoned past the cap every time and
   the no-reasoning retry judged worse (it invented an alignment problem). With room to reason:
   one call of about 6 s, and in two runs the same three correct opinions and no wrong ones.
+
+## 21 Dec 2026: the Studio stays on the run a fix was sent from; a quieter agent panel
+
+Danish: after "Fix with your agent", the Studio jumped to a new session and lost the run, and
+he had to go back to the start screen to find it. Cause: while following the agent, a new run
+replaced a finished one, and the fix prompt's re-check (gremlin_open, gremlin_design,
+gremlin_finish) opens a new session run. Now sending a fix or a follow-up stops following:
+a run the agent starts is offered in the top bar ("New agent session"), and from it "Back to
+your run" returns. Replays already stayed in the run.
+
+Also asked for: a less crowded Studio.
+- Agent panel: the user's and the agent's messages and Gremlin calls stay; thinking, reads,
+  searches, commands and edits between them fold into one line per stretch ("2 thoughts · read
+  3 files · 1 command", edited files named, the current step live). Lone thoughts join the next
+  stretch. Long messages clamp to four lines, thinking to two; rows share one icon column.
+- Finding: steps to reproduce, evidence, and severity and note are one line each until opened;
+  the verdict buttons and Replay stay in view. The decided verdict button had dark text on a
+  dark ground in dark mode (the outline button's dark styles won); fixed.
+- Dark mode: page #1b1a22, panels #2b2a37, cards on a panel #393849, stronger borders.
+- A planning run says what it does: "Mapping the app for the plan · 6 screens found · trying
+  /pricing", then "Mapped 6 screens for the plan · see Plan", and its findings list says it does
+  not look for bugs. The plan run tries each control on a page (the pricing FAQ, one answer after
+  another), so the screen looked unchanged while it worked.

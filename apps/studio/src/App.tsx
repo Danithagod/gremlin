@@ -34,6 +34,11 @@ export default function App() {
   // Follow the agent: open each run it starts. Off once someone opens a run from the history,
   // so a run they chose to read is not taken away from them.
   const [follow, setFollow] = useState(() => viewFromLocation().kind === "launch");
+  // A run the agent started while the Studio stayed put (after a fix was sent from this run):
+  // offered in the top bar, never opened over the run being worked on.
+  const [offered, setOffered] = useState<string | null>(null);
+  // The run a fix was sent from, while looking at a session the agent opened after it.
+  const [returnTo, setReturnTo] = useState<string | null>(null);
   // The run and ledger screens render their navigation and actions into the top bar.
   const [headerSlot, setHeaderSlot] = useState<HTMLDivElement | null>(null);
   const [dark, setDark] = useState(() => {
@@ -46,13 +51,21 @@ export default function App() {
 
   useEffect(() => {
     document.documentElement.classList.toggle("dark", dark);
-    document.querySelector('meta[name="theme-color"]')?.setAttribute("content", dark ? "#26252f" : "#e9e8e4");
+    document.querySelector('meta[name="theme-color"]')?.setAttribute("content", dark ? "#1b1a22" : "#e9e8e4");
     try {
       localStorage.setItem(THEME_KEY, dark ? "dark" : "light");
     } catch {
       // private mode: ignore
     }
   }, [dark]);
+
+  // Sending a fix ties the Studio to that run (decisions, 21 Dec 2026): the agent works on it in
+  // its OpenCode session, and any session it opens to re-check is offered, not opened.
+  useEffect(() => {
+    const stay = () => setFollow(false);
+    window.addEventListener("gremlin:stay", stay);
+    return () => window.removeEventListener("gremlin:stay", stay);
+  }, []);
 
   // Browser back/forward walks through the Studio's views.
   useEffect(() => {
@@ -106,6 +119,8 @@ export default function App() {
     if (view.kind === "launch" || (view.kind === "run" && follow && current?.status !== "running")) {
       setFollow(true);
       setView({ kind: "run", runId: fresh.runId });
+    } else if (view.kind === "run" && !follow) {
+      setOffered(fresh.runId);
     }
   }, [runsQuery.data, view, follow]);
 
@@ -139,6 +154,34 @@ export default function App() {
           {view.kind === "launch" && <span className="hidden text-[14px] text-muted-foreground md:inline">exploratory tester for web apps</span>}
         </div>
 
+        {returnTo && view.kind === "run" && view.runId !== returnTo && (
+          <button
+            type="button"
+            onClick={() => {
+              setView({ kind: "run", runId: returnTo });
+              setReturnTo(null);
+            }}
+            className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-[10px] bg-muted px-2.5 text-[12px] font-semibold whitespace-nowrap outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring sm:text-[13px]"
+          >
+            <Icon name="back" className="size-3.5" />
+            Back to your run
+          </button>
+        )}
+        {offered && view.kind === "run" && view.runId !== offered && (
+          <button
+            type="button"
+            title="Your agent opened a new Gremlin session, for example to check its fix"
+            onClick={() => {
+              setReturnTo(view.runId);
+              setView({ kind: "run", runId: offered });
+              setOffered(null);
+            }}
+            className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-[10px] bg-primer/35 px-2.5 text-[12px] font-semibold whitespace-nowrap outline-none focus-visible:ring-2 focus-visible:ring-ring sm:text-[13px] dark:bg-primer/20"
+          >
+            New agent session
+            <Icon name="arrow" className="size-3.5" />
+          </button>
+        )}
         {/* The coding agent: working, and for how long. Opens its panel. */}
         <AgentStatus onOpen={() => window.dispatchEvent(new CustomEvent("gremlin:agent"))} />
 

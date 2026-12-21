@@ -12,6 +12,8 @@ export interface RunState {
   designSystem: DesignSystemView | null;
   surfaces: SurfaceView[];
   phase: string;
+  /** The run's modes, from run.started: a run with only plan in it maps the app and looks for no bugs */
+  modes: string[];
   /** Replays in the verify phase, as they go */
   verify: { done: number; total: number; replaying: string[] } | null;
   logs: string[];
@@ -67,6 +69,7 @@ export const EMPTY: RunState = {
   designSystem: null,
   surfaces: [],
   phase: "launch",
+  modes: [],
   verify: null,
   logs: [],
   modelCalls: 0,
@@ -242,8 +245,8 @@ export function reduce(s: RunState, evt: Record<string, unknown>): RunState {
   switch (evt.type) {
     case "run.started": {
       // Reconnecting replays the event log from its start. Reset accumulated counts.
-      const config = evt.config as { budgets?: BudgetView };
-      return { ...EMPTY, connected: s.connected, budgets: config?.budgets };
+      const config = evt.config as { budgets?: BudgetView; modes?: string[] };
+      return { ...EMPTY, connected: s.connected, budgets: config?.budgets, modes: Array.isArray(config?.modes) ? config.modes.map(String) : [] };
     }
     case "budget.updated": {
       const used = evt.used as BudgetView;
